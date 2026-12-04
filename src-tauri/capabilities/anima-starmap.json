@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "anima-starmap",
+  "description": "Capabilities for the anima-starmap window (memory constellation visualization)",
+  "windows": ["anima-starmap"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "allow-rpc-handler",
+    "allow-anima-graph-query",
+    "allow-anima-graph-detail",
+    "allow-anima-wander",
+    "allow-anima-delete-memory"
+  ]
+}

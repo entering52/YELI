@@ -1,0 +1,79 @@
+[package]
+name = "yeli"
+version = "0.1.0"
+description = "夜璃 — AI Live2D 桌面伴侣"
+authors = ["fg"]
+edition = "2021"
+license = "GPL-3.0-only"
+default-run = "yeli"
+
+# 骨架对齐（2026-08-24，参考 codex-rs workspace 分层）：
+#   yeli-protocol（纯契约）→ yeli-core（agent 核心）→ yeli（本 crate：Tauri app 壳）
+# 本 crate 只保留组装（lib.rs run）、前端 RPC 分发（rpc.rs）、窗口/托盘
+# （window_manager.rs）、日志初始化（logging.rs）与打包资源（builtin_model.rs）。
+[workspace]
+members = ["crates/yeli-protocol", "crates/yeli-core"]
+
+# Release 性能优化（2026-08-24）：
+# - lto = "thin"：跨 crate 内联（protocol→core→壳三层，跨边界调用多；thin 增量编译友好）
+# - codegen-units = 1：默认 16 会分割函数阻碍内联与寄存器分配，单 unit 优化空间最大
+# - strip = true：去符号表减体积（不影响 backtrace 的 panic 位置信息，tracing 正常）
+# - panic 保持 unwind：tauri/tao 事件循环依赖 catch_unwind，不改崩溃语义
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[features]
+default = []
+# 语义嵌入透传到 yeli-core（candle 系依赖在 core 声明）
+semantic-embed = ["yeli-core/semantic-embed"]
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "yeli_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+yeli-core = { path = "crates/yeli-core" }
+yeli-protocol = { path = "crates/yeli-protocol" }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-fs = "2.0.0"
+# FTS 写事务严格原子（第四轮）：vendor fork 强制 SQLite 池 max_connections=1，
+# 保证前端分散 BEGIN/COMMIT 事务落在同一连接。上游 diff 仅 vendor/wrapper.rs 一处。
+tauri-plugin-sql = { path = "vendor/tauri-plugin-sql", version = "2.4.0", features = ["sqlite"] }
+tauri-plugin-store = "2.4.2"
+tauri-plugin-shell = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-http = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+# 组装层（run/ordered_shutdown/托盘）用 tokio 定时器与 spawn
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# rpc.rs 跨 IPC 类型导出（ts-rs）——类型本体在 yeli-core / yeli-protocol
+ts-rs = { version = "10", features = ["no-serde-warnings"] }
+# rpc.rs 直用（模型连通性探测 / 附件临时文件名；版本与 yeli-core 对齐）
+reqwest = { version = "0.12", features = ["stream", "json"] }
+# rpc.rs 音频字节 IPC base64 编解码（TranscribeAudio/TtsSynthesize；版本与 yeli-core 对齐）
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+device_query = "2.1.0"
+# 日志初始化（logging.rs：tracing_subscriber + 文件滚动）
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"
+# rpc.rs ImageAdmit 集成测试复用 core image_store 测试辅助项
+yeli-core = { path = "crates/yeli-core", features = ["test-helpers"] }

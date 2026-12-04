@@ -1,0 +1,12 @@
+# CRT 链接策略（2026-09-08）：sherpa-onnx 预编译静态库（win-x64-static-MT-Release）
+# 以 /MT 静态 CRT 编译，与 rustc 默认静态 CRT（libcmt/libvcruntime）一致。
+# 此前为压 LNK4098 加过 /NODEFAULTLIB:LIBCMT，但那会把 libcmt.lib 整个排除，
+# 导致 __chkstk/__GSHandlerCheck_SEH/__isa_enabled 等 47 个 CRT 符号 LNK2001
+# （这些符号只定义在 libcmt.lib，静态 libvcruntime/libcpmt 只引用不定义），
+# 已移除；若再出现 LNK4098 告警优先排查是否混入了 /MD 的原生库。
+
+# ts-rs 导出统一目录（2026-08-24）：cargo test 的 export_bindings_* 测试与
+# export_bindings 二进制共用此变量，所有 crate 的 TS 绑定只落 src-tauri/bindings/
+# （前端 @bindings/* 唯一来源），不再分裂到 crates/*/bindings/ 或仓库根 bindings/。
+[env]
+TS_RS_EXPORT_DIR = { value = "bindings", relative = true }

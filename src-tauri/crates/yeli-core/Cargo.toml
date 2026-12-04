@@ -1,0 +1,126 @@
+[package]
+name = "yeli-core"
+version = "0.1.1"
+description = "夜璃 — agent 核心（对齐 codex-rs core crate：回合循环/工具/委托/记忆/目标引擎，宿主无关业务层）"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[features]
+default = ["native-audio"]
+# 语义嵌入（bge-small-zh）：依赖 candle 系（纯 Rust，无 ORT 冲突）。默认关闭以保证
+# 轻量构建与零额外依赖；开启后 resolve_embedder 才能加载真实语义模型，否则降级 Hash。
+semantic-embed = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers"]
+# 测试辅助项跨 crate 暴露（app 壳 rpc.rs 的 ImageAdmit 集成测试需要
+# image_store 的 TEST_LOCK/mem_clear/test_png_bytes；仅 dev-dependencies 启用）
+test-helpers = []
+# sherpa-onnx（STT/TTS 语音）native 链路：可选化以隔离诊断 0xC0000139
+# （STATUS_ENTRYPOINT_NOT_FOUND，libtest exe 启动即崩）。default 开启保持
+# app 壳行为不变；`cargo test -p yeli-core --no-default-features` 可完全
+# 脱离 sherpa-onnx 静态库链路运行核心测试。
+native-audio = ["dep:sherpa-onnx"]
+
+[dependencies]
+yeli-protocol = { path = "../yeli-protocol" }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dunce = "1"
+# FTS 写事务严格原子（第四轮）：vendor fork 强制 SQLite 池 max_connections=1，
+# 保证前端分散 BEGIN/COMMIT 事务落在同一连接。上游 diff 仅 vendor/wrapper.rs 一处。
+tauri-plugin-sql = { path = "../../vendor/tauri-plugin-sql", version = "2.4.0", features = ["sqlite"] }
+tauri-plugin-store = "2.4.2"
+tokio = { version = "1", features = ["process", "io-util", "rt-multi-thread", "macros", "net"] }
+sherpa-onnx = { version = "1.13", default-features = false, features = ["static"], optional = true }
+ts-rs = { version = "10", features = ["no-serde-warnings"] }
+reqwest = { version = "0.12", features = ["stream", "json"] }
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+thiserror = "1"
+tokio-util = "0.7"
+tokio-stream = "0.1"
+futures-util = "0.3"
+# WS 门禁：自建 tokio-tungstenite 传输（QQ 网关专用，替代 tauri-plugin-websocket）。
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", features = ["ring"], default-features = false }
+url = "2"
+http = "1"
+base64 = "0.22"
+rusqlite = { version = "0.31", features = ["bundled"] }
+chrono = { version = "0.4", features = ["serde"] }
+parking_lot = "0.12"
+rand = "0.8"
+# B4 (R2.4.1): 启用 windows-native 让 keyring 真实走 Windows Credential Manager
+keyring = { version = "3", features = ["windows-native"] }
+# 显式化 tracing：日志基础设施基于 tracing_subscriber，本 crate 需在
+# 无 AppHandle 上下文（shared_llm_client 的 LazyLock 初始化）记录 warn
+tracing = "0.1"
+sha2 = "0.10"
+async-trait = "0.1"
+# runtime rollout 收口压缩（对应 codex rollout crate compression.rs 的 zstd 依赖）
+zstd = "0.13"
+candle-core = { version = "0.9", optional = true }
+candle-nn = { version = "0.9", optional = true }
+candle-transformers = { version = "0.9", optional = true }
+tokenizers = { version = "0.21", optional = true }
+# B4 (R2.4.1): DPAPI（CryptProtectData/CryptUnprotectData）本地加密兜底存储 —— keyring 不可用时的密钥落点
+# Gdi/WindowsAndMessaging：screenshot 工具（GDI BitBlt 截屏）+ show_float 全屏检测（GetForegroundWindow/GetMonitorInfoW）
+# KeyboardAndMouse/Threading/Power/SystemInformation/RemoteDesktop：env_perception 环境感知
+# （GetLastInputInfo 空闲 / QueryFullProcessImageNameW 进程名 / GetSystemPowerStatus 电源 /
+#  GetTickCount / WTSQuerySessionInformationW 锁屏态——PR4）
+# ── Windows 本地上下文感知与关怀系统（具身阶段 3）新增 5 个 feature（同 crate，零新增包，R2）──
+#   Win32_UI_Accessibility     SetWinEventHook/UnhookWinEvent/WINEVENTPROC（前台/窗口销毁事件泵）
+#   Win32_UI_Shell             SHQueryUserNotificationState + QUNS_*（全屏/演示/忙碌判定）
+#   Win32_Storage_Xps          PrintWindow + PRINT_WINDOW_FLAGS（前台窗口截图；★不在
+#                              WindowsAndMessaging 里，直觉会找错地方）
+#   Win32_System_Registry      RegQueryValueExW（ConsentStore 会议检测：麦克风/摄像头占用）
+#   Win32_System_SystemServices GUID_ACDC_POWER_SOURCE / GUID_CONSOLE_DISPLAY_STATE
+#                              （电源与显示状态通知；SystemInformation 不覆盖本模块）
+#   Win32_System_LibraryLoader GetModuleHandleW（RegisterClassW 需要模块实例句柄）
+# 注：CreateEventW 因首参 SECURITY_ATTRIBUTES 被额外门控在 Win32_Security 上，
+# 当前由 Security_Cryptography 传递开启（隐式依赖，勿把 Cryptography 换成非 Security 系 feature）。
+windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_RemoteDesktop", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_Storage_Xps", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_LibraryLoader"] }
+# screenshot 工具 PNG 编码（纯 Rust，仅 crc32fast/miniz_oxide 依赖）
+png = "0.17"
+# 图片附件统一入场（2026-08-22，参考 deepseek-harness attachment-local）：
+# 解码/EXIF 方向/降采样/重编码（PNG/JPEG/WebP 输出，GIF 取首帧）。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+# Shell 环境：PTY 终端（ConPTY/Unix PTY 跨平台抽象，wezterm 系）
+portable-pty = "0.8"
+# A2A 服务端：hyper 1.x HTTP 服务。三者均为 reqwest 传递依赖
+# （已在依赖树），此处仅直接引用 + 启用 server 特性，零新增编译单元。
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "http1"] }
+http-body-util = "0.1"
+# Shell 输出解码：Windows cmd 内建输出为 ANSI 代码页（中文系统=GBK），
+# node/python 输出 UTF-8 —— 先严格 UTF-8，失败回退 GBK（零传递依赖）
+encoding_rs = "0.8"
+# float_window 工具：全屏检测时查询鼠标/键盘设备状态（与 app 壳 mouse-poller 同源依赖）
+device_query = "2.1.0"
+# Token 计数精度改进（Phase 7）：精确 BPE tokenizer，支持 OpenAI/Anthropic/其他主流模型
+tiktoken = { version = "4.1", default-features = false, features = ["vocab-openai"] }
+# 外部 TTS 引擎音频解码（Live2D 口型方案1：wav/mp3 字节 → f32 PCM 算 RMS 音量）。
+# 仅 wav+mp3+pcm（gpt-sovits/mimo 返回 wav，openai 返回 mp3），不带其余编解码器。
+symphonia = { version = "0.5", default-features = false, features = ["wav", "mp3", "pcm"] }
+# ── CUA 电脑操作（embodiment/gui，docs/CUA电脑操作接入设计.md §1.4）──
+# 唯一新依赖，理由（R2 流程）：windows-sys 0.59 的 Win32_UI_Accessibility 只导出
+# oleacc/MSAA 的 C 函数与 UIA 常量，无 IUIAutomation COM 接口（实测接口数=0），
+# 控件树主路必须用本 crate。版本取 0.61（Cargo.lock 已有的传递依赖版本，零新增下载）；
+# 使用面严格限制在 embodiment/gui/uia.rs 单文件。SendInput/GetLastInputInfo/RegisterHotKey
+# 等键鼠兜底仍走既有 windows-sys（feature 已开），不给本依赖扩面。
+windows = { version = "0.61", features = ["Win32_UI_Accessibility", "Win32_System_Com", "Win32_Foundation"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"
+# 滑动窗口超时兜底测试用 start_paused 虚拟时钟（feature 可加性：仅测试构建生效）
+tokio = { version = "1", features = ["test-util"] }
+# 日志层可观察终态的探针（test_support::captured_tracing）：只断"函数算出了那句话"挡不住
+# "算好了但没往文件层写"，所以测试里要装一个临时订阅器把 tracing 的输出接住。
+# 与 app 壳 `src-tauri/Cargo.toml` 同一版本；feature 可加性 ⇒ 不进生产依赖。
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+
+# 评测 harness：依赖 test_support（feature "test-helpers" 门控）。
+# 不声明 required-features 时 `cargo clippy --all-targets`（无该 feature）会编译失败。
+[[example]]
+name = "eval_turn"
+required-features = ["test-helpers"]

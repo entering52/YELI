@@ -1,0 +1,90 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "夜璃",
+  "version": "1.1.3",
+  "identifier": "com.fg.yeli",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build && node scripts/prepare-delegation-runtime.mjs",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "hub",
+        "create": false,
+        "visible": false,
+        "title": "夜璃",
+        "width": 980,
+        "height": 680,
+        "minWidth": 720,
+        "minHeight": 520,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": false,
+        "shadow": false,
+        "transparent": true,
+        "alwaysOnTop": false,
+        "center": true
+      },
+      {
+        "label": "splash",
+        "title": "夜璃",
+        "url": "splash.html",
+        "visible": false,
+        "width": 400,
+        "height": 240,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "center": true,
+        "decorations": false,
+        "transparent": false,
+        "shadow": false,
+        "backgroundColor": "#171717"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' ipc: ipc://localhost http://ipc.localhost ws://localhost:1420 http://localhost:1420 http://asset.localhost https://asset.localhost; worker-src 'self' blob:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/models/**/*",
+          "$APPDATA/backgrounds/**/*",
+          "$APPDATA/attachments/**/*",
+          "$RESOURCE/**/*",
+          "**/resources/models/**/*"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"], 
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": [],
+    "resources": [
+      "resources/models/**/*",
+      "resources/sherpa/**/*",
+      "resources/delegation-runtime/bridge.mjs",
+      "resources/delegation-runtime/package.json",
+      "resources/delegation-runtime/package-lock.json",
+      "resources/delegation-runtime/node.exe",
+      "resources/delegation-runtime/runners/**/*"
+    ]
+  }
+}

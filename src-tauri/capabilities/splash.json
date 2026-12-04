@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "splash",
+  "description": "Startup snapshot and own-window close/drag only; no general RPC, config, filesystem, shell or event access",
+  "windows": ["splash"],
+  "permissions": [
+    "allow-get-startup-status",
+    "core:window:allow-close",
+    "core:window:allow-show",
+    "core:window:allow-start-dragging"
+  ]
+}

@@ -1,0 +1,64 @@
+// L5 — 常规辅助窗口（设置 / 聊天室 / Agent Space）的单一真相源。
+// hub 的打开入口与启动期预创建共用同一份规格：尺寸、装饰、位置恢复只写一处，
+// 避免两条路径各自演化出不同窗口（尺寸/标题/透明属性漂移）。
+import type { WebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { useWindowManager, prewarmWindow } from '@/composables/useWindowManager'
+import type { UseWindowManagerOptions } from '@/composables/useWindowManager'
+import { WINDOW_LABELS } from '@/core/windowLabels'
+import { WINDOW_SIZES } from '@/core/windowSizes'
+
+interface AuxWindowSpec extends UseWindowManagerOptions {
+  label: string
+}
+
+/** 创建期公共收尾：去系统阴影。**位置恢复不在此处** —— 它已由建窗收口
+ *  `useWindowManager.ts::createWebviewWindow()` 统一负责（真机日志实测：写在这里会变成
+ *  每个窗口恢复两次，评审 §7.48）。新增常规窗口只需继续用 `onCreated: afterCreate`。 */
+async function afterCreate(win: WebviewWindow): Promise<void> {
+  setTimeout(() => { win.setShadow(false).catch((e) => { console.warn(`[window] ${win.label} setShadow(false) 失败，可能残留系统阴影边框:`, e); }) }, 100)
+}
+
+const SETTINGS_SPEC: AuxWindowSpec = {
+  label: WINDOW_LABELS.settings,
+  windowOptions: { title: '夜璃 设置中心', ...WINDOW_SIZES.settings, decorations: false, transparent: true, resizable: false, center: true, visible: false },
+  onCreated: afterCreate,
+}
+
+const CHAT_ROOM_SPEC: AuxWindowSpec = {
+  label: WINDOW_LABELS.chatRoom,
+  windowOptions: { title: '夜璃 聊天室', ...WINDOW_SIZES.chatRoom, decorations: false, transparent: true, resizable: true, center: true, visible: false },
+  onCreated: afterCreate,
+}
+
+const AGENT_SPACE_SPEC: AuxWindowSpec = {
+  label: WINDOW_LABELS.agentSpace,
+  windowOptions: { title: '夜璃 Agent Space', ...WINDOW_SIZES.agentSpace, decorations: false, transparent: true, resizable: false, center: true, visible: false },
+  onCreated: afterCreate,
+}
+
+/** 预创建顺序：先设置（最常用），后聊天室/Agent Space。 */
+const AUX_WINDOW_SPECS: readonly AuxWindowSpec[] = [SETTINGS_SPEC, CHAT_ROOM_SPEC, AGENT_SPACE_SPEC]
+
+export function useAuxWindows() {
+  return {
+    settings: useWindowManager(SETTINGS_SPEC.label, '/', SETTINGS_SPEC),
+    chatRoom: useWindowManager(CHAT_ROOM_SPEC.label, '/', CHAT_ROOM_SPEC),
+    agent: useWindowManager(AGENT_SPACE_SPEC.label, '/', AGENT_SPACE_SPEC),
+  }
+}
+
+/**
+ * 启动期预创建三个常规窗口（隐藏 + 入缓存）。串行执行：同时拉起 3 个 WebView2
+ * 会与 Live2D 首帧抢 CPU，逐个建窗把尖峰摊平。单个失败只记日志——预创建是
+ * 提速措施，失败时首次点击退回原来的建窗路径，功能不受影响。
+ */
+export async function prewarmAuxWindows(): Promise<void> {
+  for (const spec of AUX_WINDOW_SPECS) {
+    try {
+      await prewarmWindow(spec.label, '/', spec)
+      console.info(`[window:${spec.label}] prewarmed`)
+    } catch (error) {
+      console.warn(`[window:${spec.label}] prewarm failed:`, error)
+    }
+  }
+}

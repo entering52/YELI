@@ -1,0 +1,700 @@
+[
+ {
+  "id": "s3",
+  "file": "s3.png",
+  "label": "献唱一曲",
+  "tags": [
+   "唱歌",
+   "音乐"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s4",
+  "file": "s4.png",
+  "label": "创作中",
+  "tags": [
+   "创作",
+   "画画",
+   "写作",
+   "工作"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s5",
+  "file": "s5.png",
+  "label": "今日运势",
+  "tags": [
+   "运势",
+   "占卜",
+   "抽签"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s6",
+  "file": "s6.png",
+  "label": "救一下",
+  "tags": [
+   "求助",
+   "救命",
+   "帮忙"
+  ],
+  "emotion": "sad"
+ },
+ {
+  "id": "s7",
+  "file": "s7.png",
+  "label": "转圈圈",
+  "tags": [
+   "转圈",
+   "开心"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s8",
+  "file": "s8.png",
+  "label": "雪喵完成",
+  "tags": [
+   "完成",
+   "搞定",
+   "雪喵"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s9",
+  "file": "s9.png",
+  "label": "比个喵",
+  "tags": [
+   "喵",
+   "可爱",
+   "比耶"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s11",
+  "file": "s11.png",
+  "label": "有点无聊",
+  "tags": [
+   "无聊",
+   "闲"
+  ],
+  "emotion": "sleepy"
+ },
+ {
+  "id": "s12",
+  "file": "s12.png",
+  "label": "欸-惊讶",
+  "tags": [
+   "惊讶",
+   "诶"
+  ],
+  "emotion": "surprised"
+ },
+ {
+  "id": "s14",
+  "file": "s14.png",
+  "label": "好吃",
+  "tags": [
+   "美食",
+   "好吃",
+   "吃"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s17",
+  "file": "s17.png",
+  "label": "让我想想",
+  "tags": [
+   "思考",
+   "想想"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s18",
+  "file": "s18.png",
+  "label": "认真中",
+  "tags": [
+   "专注",
+   "认真",
+   "工作"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s19",
+  "file": "s19.png",
+  "label": "有点尴尬",
+  "tags": [
+   "尴尬"
+  ],
+  "emotion": "shy"
+ },
+ {
+  "id": "s20",
+  "file": "s20.png",
+  "label": "搞定",
+  "tags": [
+   "搞定",
+   "完成",
+   "做完"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s21",
+  "file": "s21.png",
+  "label": "抱抱-爱心",
+  "tags": [
+   "拥抱",
+   "爱心",
+   "安慰"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s22",
+  "file": "s22.png",
+  "label": "谢谢你",
+  "tags": [
+   "感谢",
+   "谢谢"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s23",
+  "file": "s23.png",
+  "label": "嘿嘿",
+  "tags": [
+   "偷笑",
+   "嘿嘿"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s24",
+  "file": "s24.png",
+  "label": "加油呀",
+  "tags": [
+   "鼓励",
+   "加油"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s25",
+  "file": "s25.png",
+  "label": "收到-敬礼",
+  "tags": [
+   "收到",
+   "好的",
+   "了解",
+   "敬礼"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s26",
+  "file": "s26.png",
+  "label": "连接中",
+  "tags": [
+   "等待",
+   "加载",
+   "连接"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s27",
+  "file": "s27.png",
+  "label": "电量告急",
+  "tags": [
+   "没电",
+   "累",
+   "疲惫"
+  ],
+  "emotion": "sleepy"
+ },
+ {
+  "id": "s28",
+  "file": "s28.png",
+  "label": "摸鱼中",
+  "tags": [
+   "摸鱼",
+   "偷懒"
+  ],
+  "emotion": "sleepy"
+ },
+ {
+  "id": "s29",
+  "file": "s29.png",
+  "label": "侦查中",
+  "tags": [
+   "观察",
+   "搜索",
+   "侦查"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s30",
+  "file": "s30.png",
+  "label": "暂停一下",
+  "tags": [
+   "暂停",
+   "等一下"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s31",
+  "file": "s31.png",
+  "label": "补充能量",
+  "tags": [
+   "充电",
+   "补充",
+   "吃"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s32",
+  "file": "s32.png",
+  "label": "系统警报",
+  "tags": [
+   "警报",
+   "警告",
+   "出事"
+  ],
+  "emotion": "surprised"
+ },
+ {
+  "id": "s33",
+  "file": "s33.png",
+  "label": "对不起嘛",
+  "tags": [
+   "道歉",
+   "对不起"
+  ],
+  "emotion": "sad"
+ },
+ {
+  "id": "s34",
+  "file": "s34.png",
+  "label": "呜哇大哭",
+  "tags": [
+   "大哭",
+   "哭",
+   "难过"
+  ],
+  "emotion": "sad"
+ },
+ {
+  "id": "s35",
+  "file": "s35.png",
+  "label": "我真是服了",
+  "tags": [
+   "无语",
+   "服了",
+   "无奈"
+  ],
+  "emotion": "angry"
+ },
+ {
+  "id": "s36",
+  "file": "s36.png",
+  "label": "小意思啦",
+  "tags": [
+   "轻松",
+   "自信",
+   "小事"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s37",
+  "file": "s37.png",
+  "label": "嗯你说",
+  "tags": [
+   "倾听",
+   "请说"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s40",
+  "file": "s40.png",
+  "label": "真的假的",
+  "tags": [
+   "真的吗",
+   "不敢相信"
+  ],
+  "emotion": "surprised"
+ },
+ {
+  "id": "s42",
+  "file": "s42.png",
+  "label": "拜托了",
+  "tags": [
+   "请求",
+   "拜托"
+  ],
+  "emotion": "shy"
+ },
+ {
+  "id": "s44",
+  "file": "s44.png",
+  "label": "嗯-疑惑",
+  "tags": [
+   "疑惑",
+   "困惑",
+   "不懂"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s45",
+  "file": "s45.png",
+  "label": "晚安",
+  "tags": [
+   "晚安",
+   "睡觉"
+  ],
+  "emotion": "sleepy"
+ },
+ {
+  "id": "s46",
+  "file": "s46.png",
+  "label": "脸红了",
+  "tags": [
+   "脸红",
+   "害羞"
+  ],
+  "emotion": "shy"
+ },
+ {
+  "id": "s49",
+  "file": "s49.png",
+  "label": "喵",
+  "tags": [
+   "喵",
+   "猫"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s50",
+  "file": "s50.png",
+  "label": "诶嘿",
+  "tags": [
+   "卖萌",
+   "吐舌",
+   "诶嘿"
+  ],
+  "emotion": "shy"
+ },
+ {
+  "id": "s51",
+  "file": "s51.png",
+  "label": "哼-傲娇",
+  "tags": [
+   "傲娇",
+   "哼"
+  ],
+  "emotion": "angry"
+ },
+ {
+  "id": "s53",
+  "file": "s53.png",
+  "label": "啊-震惊",
+  "tags": [
+   "震惊",
+   "吓到"
+  ],
+  "emotion": "surprised"
+ },
+ {
+  "id": "s54",
+  "file": "s54.png",
+  "label": "好耶",
+  "tags": [
+   "欢呼",
+   "太好了",
+   "耶"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s55",
+  "file": "s55.png",
+  "label": "不要-抗拒",
+  "tags": [
+   "拒绝",
+   "不要"
+  ],
+  "emotion": "angry"
+ },
+ {
+  "id": "s56",
+  "file": "s56.png",
+  "label": "收到-敬礼",
+  "tags": [
+   "收到",
+   "好的",
+   "了解",
+   "敬礼"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s57",
+  "file": "s57.png",
+  "label": "在想什么呢",
+  "tags": [
+   "好奇",
+   "询问"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s58",
+  "file": "s58.png",
+  "label": "好喜欢你",
+  "tags": [
+   "喜欢",
+   "爱",
+   "表白"
+  ],
+  "emotion": "shy"
+ },
+ {
+  "id": "s59",
+  "file": "s59.png",
+  "label": "在吗",
+  "tags": [
+   "在吗",
+   "打招呼",
+   "询问"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s60",
+  "file": "s60.png",
+  "label": "晚安",
+  "tags": [
+   "晚安",
+   "睡觉"
+  ],
+  "emotion": "sleepy"
+ },
+ {
+  "id": "s62",
+  "file": "s62.png",
+  "label": "喝奶茶",
+  "tags": [
+   "奶茶",
+   "休息",
+   "饮料"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s65",
+  "file": "s65.png",
+  "label": "比心",
+  "tags": [
+   "比心",
+   "爱心",
+   "喜欢"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s68",
+  "file": "s68.png",
+  "label": "好看吗",
+  "tags": [
+   "好看",
+   "展示",
+   "询问"
+  ],
+  "emotion": "shy"
+ },
+ {
+  "id": "s69",
+  "file": "s69.png",
+  "label": "在看-读书",
+  "tags": [
+   "读书",
+   "阅读",
+   "学习"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s72",
+  "file": "s72.png",
+  "label": "思考中",
+  "tags": [
+   "思考",
+   "想想"
+  ],
+  "emotion": "thinking"
+ },
+ {
+  "id": "s73",
+  "file": "s73.png",
+  "label": "好耶完成了",
+  "tags": [
+   "完成",
+   "好耶",
+   "成功"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s74",
+  "file": "s74.png",
+  "label": "请多指教",
+  "tags": [
+   "问候",
+   "请多指教",
+   "初次见面"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s75",
+  "file": "s75.png",
+  "label": "有点害羞",
+  "tags": [
+   "害羞"
+  ],
+  "emotion": "shy"
+ },
+ {
+  "id": "s76",
+  "file": "s76.png",
+  "label": "辛苦了",
+  "tags": [
+   "辛苦",
+   "慰问",
+   "感谢"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s77",
+  "file": "s77.png",
+  "label": "等我一下",
+  "tags": [
+   "等待",
+   "稍等"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s79",
+  "file": "s79.png",
+  "label": "好奇",
+  "tags": [
+   "好奇",
+   "探头"
+  ],
+  "emotion": "surprised"
+ },
+ {
+  "id": "s81",
+  "file": "s81.png",
+  "label": "干饭",
+  "tags": [
+   "吃饭",
+   "干饭",
+   "美食"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s82",
+  "file": "s82.png",
+  "label": "写不完了",
+  "tags": [
+   "写不完",
+   "崩溃",
+   "工作",
+   "加班"
+  ],
+  "emotion": "sad"
+ },
+ {
+  "id": "s83",
+  "file": "s83.png",
+  "label": "下班",
+  "tags": [
+   "下班",
+   "收工"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s84",
+  "file": "s84.png",
+  "label": "大扫除",
+  "tags": [
+   "打扫",
+   "清理",
+   "整理"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s85",
+  "file": "s85.png",
+  "label": "打游戏",
+  "tags": [
+   "游戏",
+   "玩"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s86",
+  "file": "s86.png",
+  "label": "拜拜",
+  "tags": [
+   "再见",
+   "拜拜"
+  ],
+  "emotion": "neutral"
+ },
+ {
+  "id": "s87",
+  "file": "s87.png",
+  "label": "你好",
+  "tags": [
+   "你好",
+   "问候",
+   "打招呼"
+  ],
+  "emotion": "happy"
+ },
+ {
+  "id": "s88",
+  "file": "s88.png",
+  "label": "起不来",
+  "tags": [
+   "赖床",
+   "起不来",
+   "困"
+  ],
+  "emotion": "sleepy"
+ }
+]

@@ -1,0 +1,855 @@
+/* ═══════════════════════════════════════════════════════════════════
+    夜璃 全局设计 Token — 唯一真相源（设计系统基础层）
+    基于 DESIGN.md (Luminous Minimalist 设计系统)
+    所有 Tauri 窗口通过 :root 继承，禁止各窗口重复定义
+    个性化外观 Token（聊天室 --chat-*）已迁至 src/styles/themes/theme.css
+    ═══════════════════════════════════════════════════════════════════ */
+
+/* ═══ 本地字体（2026-11-03 起，替代 index.html 的 Google Fonts 外链）═══
+    此前从 fonts.googleapis.com 载 Inter / Plus Jakarta Sans / Zen Kaku
+    Gothic New / JetBrains Mono：断网时该同步 stylesheet 挂起 30s+ 并阻塞
+    其后所有模块脚本（启动排查实测 module 执行延迟 30095ms），是 dev/release
+    共同的外网依赖。本地化取舍（只打包实际用到的）：
+    · Plus Jakarta Sans —— --font-family-primary / --font-body 的首选，真在用
+      → 打包 latin 子集的可变字体（wght 400–700 一个文件覆盖全部字重，27KB）。
+    · JetBrains Mono —— --font-mono 及设置页 .mono 直引，真在用 → 打包 latin
+      子集可变字体（wght 400–600，30KB）。两族合计 ~57KB，比 7 个静态实例
+      （~190KB）更省。
+    · Inter —— 全仓无任何 font-family 引用（纯死链）→ 移除，不打包。
+    · Zen Kaku Gothic New —— 仅被 --font-display 引用，而该 token 及其
+      --text-display-* / --text-headline-md 消费链在应用内 0 引用 → 不打包
+      （日文字体每字重数 MB），栈里保留族名（本机装了就用）并回落系统字体。
+    · 中文/latin-ext 等字形：与改前行为一致，由浏览器 font-linking 落到
+      系统字体（YaHei 等），unicode-range 保持 Google 的 latin 切片不变。 */
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  /* 可变字体（css2 多字重请求返回单文件共享 URL，实测各字重 MD5 一致）：
+     区间声明让浏览器从 wght 轴实例化 400/500/600/700。 */
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../assets/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  /* 可变字体：wght 400–600 单文件。 */
+  font-weight: 400 600;
+  font-display: swap;
+  src: url('../assets/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ═══ 暗色模式 (默认) ═══ */
+:root {
+  --theme-swatch-dark: #171717;
+  --theme-swatch-light: #fafafa;
+  --text-on-accent: var(--clr-on-primary);
+  --yeli-text-on-accent: var(--text-on-accent);
+  --terminal-background: var(--clr-surface-container-lowest);
+  --terminal-foreground: var(--text-primary);
+  --terminal-cursor: var(--text-primary);
+  --terminal-selection: var(--interactive-focus);
+  --terminal-black: #555555;
+  --terminal-red: #ed8f8f;
+  --terminal-green: #88c797;
+  --terminal-yellow: #dfc17e;
+  --terminal-blue: #8bb4e0;
+  --terminal-magenta: #c99ec9;
+  --terminal-cyan: #88c9cc;
+  --terminal-white: #d4d4d4;
+  --terminal-bright-black: #999999;
+  --terminal-bright-red: #ffaaaa;
+  --terminal-bright-green: #a4ddb0;
+  --terminal-bright-yellow: #f1d59a;
+  --terminal-bright-blue: #acd0f5;
+  --terminal-bright-magenta: #dfb9df;
+  --terminal-bright-cyan: #a9e0e2;
+  --terminal-bright-white: #fafafa;
+  /* 原生控件（select 展开弹层/滚动条等）按深色渲染 —— 否则 Windows 下
+     下拉菜单按系统浅色渲染，选中项出现"浅灰底+黑字"割裂深色主题 */
+  color-scheme: dark;
+
+  /* ═══════════════════════════════════════════════
+     颜色系统 (Color Tokens)
+     ═══════════════════════════════════════════════ */
+
+  /* ── 主色 (Primary) ── */
+  --clr-primary: #ededed;
+  --clr-on-primary: #171717;
+  --clr-primary-container: #383838;
+  --clr-on-primary-container: #ededed;
+  --clr-inverse-primary: #000000;
+
+  /* ── 次要色 (Secondary) ── */
+  --clr-secondary: #c7c7c7;
+  --clr-on-secondary: #202020;
+  --clr-secondary-container: #383838;
+  --clr-on-secondary-container: #e5e5e5;
+
+  /* ── 第三色 (Tertiary) ── */
+  --clr-tertiary: #c7c7c7;
+  --clr-on-tertiary: #202020;
+  --clr-tertiary-container: #383838;
+  --clr-on-tertiary-container: #e5e5e5;
+
+  /* ── 错误色 (Error) ── */
+  --clr-error: #ffb4ab;
+  --clr-on-error: #690005;
+  --clr-error-container: #93000a;
+  --clr-on-error-container: #ffdad6;
+
+  /* ── 状态色 (Success / Info) ──
+     深色沿用组件里原本手写的两档柔和色（零视觉变化）；
+     亮色是同色相压暗版 —— 原先直接把 #a6e3a1/#89b4fa 写在组件里，
+     放到白底上只有 1.49:1 / 2.11:1，「已授权」徽标等于没印。 */
+  --clr-success: #a6e3a1;
+  --clr-info: #89b4fa;
+
+  /* ── 表面色 (Surface) ── */
+  --clr-surface: #171717;
+  --clr-surface-dim: #111111;
+  --clr-surface-bright: #343434;
+  --clr-surface-container-lowest: #101010;
+  --clr-surface-container-low: #1b1b1b;
+  --clr-surface-container: #222222;
+  --clr-surface-container-high: #2b2b2b;
+  --clr-surface-container-highest: #363636;
+  --clr-on-surface: #ededed;
+  --clr-on-surface-variant: #bcbcbc;
+  /* 三级文本独立一档：--clr-outline 是「描边级」灰（图形 3:1 即可），
+     三级文本需要 AA 正文 4.5:1。原先两者共用 #999999，
+     在 --clr-surface-container-highest(#363636) 上只有 4.24:1。 */
+  --clr-on-surface-tertiary: #a3a3a3;
+  --clr-inverse-surface: #ededed;
+  --clr-inverse-on-surface: #171717;
+
+  /* ── 背景 (Background) ── */
+  --clr-background: #171717;
+  --clr-on-background: #ededed;
+  --clr-surface-variant: #2b2b2b;
+
+  /* ── 轮廓 (Outline) ── */
+  --clr-outline: #999999;
+  --clr-outline-variant: #454545;
+  --clr-surface-tint: #c7c7c7;
+
+  /* ── Fixed 变体 (交互点缀) ── */
+  --clr-primary-fixed: #e5e2e3;
+  --clr-primary-fixed-dim: #c8c6c7;
+  --clr-on-primary-fixed: #1b1b1c;
+  --clr-on-primary-fixed-variant: #474647;
+  --clr-secondary-fixed: #e3e1ec;
+  --clr-secondary-fixed-dim: #c6c5cf;
+  --clr-on-secondary-fixed: #1a1b22;
+  --clr-on-secondary-fixed-variant: #46464e;
+  --clr-tertiary-fixed: #e2e2e3;
+  --clr-tertiary-fixed-dim: #c6c6c7;
+  --clr-on-tertiary-fixed: #1a1c1d;
+  --clr-on-tertiary-fixed-variant: #454748;
+
+  /* ═══════════════════════════════════════════════
+     毛玻璃 (Glassmorphism)
+     ═══════════════════════════════════════════════ */
+  --glass-bg: rgba(30, 30, 30, 0.50);
+  --glass-blur: 20px;
+  --glass-saturate: 100%;
+  --glass-border: 1px solid rgba(255, 255, 255, 0.08);
+  --glass-highlight: rgba(255, 255, 255, 0.04);
+  --glass-shadow: 0 10px 40px rgba(0, 0, 0, 0.40);
+  --glass-rim-light: rgba(255, 255, 255, 0.06);
+  --glass-radius: 16px;
+
+  /* ═══════════════════════════════════════════════
+     排版 (Typography)
+     ═══════════════════════════════════════════════ */
+  --font-family-primary: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* ── 字体层级 (Font Hierarchy) ── */
+  /* Zen Kaku Gothic New 自 2026-11-03 不再走 Google Fonts 外链（消费链
+     --text-display-* / --text-headline-md 在应用内 0 引用，不值得为它打包
+     数 MB 的日文字体）：保留族名（本机已装则用），否则回落系统日文/中文字体。 */
+  --font-display: 'Zen Kaku Gothic New', 'Yu Gothic UI', 'Microsoft YaHei UI', 'Plus Jakarta Sans', sans-serif;  /* 日文圆体优先 */
+  --font-body: 'Plus Jakarta Sans', -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', monospace;
+
+  --text-display-lg: 700 48px/56px var(--font-display);
+  --text-display-lg-mobile: 700 32px/40px var(--font-display);
+  --text-headline-md: 600 24px/32px var(--font-display);
+  --text-body-lg: 400 18px/28px var(--font-body);
+  --text-body-md: 400 16px/24px var(--font-body);
+  --text-body-sm: 400 13px/20px var(--font-body);
+  --text-label-caps: 600 12px/16px var(--font-body);
+
+  /* ── 向后兼容排版别名 ── */
+  --text-headline-xl: var(--text-display-lg);
+  --text-headline-lg: var(--text-display-lg-mobile);
+  --text-headline-lg-mobile: var(--text-display-lg-mobile);
+  --text-label-md: var(--text-label-caps);
+  --text-label-sm: 500 11px/14px var(--font-body);
+
+  /* ═══════════════════════════════════════════════
+     间距 (Spacing)
+     ═══════════════════════════════════════════════ */
+  --spacing-unit: 8px;
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+  --spacing-2xl: 48px;
+  --spacing-3xl: 64px;
+  --spacing-gutter: 24px;
+  --spacing-margin-mobile: 20px;
+  --spacing-margin-desktop: 64px;
+  --container-max: 1280px;
+
+  /* ── 向后兼容间距别名 ── */
+  --spacing-base: var(--spacing-unit);
+
+  /* ═══════════════════════════════════════════════
+     圆角 (Border Radius)
+     ═══════════════════════════════════════════════ */
+  --radius-sm: 8px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 16px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+
+  /* ── 滚动条宽度单一真相源 ──
+     全局 ::-webkit-scrollbar 用它取值。
+     注意：`scrollbar-gutter: stable` 的容器会把这个宽度从内容盒里扣掉，且实际占用按设备
+     像素取整（125% 缩放下名义 6px 实际占 5.6px），子元素既到不了容器边缘，用 calc 去补
+     又会亚像素溢出成横向滚动条 —— 所以「行要贴容器右边缘」的滚动容器不要用该属性。 */
+  --scrollbar-width: 6px;
+
+  /* ═══════════════════════════════════════════════
+     动效 (Motion Tokens)
+     ═══════════════════════════════════════════════ */
+  --duration-instant: 100ms;
+  --duration-fast: 150ms;
+  --duration-normal: 300ms;
+  --duration-slow: 500ms;
+  --duration-reveal: 800ms;
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --starmap-breath-duration: 4s;
+  --starmap-constellation-fade: 600ms;
+  --starmap-timeline-autohide: 400ms;
+
+  /* ═══════════════════════════════════════════════
+     阴影 (Shadows / Elevation)
+     ═══════════════════════════════════════════════ */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.20);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.30);
+  --shadow-xl: 0 10px 40px rgba(0, 0, 0, 0.35);
+  --shadow-ambient: 0 10px 40px rgba(0, 0, 0, 0.15);
+
+  /* ═══════════════════════════════════════════════
+     层叠 (Z Scale) — 只有"谁压在谁上面"有语义时才分档
+     ═══════════════════════════════════════════════
+     为什么需要这张表（2026-09-25，评审 R12 的第一刀）：此前四个
+     `position: fixed` 遮罩各写 `z-index: 99999`（图片预览、素材灯箱、
+     工具确认弹层、提问弹层），**同档 = 平手 = 由 DOM 顺序决定谁在上面**，
+     也就是"未定义行为"。要命的是它落在确认门上：素材预览盖住
+     ToolConfirmPopup ⇒ 用户看不见要批什么，agent 在那儿静默等到超时。
+     规则：新增遮罩先想清楚它属于哪一档，**不许再写裸数字**——
+     `scripts/z-index-scale.test.mjs` 拦 ≥1000 的裸 z-index。
+     档位间距留大：中间要插一档时不必重排既有值。
+     ⚠️ **dialog 低于 lightbox 不是设计判断，是既有行为的平移**：这五个遮罩
+     里前四个同写 99999、确认框写 9999，所以历史上"素材预览盖住确认框"就是
+     既成事实。本轮只拆开那个平手（alert 必须最高），其余相对次序一律不动——
+     要改 dialog/lightbox 得先有人眼看一遍，别在提交里顺手改。 */
+  --z-raised: 10;
+  --z-overlay: 1000;
+  /* toast 高于设置页遮罩（"已保存"要看得见）、低于阻塞式确认框
+     （等用户回答的东西不该被一条提示盖住）——这也是它原来 1010 相对
+     那两个值（1000 / 9999）的实际次序，本行只是把巧合写成约定。 */
+  --z-toast: 1500;
+  --z-dialog: 2000;
+  --z-lightbox: 3000;
+  --z-alert: 4000;
+
+  /* ═══════════════════════════════════════════════
+     交互状态 (Interactive States)
+     ═══════════════════════════════════════════════ */
+  --interactive-primary: var(--clr-primary);
+  --interactive-secondary: rgba(255, 255, 255, 0.10);
+  --interactive-hover: rgba(255, 255, 255, 0.05);
+  --interactive-pressed: rgba(255, 255, 255, 0.10);
+  --interactive-focus: rgba(255, 255, 255, 0.15);
+  --interactive-accent: var(--clr-primary);
+
+  /* ═══════════════════════════════════════════════
+     边框 (Borders)
+     ═══════════════════════════════════════════════ */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-focus: rgba(255, 255, 255, 0.30);
+
+  /* ═══════════════════════════════════════════════
+     状态色 (Status Colors)
+     ═══════════════════════════════════════════════ */
+  --status-success: #66bb6a;
+  --status-warning: #ffa726;
+  --status-danger: var(--clr-error);
+  --status-info: #8bb4e0;
+
+  /* ═══════════════════════════════════════════════
+     图标 (Icons)
+     ═══════════════════════════════════════════════ */
+  --icon-primary: #c7c7c7;
+  --icon-secondary: #999999;
+  --icon-disabled: #696969;
+
+  /* ═══════════════════════════════════════════════
+     输入框 (Input Fields)
+     ═══════════════════════════════════════════════ */
+  --input-bg: rgba(255, 255, 255, 0.06);
+  --input-border: rgba(255, 255, 255, 0.12);
+  --input-text: var(--clr-on-surface);
+  --input-placeholder: #999999;
+
+  /* ═══════════════════════════════════════════════
+     毛玻璃按钮 (Glass Buttons)
+     ═══════════════════════════════════════════════ */
+  --btn-glass-bg: rgba(255, 255, 255, 0.06);
+  --btn-glass-hover: rgba(255, 255, 255, 0.12);
+  --btn-glass-active: rgba(255, 255, 255, 0.18);
+
+  /* ═══════════════════════════════════════════════
+     遮罩层 (Overlay)
+     ═══════════════════════════════════════════════ */
+  --overlay-bg: rgba(0, 0, 0, 0.50);
+
+  /* ═══════════════════════════════════════════════
+     品牌渐变 (Gradients)
+     ═══════════════════════════════════════════════ */
+  --gradient-brand: linear-gradient(135deg, var(--clr-primary), var(--clr-secondary));
+  --gradient-surface: linear-gradient(135deg, var(--clr-surface), var(--clr-surface-container));
+
+  /* ═══════════════════════════════════════════════
+     窗口氛围光 (Ambient) — HubView 光晕 orbs / 顶部高光 / 输入焦点光
+     主题采用中性层级，兼容旧氛围 token 但禁用装饰光晕
+     ═══════════════════════════════════════════════ */
+  --ambient-orb-1: transparent;
+  --ambient-orb-2: transparent;
+  --ambient-orb-3: transparent;
+  --ambient-halo-1: transparent;
+  --ambient-halo-2: transparent;
+  --ambient-halo-3: transparent;
+  --focus-glow: var(--interactive-focus);
+
+  /* ═══════════════════════════════════════════════
+     夜璃品牌色 (Yeli Brand Accent)
+     保留现有 clr-* Token 不变，追加品牌层供强调/渐变/光晕
+     ═══════════════════════════════════════════════ */
+  --yeli-accent: var(--clr-primary);
+  --yeli-accent-soft: color-mix(in srgb, var(--clr-primary) 10%, transparent);
+  --yeli-accent-glow: color-mix(in srgb, var(--clr-primary) 14%, transparent);
+  --yeli-gradient-brand: linear-gradient(135deg, var(--clr-primary), var(--clr-secondary));
+  --yeli-gradient-warm: linear-gradient(135deg, var(--clr-secondary), var(--clr-primary));
+  --yeli-surface-raised: #2b2b2b;
+  --yeli-text-accent: var(--clr-primary);
+
+  /* ═══════════════════════════════════════════════
+     组件专用 Token
+     ═══════════════════════════════════════════════ */
+  --toggle-knob-bg: #ffffff;
+  --settings-item-active-bg: rgba(255, 255, 255, 0.08);
+  --settings-item-hover-bg: rgba(255, 255, 255, 0.04);
+  --settings-accent-bg: rgba(255, 255, 255, 0.06);
+
+  /* ═══════════════════════════════════════════════
+     记忆星图 (--starmap-*)
+     画布随主题（暗/亮双色）；UI chrome（工具条/详情卡/时间轴）亦随主题
+     ═══════════════════════════════════════════════ */
+  --starmap-bg: #111111;
+  --starmap-node-pos: #ffb4ab;
+  --starmap-node-neg: #aac7ff;
+  --starmap-edge: rgba(200, 198, 199, 0.18);
+  --starmap-archived: rgba(200, 198, 199, 0.28);
+  --starmap-ripple: rgba(255, 180, 171, 0.85);
+  --starmap-focus: rgba(240, 241, 241, 0.90);
+
+  /* ── 星图玻璃面板（夜璃 = Night Glass）── */
+  --starmap-void: #111111;
+  --starmap-glass: rgba(23, 23, 23, 0.94);
+  --starmap-glass-border: rgba(255, 255, 255, 0.06);
+  --starmap-glass-hover: rgba(43, 43, 43, 0.96);
+  --starmap-constellation: color-mix(in srgb, var(--clr-primary) 35%, transparent);
+  --starmap-constellation-glow: transparent;
+  --starmap-empty-glow: transparent;
+  --starmap-empty-star: rgba(255, 255, 255, 0.08);
+  --starmap-accent-line: var(--border-strong);
+  --starmap-zoom-btn-bg: rgba(23, 23, 23, 0.94);
+  --starmap-timeline-handle: rgba(255, 255, 255, 0.2);
+  --starmap-badge-bg: var(--interactive-hover);
+  --starmap-badge-text: var(--text-secondary);
+
+  /* ═══════════════════════════════════════════════
+     兼容别名 (旧变量映射，零改动过渡)
+     子组件可通过这些别名访问新系统
+     ═══════════════════════════════════════════════ */
+  --panel-bg: var(--clr-surface-container);
+  --panel-border: var(--border-default);
+  --panel-shadow-in: 0 0.5px 0 var(--glass-highlight) inset;
+  --panel-shadow-out: var(--shadow-lg);
+  --text-primary: var(--clr-on-surface);
+  --text-secondary: var(--clr-on-surface-variant);
+  --text-tertiary: var(--clr-on-surface-tertiary);
+  --text-disabled: var(--icon-disabled);
+  --text-label: var(--text-tertiary);
+  --icon-fill: var(--icon-primary);
+  --icon-muted: var(--icon-secondary);
+  --border-sep: var(--border-subtle);
+  --btn-glass: var(--btn-glass-bg);
+  --surface-0: var(--clr-surface-container-low);
+  --surface-1: var(--clr-surface-container);
+  --surface-2: var(--clr-surface-container-high);
+  --surface-3: var(--clr-surface-container-highest);
+  --bg-primary: var(--clr-surface-container);
+  --bg-tertiary: var(--interactive-secondary);
+  --accent: var(--clr-primary);
+
+  /* ── 原生下拉自绘箭头（全局 select 基线用，亮色主题另有覆盖）── */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a9aeb8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* ═══ 个性化外观 Token（聊天室 --chat-*）═══
+     已迁移至 src/styles/themes/theme.css（唯一真相源）
+     本文件只保留设计系统基础 token */
+
+  /* ── 全局基础 ── */
+  font-family: var(--font-family-primary);
+  color: var(--clr-on-surface);
+  background: transparent;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+    亮色模式 (.light-theme)
+    使用 DESIGN.md frontmatter 中精确的 50 个色值
+    ═══════════════════════════════════════════════════════════════════ */
+:root.light-theme {
+  --terminal-black: #202020;
+  --terminal-red: #a52b36;
+  --terminal-green: #236c3b;
+  --terminal-yellow: #796000;
+  --terminal-blue: #235d97;
+  --terminal-magenta: #844486;
+  --terminal-cyan: #12666b;
+  --terminal-white: #666666;
+  --terminal-bright-black: #555555;
+  --terminal-bright-red: #a52b36;
+  --terminal-bright-green: #236c3b;
+  --terminal-bright-yellow: #796000;
+  --terminal-bright-blue: #235d97;
+  --terminal-bright-magenta: #844486;
+  --terminal-bright-cyan: #12666b;
+  --terminal-bright-white: #454545;
+  /* 原生控件按浅色渲染（与 :root 的 dark 声明互斥切换） */
+  color-scheme: light;
+
+  /* ═══════════════════════════════════════════════
+     颜色系统 (Color Tokens)
+     ═══════════════════════════════════════════════ */
+
+  /* ── 主色 (Primary) ── */
+  --clr-primary: #202020;
+  --clr-on-primary: #ffffff;
+  --clr-primary-container: #e5e5e5;
+  --clr-on-primary-container: #303030;
+  --clr-inverse-primary: #c8c6c7;
+
+
+
+  /* ── 次要色 (Secondary) ── */
+  --clr-secondary: #555555;
+  --clr-on-secondary: #ffffff;
+  --clr-secondary-container: #e8e8e8;
+  --clr-on-secondary-container: #454545;
+
+  /* ── 第三色 (Tertiary) ── */
+  --clr-tertiary: #202020;
+  --clr-on-tertiary: #ffffff;
+  --clr-tertiary-container: #e5e5e5;
+  --clr-on-tertiary-container: #454545;
+
+  /* ── 错误色 (Error) ── */
+  --clr-error: #ba1a1a;
+  --clr-on-error: #ffffff;
+  --clr-error-container: #ffdad6;
+  --clr-on-error-container: #93000a;
+
+  /* ── 状态色 (Success / Info) 亮色：同色相压暗，八档中性面上 ≥4.75 ── */
+  --clr-success: #17672f;
+  --clr-info: #0b57d0;
+
+  /* ── 表面色 (Surface) ── */
+  --clr-surface: #fafafa;
+  --clr-surface-dim: #e5e5e5;
+  --clr-surface-bright: #ffffff;
+  --clr-surface-container-lowest: #ffffff;
+  --clr-surface-container-low: #f5f5f5;
+  --clr-surface-container: #f0f0f0;
+  --clr-surface-container-high: #e8e8e8;
+  --clr-surface-container-highest: #dedede;
+  --clr-on-surface: #202020;
+  --clr-on-surface-variant: #555555;
+  /* 同上：亮色三级文本从描边灰 #707070（#dedede 上仅 3.68:1）独立到 #5f5f5f，
+     八档中性表面（surface/dim/bright + 五档 container）上最低 4.75:1。 */
+  --clr-on-surface-tertiary: #5f5f5f;
+  --clr-inverse-surface: #303030;
+  --clr-inverse-on-surface: #fafafa;
+
+  /* ── 背景 (Background) ── */
+  --clr-background: #fafafa;
+  --clr-on-background: #202020;
+  --clr-surface-variant: #e8e8e8;
+
+  /* ── 轮廓 (Outline) ── */
+  --clr-outline: #707070;
+  --clr-outline-variant: #c7c7c7;
+  --clr-surface-tint: #555555;
+
+  /* ── Fixed 变体 ── */
+  --clr-primary-fixed: #e5e2e3;
+  --clr-primary-fixed-dim: #c8c6c7;
+  --clr-on-primary-fixed: #1b1b1c;
+  --clr-on-primary-fixed-variant: #474647;
+  --clr-secondary-fixed: #e3e1ec;
+  --clr-secondary-fixed-dim: #c6c5cf;
+  --clr-on-secondary-fixed: #1a1b22;
+  --clr-on-secondary-fixed-variant: #46464e;
+  --clr-tertiary-fixed: #e2e2e3;
+  --clr-tertiary-fixed-dim: #c6c6c7;
+  --clr-on-tertiary-fixed: #1a1c1d;
+  --clr-on-tertiary-fixed-variant: #454748;
+
+  /* ═══════════════════════════════════════════════
+     毛玻璃 (Glassmorphism)
+     ═══════════════════════════════════════════════ */
+  --glass-bg: rgba(255, 255, 255, 0.30);
+  --glass-blur: 20px;
+  --glass-saturate: 100%;
+  --glass-border: 1px solid rgba(0, 0, 0, 0.08);
+  --glass-highlight: rgba(255, 255, 255, 0.60);
+  --glass-shadow: 0 10px 40px rgba(0, 0, 0, 0.06);
+  --glass-rim-light: rgba(255, 255, 255, 0.10);
+  --glass-radius: 16px;
+
+  /* ═══════════════════════════════════════════════
+     阴影 (Shadows / Elevation)
+     ═══════════════════════════════════════════════ */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.08);
+  --shadow-xl: 0 10px 40px rgba(0, 0, 0, 0.05);
+  --shadow-ambient: 0 10px 40px rgba(0, 0, 0, 0.03);
+
+  /* ═══════════════════════════════════════════════
+     交互状态 (Interactive States)
+     ═══════════════════════════════════════════════ */
+  --interactive-primary: var(--clr-primary);
+  --interactive-secondary: rgba(0, 0, 0, 0.08);
+  --interactive-hover: rgba(0, 0, 0, 0.05);
+  --interactive-pressed: rgba(0, 0, 0, 0.10);
+  --interactive-focus: rgba(0, 0, 0, 0.15);
+  --interactive-accent: var(--clr-primary);
+
+  /* ═══════════════════════════════════════════════
+     边框 (Borders)
+     ═══════════════════════════════════════════════ */
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --border-default: rgba(0, 0, 0, 0.10);
+  --border-strong: rgba(0, 0, 0, 0.15);
+  --border-focus: rgba(0, 0, 0, 0.30);
+
+  /* ═══════════════════════════════════════════════
+     状态色 (Status Colors)
+     ═══════════════════════════════════════════════ */
+  --status-success: #2e7d32;
+  --status-warning: #e65100;
+  --status-danger: var(--clr-error);
+  --status-info: #235d97;
+
+  /* ═══════════════════════════════════════════════
+     图标 (Icons)
+     ═══════════════════════════════════════════════ */
+  --icon-primary: #454545;
+  --icon-secondary: #666666;
+  --icon-disabled: #a0a0a0;
+
+  /* ═══════════════════════════════════════════════
+     输入框 (Input Fields)
+     ═══════════════════════════════════════════════ */
+  --input-bg: rgba(0, 0, 0, 0.03);
+  --input-border: rgba(0, 0, 0, 0.12);
+  --input-text: var(--clr-on-surface);
+  --input-placeholder: #707070;
+
+  /* ═══════════════════════════════════════════════
+     毛玻璃按钮 (Glass Buttons)
+     ═══════════════════════════════════════════════ */
+  --btn-glass-bg: rgba(0, 0, 0, 0.03);
+  --btn-glass-hover: rgba(0, 0, 0, 0.06);
+  --btn-glass-active: rgba(0, 0, 0, 0.10);
+
+  /* ═══════════════════════════════════════════════
+     遮罩层 (Overlay)
+     ═══════════════════════════════════════════════ */
+  --overlay-bg: rgba(0, 0, 0, 0.35);
+
+  /* ═══════════════════════════════════════════════
+     品牌渐变 (Gradients)
+     ═══════════════════════════════════════════════ */
+  --gradient-brand: linear-gradient(135deg, var(--clr-primary), var(--clr-secondary));
+  --gradient-surface: linear-gradient(135deg, var(--clr-surface), var(--clr-surface-container));
+
+  /* ═══════════════════════════════════════════════
+     窗口氛围光 (Ambient) — 亮色下高光更浅
+     ═══════════════════════════════════════════════ */
+  --ambient-orb-1: transparent;
+  --ambient-orb-2: transparent;
+  --ambient-orb-3: transparent;
+  --ambient-halo-1: transparent;
+  --ambient-halo-2: transparent;
+  --ambient-halo-3: transparent;
+  --focus-glow: var(--interactive-focus);
+
+  /* ═══════════════════════════════════════════════
+     夜璃品牌色 (Yeli Brand Accent)
+     保留现有 clr-* Token 不变，追加品牌层供强调/渐变/光晕
+     ═══════════════════════════════════════════════ */
+  --yeli-accent: var(--clr-primary);
+  --yeli-accent-soft: color-mix(in srgb, var(--clr-primary) 10%, transparent);
+  --yeli-accent-glow: color-mix(in srgb, var(--clr-primary) 14%, transparent);
+  --yeli-gradient-brand: linear-gradient(135deg, var(--clr-primary), var(--clr-secondary));
+  --yeli-gradient-warm: linear-gradient(135deg, var(--clr-secondary), var(--clr-primary));
+  --yeli-surface-raised: #ffffff;
+  --yeli-text-accent: var(--clr-primary);
+
+  /* ═══════════════════════════════════════════════
+     组件专用 Token
+     ═══════════════════════════════════════════════ */
+  --toggle-knob-bg: #ffffff;
+  --settings-item-active-bg: rgba(0, 0, 0, 0.08);
+  --settings-item-hover-bg: rgba(0, 0, 0, 0.04);
+  --settings-accent-bg: rgba(0, 0, 0, 0.06);
+
+  /* ═══════════════════════════════════════════════
+     记忆星图 (--starmap-*)
+     画布随主题（暗/亮双色）；UI chrome（工具条/详情卡/时间轴）亦随主题
+     ═══════════════════════════════════════════════ */
+  --starmap-bg: #fafafa;
+  --starmap-node-pos: #ba1a1a;
+  --starmap-node-neg: #0061a4;
+  --starmap-edge: rgba(26, 28, 28, 0.18);
+  --starmap-archived: rgba(26, 28, 28, 0.28);
+  --starmap-ripple: rgba(186, 26, 26, 0.85);
+  --starmap-focus: rgba(26, 28, 28, 0.90);
+
+  /* ── 星图玻璃面板（夜璃 = Night Glass）── */
+  --starmap-void: #fafafa;
+  --starmap-glass: rgba(255, 255, 255, 0.85);
+  --starmap-glass-border: rgba(0, 0, 0, 0.06);
+  --starmap-glass-hover: rgba(255, 255, 255, 0.95);
+  --starmap-constellation: color-mix(in srgb, var(--clr-primary) 35%, transparent);
+  --starmap-constellation-glow: transparent;
+  --starmap-empty-glow: transparent;
+  --starmap-empty-star: rgba(0, 0, 0, 0.06);
+  --starmap-accent-line: var(--border-strong);
+  --starmap-zoom-btn-bg: rgba(255, 255, 255, 0.75);
+  --starmap-timeline-handle: rgba(0, 0, 0, 0.20);
+  --starmap-badge-bg: var(--interactive-hover);
+  --starmap-badge-text: var(--text-secondary);
+
+  /* ═══════════════════════════════════════════════
+     兼容别名 (旧变量映射，零改动过渡)
+     ═══════════════════════════════════════════════ */
+  --panel-bg: var(--clr-surface-container);
+  --panel-border: var(--border-default);
+  --panel-shadow-in: 0 0.5px 0 var(--glass-highlight) inset;
+  --panel-shadow-out: var(--shadow-lg);
+  --text-primary: var(--clr-on-surface);
+  --text-secondary: var(--clr-on-surface-variant);
+  --text-tertiary: var(--clr-on-surface-tertiary);
+  --text-disabled: var(--icon-disabled);
+  --text-label: var(--text-tertiary);
+  --icon-fill: var(--icon-primary);
+  --icon-muted: var(--icon-secondary);
+  --border-sep: var(--border-subtle);
+  --btn-glass: var(--btn-glass-bg);
+  --surface-0: var(--clr-surface-container-low);
+  --surface-1: var(--clr-surface-container);
+  --surface-2: var(--clr-surface-container-high);
+  --surface-3: var(--clr-surface-container-highest);
+  --bg-primary: var(--clr-surface-container);
+  --bg-tertiary: var(--interactive-secondary);
+  --accent: var(--clr-primary);
+
+  /* ── 原生下拉自绘箭头（亮色主题：深灰描边）── */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235a5f6a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* ═══ 个性化外观 Token（聊天室 --chat-*）═══
+     已迁移至 src/styles/themes/theme.css（唯一真相源）
+     本文件只保留设计系统基础 token */
+
+  /* ── 全局基础 ── */
+  font-family: var(--font-family-primary);
+  color: var(--clr-on-surface);
+  background: transparent;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+    原生下拉统一基线（2026-08-26）：全窗口自绘箭头 + option 弹层底色
+    所有 select 默认获得一致外观。注意：class 样式若写 background 简写会清掉
+    箭头（shorthand 重置 background-image）、写 padding 简写会吃掉右侧让位——
+    各处 select 类须写 background-color 并单独补 padding-right。
+   ═══════════════════════════════════════════════════════════════════ */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px;
+  cursor: pointer;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+/* 展开的下拉列表：显式声明 option 底色/文字/选中态（WebView2/Chromium 生效），
+   与 :root color-scheme 双保险——修复 Windows 原生弹层「浅灰底黑字选中项」割裂 */
+select option {
+  background: var(--clr-surface-container);
+  color: var(--clr-on-surface);
+}
+select option:hover,
+select option:checked {
+  background: var(--clr-surface-container-high);
+  color: var(--clr-on-surface);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+     玻璃质感面板 (.glass-panel)
+    可复用的玻璃质感容器类
+    用法：在目标元素上添加 class="glass-panel" 即可获得
+    品牌色偏 + rim light 边缘光晕 + 深度折射模糊
+    ═══════════════════════════════════════════════════════════════════ */
+.glass-panel {
+  position: relative;
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: var(--glass-border);
+  border-radius: var(--glass-radius, var(--radius-2xl));
+  box-shadow:
+    inset 0 0 0 0.5px var(--glass-rim-light),
+    var(--glass-shadow);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+    全局交互基线（2026-08-28 UI 整改）：滚动条 / 选中色 / 键盘焦点环 / 减少动效
+    所有 Tauri 窗口统一继承；组件内已有局部覆盖（更高特异性）不受影响
+    ═══════════════════════════════════════════════════════════════════ */
+
+/* ── 统一细滚动条（此前仅聊天侧栏/消息区局部定义，其余窗口为系统默认粗滚动条）── */
+*::-webkit-scrollbar { width: var(--scrollbar-width); height: var(--scrollbar-width); }
+*::-webkit-scrollbar-thumb { background: var(--clr-outline-variant); border-radius: var(--radius-full); }
+*::-webkit-scrollbar-thumb:hover { background: var(--clr-outline); }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
+/* ── 文本选中的品牌染色（跟随主题 accent 联动）── */
+::selection {
+  background: color-mix(in srgb, var(--yeli-accent) 30%, transparent);
+  color: var(--clr-on-surface);
+}
+
+/* ── 键盘焦点环基线：Tab 导航时统一可见（鼠标点击不触发 :focus-visible）── */
+:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+input:focus-visible,
+textarea:focus-visible {
+  outline: none; /* 输入框焦点由各自的 :focus-within 容器光环承担 */
+}
+
+/* ── 减少动效偏好：装饰性动画/过渡降级为瞬时（无障碍）── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   代码高亮 · 亮色主题覆盖（2026-09-25）
+
+   根因：src/core/markdownRenderer.ts:28 只动态引入 highlight.js 的
+   **github-dark.css**，其 `.hljs{color:#c9d1d9}` 等浅色语法色在亮色主题下
+   压在本就浅的 `<pre>` 背景（MessageBubble 取 --surface-1）上，对比度约 1.4:1
+   ⇒ 亮色模式下聊天里的代码块基本不可读。highlight.js 无法"按主题加载两套同名
+   CSS"（两份都定义 `.hljs`，后加载者全局覆盖），故走本仓库既有的主题机制：
+   默认沿用 dark 那份，亮色下用更高特异性的 `:root.light-theme` 前缀覆盖。
+
+   以下色值是 highlight.js 自带 `styles/github.css` 的**逐条转录**，不是自调配色——
+   语法高亮色必须与上游一致，否则同一份代码在两种主题下的语义分色会不一致。
+   因此这里刻意保留十六进制字面量（新增/删除 hljs 类时请同步 github.css）。
+   ═══════════════════════════════════════════════════════════════════ */
+:root.light-theme .hljs {
+  /* 底色交还给应用自己的表面 token，不写死白 */
+  color: var(--clr-on-surface);
+  background: transparent;
+}
+:root.light-theme .hljs-doctag,
+:root.light-theme .hljs-keyword,
+:root.light-theme .hljs-meta .hljs-keyword,
+:root.light-theme .hljs-template-tag,
+:root.light-theme .hljs-template-variable,
+:root.light-theme .hljs-type,
+:root.light-theme .hljs-variable.language_ { color: #d73a49 }
+:root.light-theme .hljs-title,
+:root.light-theme .hljs-title.class_,
+:root.light-theme .hljs-title.class_.inherited__,
+:root.light-theme .hljs-title.function_ { color: #6f42c1 }
+:root.light-theme .hljs-attr,
+:root.light-theme .hljs-attribute,
+:root.light-theme .hljs-literal,
+:root.light-theme .hljs-meta,
+:root.light-theme .hljs-number,
+:root.light-theme .hljs-operator,
+:root.light-theme .hljs-variable,
+:root.light-theme .hljs-selector-attr,
+:root.light-theme .hljs-selector-class,
+:root.light-theme .hljs-selector-id { color: #005cc5 }
+:root.light-theme .hljs-regexp,
+:root.light-theme .hljs-string,
+:root.light-theme .hljs-meta .hljs-string { color: #032f62 }
+:root.light-theme .hljs-built_in,
+:root.light-theme .hljs-symbol { color: #e36209 }
+:root.light-theme .hljs-comment,
+:root.light-theme .hljs-code,
+:root.light-theme .hljs-formula { color: #6a737d }
+:root.light-theme .hljs-name,
+:root.light-theme .hljs-quote,
+:root.light-theme .hljs-selector-tag,
+:root.light-theme .hljs-selector-pseudo { color: #22863a }
+:root.light-theme .hljs-subst { color: #24292e }
+:root.light-theme .hljs-section { color: #005cc5; font-weight: bold }
+:root.light-theme .hljs-bullet { color: #735c0f }
+:root.light-theme .hljs-emphasis { color: #24292e; font-style: italic }
+:root.light-theme .hljs-strong { color: #24292e; font-weight: bold }
+:root.light-theme .hljs-addition { color: #22863a; background-color: #f0fff4 }
+:root.light-theme .hljs-deletion { color: #b31d28; background-color: #ffeef0 }
+

@@ -1,0 +1,17 @@
+{
+  "id": "com.yeli.example-echo",
+  "name": "示例 Echo 插件",
+  "version": "0.1.0",
+  "description": "最小可运行插件示例：注册一个 echo 工具（原样回显输入文本），演示 NDJSON JSON-RPC 握手与 tools/call 全流程。",
+  "author": "yeli",
+  "apiVersion": "1",
+  "entry": {
+    "backend": {
+      "command": "node",
+      "args": ["backend.js"]
+    }
+  },
+  "permissions": ["tool:register"],
+  "skills": [],
+  "hooks": []
+}

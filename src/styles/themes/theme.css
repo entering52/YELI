@@ -1,0 +1,82 @@
+/* ═══════════════════════════════════════════════════════════════════
+    夜璃 聊天室组件 Token 层 — themes/theme.css
+    所属层级：L6 表现层 / L7 用户可见层
+    对应规范：R8.6.4（新文件头部注释）；token 分层参照 docs/Color DESIGN/DESIGN.md
+    职责：聊天室/气泡组件级 CSS 变量（--chat-*）的唯一定义处——纯映射层
+
+    🎨 全部跟随全局主题（v4 起）：
+       本文件不含任何字面量颜色/字体/圆角/模糊值，全部引用 yeli-tokens.css
+       的全局 token，dark（:root 默认）/ light（.light-theme）自动联动。
+       （聊天室外观定制面板 ThemePanel 已移除，无运行时覆写。）
+
+    ⚠️ 唯一真相源：--chat-* 变量只允许在本文件定义。
+       仅有的字面量是布局常量（--sidebar-width 与三个 surface 透明度），
+       不随主题变化。
+    ═══════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ═══════════════════════════════════════════════
+     颜色 — 直接映射全局颜色 token（随主题联动）
+     ═══════════════════════════════════════════════ */
+  --chat-bg:            var(--clr-surface-container);
+  --text-color:         var(--clr-on-surface);
+  --sidebar-text-color: var(--clr-on-surface-variant);
+  --ai-text-color:      var(--clr-on-surface);
+  --user-text-color:    var(--clr-on-primary);
+  --ai-bg:              var(--clr-surface-container-high);
+  --user-bg:            var(--clr-primary);
+
+  /* ═══════════════════════════════════════════════
+     排版 — 跟随全局字体系统
+     （字号取设计系统 body 档 13px，对齐 --text-body-sm）
+     ═══════════════════════════════════════════════ */
+  --font-family:        var(--font-family-primary);
+  --font-size:          13px;
+  --line-height:        1.5;
+
+  /* ═══════════════════════════════════════════════
+     圆角 / 间距 — 跟随全局尺度 token
+     ═══════════════════════════════════════════════ */
+  --bubble-radius:      var(--radius-xl);
+  --input-radius:       var(--radius-xl);
+  --msg-gap:            var(--spacing-sm);
+
+  /* ═══════════════════════════════════════════════
+     气泡（2026-08-22 原型重构）— 品牌色派生，随主题联动
+     用户：accent 渐变玻璃；AI：柔和白玻璃；均带差异化圆角
+     （2026-08-28 整改：用户气泡 accent 浓度 24/12% → 38/20%、
+      边框 30% → 45%——与 AI 中性玻璃泡拉开明确视觉区分）
+     ═══════════════════════════════════════════════ */
+  --chat-user-bubble-bg: linear-gradient(135deg,
+                        color-mix(in srgb, var(--yeli-accent) 38%, transparent),
+                        color-mix(in srgb, var(--yeli-accent) 20%, transparent));
+  --chat-user-bubble-border: color-mix(in srgb, var(--yeli-accent) 45%, transparent);
+  --chat-user-text-color: var(--clr-on-surface);
+  --chat-ai-bubble-bg:     var(--interactive-hover);
+  --chat-ai-bubble-border: var(--border-subtle);
+  /* 工具组卡片 / 思考块（soft 玻璃层） */
+  --chat-tool-bg:        var(--interactive-hover);
+  --chat-tool-border:    var(--border-subtle);
+  /* AI 头像（accent 圆形） */
+  --chat-avatar-bg:      color-mix(in srgb, var(--yeli-accent) 12%, transparent);
+  --chat-avatar-border:  color-mix(in srgb, var(--yeli-accent) 25%, transparent);
+  --chat-avatar-color:   var(--yeli-text-accent);
+  /* 发送按钮激活态（accent 实底 + 深色图标） */
+  --chat-send-active-bg:   var(--yeli-accent);
+  --chat-send-active-text: var(--text-on-accent);
+
+  /* ═══════════════════════════════════════════════
+     毛玻璃 — 模糊量跟随全局玻璃 token（主题可调）
+     ═══════════════════════════════════════════════ */
+  --input-blur:         blur(var(--glass-blur));
+  --header-blur:        blur(var(--glass-blur));
+  --sidebar-blur:       blur(var(--glass-blur));
+
+  /* ═══════════════════════════════════════════════
+     布局常量（不随主题变化）
+     ═══════════════════════════════════════════════ */
+  --sidebar-width:      220px;
+  --input-opacity:      0.8;
+  --header-opacity:     0.8;
+  --sidebar-opacity:    0.8;
+}

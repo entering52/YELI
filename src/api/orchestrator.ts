@@ -1,0 +1,56 @@
+import { invokeRpc } from '@/api/rpc'
+import type { ChatMessage } from '@/types/chat'
+
+export interface CheckpointRequest {
+  sessionId: string
+  messages: ChatMessage[]
+  projectId?: string
+}
+
+export function orchestratorSpawn(adapterName: string, briefing: Record<string, unknown>): Promise<unknown> {
+  return invokeRpc<unknown>({ type: 'orchestratorSpawn', adapterName, briefing })
+}
+
+export function orchestratorCancel(taskId: string): Promise<void> {
+  return invokeRpc<void>({ type: 'orchestratorCancel', taskId })
+}
+
+export function orchestratorCollectResult(taskId: string, waitTimeoutSecs: number): Promise<unknown> {
+  return invokeRpc<unknown>({ type: 'orchestratorCollectResult', taskId, waitTimeoutSecs })
+}
+
+export function orchestratorListActive(): Promise<unknown[]> {
+  return invokeRpc<unknown[]>({ type: 'orchestratorListActive' })
+}
+
+export function orchestratorListAgents(): Promise<unknown> {
+  return invokeRpc<unknown>({ type: 'orchestratorListAgents' })
+}
+
+export function orchestratorGetRecord(taskId: string): Promise<unknown> {
+  return invokeRpc<unknown>({ type: 'orchestratorGetRecord', taskId })
+}
+
+export function orchestratorListRecords(limit?: number): Promise<unknown[]> {
+  return invokeRpc<unknown[]>({ type: 'orchestratorListRecords', limit: limit ?? null })
+}
+
+export function orchestratorReadTranscript(taskId: string, maxBytes?: number): Promise<string> {
+  return invokeRpc<string>({ type: 'orchestratorReadTranscript', taskId, maxBytes: maxBytes ?? null })
+}
+
+export function orchestratorOpenNative(taskId: string): Promise<unknown> {
+  return invokeRpc<unknown>({ type: 'orchestratorOpenNative', taskId })
+}
+
+export function tryAcquireWriter(sessionId: string): Promise<string> {
+  return invokeRpc<string>({ type: 'tryAcquireWriter', sessionId })
+}
+
+export function setPending(sessionId: string, payload: CheckpointRequest): Promise<void> {
+  return invokeRpc<void>({ type: 'setPending', sessionId, payload })
+}
+
+export function releaseWriter(sessionId: string): Promise<unknown> {
+  return invokeRpc<unknown>({ type: 'releaseWriter', sessionId })
+}

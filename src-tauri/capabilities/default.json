@@ -1,0 +1,87 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": [
+    "hub"
+  ],
+  "permissions": [
+    "allow-report-startup-stage",
+    "core:default",
+    "sql:default",
+    "sql:allow-load",
+    "sql:allow-execute",
+    "sql:allow-select",
+    "fs:default",
+    "fs:allow-exists",
+    "fs:allow-mkdir",
+    "fs:allow-write-file",
+    "fs:allow-write-text-file",
+    "fs:allow-read-file",
+    "fs:allow-read-text-file",
+    "fs:allow-read-dir",
+    "fs:allow-stat",
+    "fs:allow-rename",
+    "core:window:allow-create",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-set-ignore-cursor-events",
+    "core:window:allow-set-shadow",
+    "core:window:allow-start-dragging",
+    "core:window:allow-show",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPCONFIG/**"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOG"
+        },
+        {
+          "path": "$APPLOG/**"
+        }
+      ],
+      "deny": [
+        { "path": "$APPDATA/secrets" },
+        { "path": "$APPDATA/secrets/**" },
+        { "path": "$APPDATA/secrets/**/*" },
+        { "path": "$APPDATA/yeli_rust.json" },
+        { "path": "$APPDATA/yeli_rust.json.bak" },
+        { "path": "$APPDATA/yeli_rust.json.tmp" },
+        { "path": "$APPDATA/yeli_rust.tmp" },
+        { "path": "$APPDATA/data" },
+        { "path": "$APPDATA/data/**" },
+        { "path": "$APPDATA/data/**/*" }
+      ]
+    },
+    "shell:default",
+    "dialog:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "https://api.openai.com/**" },
+        { "url": "https://api.anthropic.com/**" },
+        { "url": "https://api.deepseek.com/**" },
+        { "url": "https://api.xiaomimimo.com/**" },
+        { "url": "https://api.mimo-v2.com/**" },
+        { "url": "https://bots.qq.com/**" },
+        { "url": "https://api.sgroup.qq.com/**" },
+        { "url": "https://sandbox.api.sgroup.qq.com/**" },
+        { "url": "https://ilinkai.weixin.qq.com/**" },
+        { "url": "https://qyapi.weixin.qq.com/**" }
+      ]
+    }
+  ]
+}

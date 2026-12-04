@@ -1,0 +1,16 @@
+{
+  "_comment": "双通道表情预设目录模板 —— 复制到 <模型目录>/expressions.json（与 model3.json 同目录）后改名并改成你自己模型的表情文件名。键必须是 canonical 情绪（见下方 _keys），未使用的键可删；缺键只会让该情绪静默不生效（日志会提示）。face 与 gesture 各自指向一个 .exp3.json，两个通道可只写其一。",
+  "_keys": ["neutral", "happy", "sad", "angry", "surprised", "shy", "thinking", "sleepy"],
+  "_aliases": "等价别名会自动归一化：laugh→happy, fearful→surprised, disgusted→angry, normal→无情绪（回落默认表情）；中文别名（开心/难过/生气/害羞…）同样可用。",
+  "model": "ele_a0",
+  "presets": {
+    "neutral": { "face": "exp/exp_normal.exp3.json" },
+    "happy": { "face": "exp/exp_happy.exp3.json", "gesture": "exp/pose_heart.exp3.json" },
+    "sad": { "face": "exp/exp_sad.exp3.json" },
+    "angry": { "face": "exp/exp_angry.exp3.json" },
+    "surprised": { "face": "exp/exp_surprised.exp3.json" },
+    "shy": { "face": "exp/exp_shy.exp3.json" },
+    "thinking": { "face": "exp/exp_thinking.exp3.json" },
+    "sleepy": { "face": "exp/exp_sleepy.exp3.json" }
+  }
+}

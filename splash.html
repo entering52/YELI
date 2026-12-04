@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- L7: independent local startup entry. Safe theme snapshot only; no Vue, models, general config or remote assets. -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>夜璃</title>
+    <link rel="stylesheet" href="/src/styles/yeli-tokens.css" />
+    <link rel="stylesheet" href="/src/splash.css" />
+    <script type="module" src="/src/splash.ts"></script>
+  </head>
+  <body>
+    <header id="titlebar">
+      <span>YELI</span>
+      <button id="close" type="button" aria-label="关闭夜璃" title="关闭夜璃">×</button>
+    </header>
+    <main>
+      <h1>夜璃</h1>
+      <p id="stage" role="status" aria-live="polite">正在启动…</p>
+      <progress id="progress" max="100" value="0" aria-label="启动进度"></progress>
+      <p id="detail">正在准备本地服务</p>
+    </main>
+  </body>
+</html>

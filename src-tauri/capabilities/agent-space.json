@@ -1,0 +1,51 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "agent-space",
+  "description": "Capabilities for the agent-space window (task delegation, evolution UI)",
+  "windows": ["agent-space"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:event:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "http://127.0.0.1:*/*" }]
+    },
+    "sql:default",
+    "sql:allow-load",
+    "sql:allow-execute",
+    "sql:allow-select",
+    "fs:default",
+    "fs:allow-exists",
+    "fs:allow-mkdir",
+    "fs:allow-write-text-file",
+    "fs:allow-rename",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        { "path": "$APPLOG" },
+        { "path": "$APPLOG/**" }
+      ]
+    },
+    "allow-rpc-handler",
+    "allow-get-todo-state",
+    "allow-cua-emergency-status",
+    "allow-todo-edit",
+    "allow-goal-confirm",
+    "allow-goal-confirm-steps",
+    "allow-goal-cancel",
+    "allow-goal-pause",
+    "allow-goal-resume",
+    "allow-git-history-list",
+    "allow-evolution-run-cycle",
+    "allow-evolution-staging-list",
+    "allow-evolution-last-report",
+    "allow-evolution-adopt",
+    "allow-evolution-discard"
+  ]
+}

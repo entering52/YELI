@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>夜璃</title>
+    <!-- 字体已本地化（src/assets/fonts/，经 yeli-tokens.css @font-face 接入）：
+         此前的 Google Fonts 同步 stylesheet 在断网时会挂起 30s+ 并阻塞其后所有
+         模块脚本执行（2026-11-03 启动排查实测：module 执行延迟 30095ms），
+         且排在 live2dcubismcore 之前是主要阻塞源，故整体移除。 -->
+    <!-- Live2D Cubism Core SDK：必须在任何模块脚本之前执行。
+         pixi-live2d-display/cubism4 在**模块求值期**就有顶层守卫
+         （cubism4.js: if (!window.Live2DCubismCore) throw ...），
+         而 useLive2D.ts → Live2DManager.ts 是静态导入链，会在 main.ts 的
+         bootstrap() 执行前就跑完。原先靠 main.ts 里 await loadLive2DSDK()
+         动态注入 → 永远晚于守卫 → 模块抛错、组件树挂载失败、剪影空白
+         （2026-09-20 桌宠/设置页模型不渲染根因；对齐 yuki 的 index.html 同步加载）。
+         %BASE_URL% 由 Vite 按 dev/build 分别解析，CSP script-src 'self' 下同源放行。 -->
+    <script src="%BASE_URL%live2dcubismcore.min.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

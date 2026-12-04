@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "float-overlay",
+  "description": "Capabilities for the show_float tool overlay window (display-only, no focus, click-through)",
+  "windows": ["float-overlay"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-hide",
+    "allow-get-pending-float",
+    "fs:allow-mkdir",
+    "fs:allow-write-text-file",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        { "path": "$APPLOG" },
+        { "path": "$APPLOG/**" },
+        { "path": "$APPDATA/stickers" },
+        { "path": "$APPDATA/stickers/**" }
+      ]
+    }
+  ]
+}
