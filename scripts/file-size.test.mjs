@@ -1,0 +1,166 @@
+// scripts/file-size.test.mjs
+// 「典型 200–400 行、最多不超过 800 行」的**棘轮**门禁 —— 第七十一批。
+// 为什么不一次拆完：口径内破 800 的行有一批 —— 具体多少个**这里不写死**：登记表与现实必须逐位吻合，
+//   「破线但没登记」与「登记了但已不破线」两类各有判据会红，所以写进注释的数字只会过期。
+//   （第一百一十三批决定"不写死"时顺手写下当时的重测 = 550 文件 / 56 破线 / 56 登记 —— 那三个数在
+//    第一百一十五批加进一个新锚文件之后就已经漂了 ⇒ 本批把它们**删掉**，只留口径。上一版 537/58
+//    也是同一个死法。要看现状就跑这道判据，别读注释。）
+// 而它们当中没有一个是能顺手拆的 ⇒ 本门禁把**现状登记为各文件个人上限**，只禁止两件事：
+//   ① 新文件直接破 800；② 已登记的文件继续变大 / 悄悄变小却不收紧登记。
+// ⚠️ 唯一计数器口径（第七十批栽过一次：两把尺子的文件总数对 409/410，现已定位到具体那一个 ——
+//    src-tauri/crates/yeli-core/bindings/AgentDescriptor.ts 只有"按路径前缀排除 src-tauri/bindings/"的那把
+//    尺子会收进来，按目录名排除的那把不会）：扫描按显式前缀 + 扩展名白名单，排除也按前缀、不按目录名。
+//    行数 = 按换行切分后仅在末尾元素为空时 pop ⇒ 末尾有换行的文件与 wc -l 同值，末尾没有换行的比 wc -l 多 1
+//    （实测 8 个属此类：src/App.vue、src/core/Live2DManager.ts、src/views/ConsoleView.vue、src/core/im/router.ts、
+//    src/composables/useConsole.ts、useVisibilityTicker.ts、settings/RelationsCard.vue、live2dcubismcore.min.js）。
+//    破线数在两把尺子下当时都是 **59**（批次 70 的读数；先前账本那句"find 口径 60 个破线"是我用眼睛数打印清单
+//    得到的、不是测量 ⇒ 已随 §7.79 更正）。基线 59 → 58 的那一条是批次 72 拆掉 harness_prompt.rs 换来的。改任何一条口径都会让整张基线失去意义 ⇒ 要改就连基线一起重取并说明原因。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { join, extname } from 'node:path'
+
+const ROOT = process.env.FILESIZE_ROOT ?? process.cwd()
+const CAP = 800
+const SCAN = [
+  { prefix: 'src', exts: ['.ts', '.tsx', '.vue', '.js'] },
+  { prefix: 'src-tauri/src', exts: ['.rs'] },
+  { prefix: 'src-tauri/crates', exts: ['.rs'] },
+  { prefix: 'scripts', exts: ['.mjs'] },
+  { prefix: 'tests', exts: ['.ts'] },
+]
+const SKIP_PREFIX = ['src-tauri/bindings/', 'src-tauri/target/', 'node_modules/', 'dist/', '.git/']
+
+const lineCount = (rel) => {
+  const a = readFileSync(join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n').split('\n')
+  if (a.at(-1) === '') a.pop()
+  return a.length
+}
+const collect = () => {
+  const out = []
+  for (const { prefix, exts } of SCAN) {
+    const walk = (rel) => {
+      let entries
+      try { entries = readdirSync(join(ROOT, rel), { withFileTypes: true }) } catch { return }
+      for (const e of entries) {
+        const child = `${rel}/${e.name}`
+        if (SKIP_PREFIX.some((p) => `${child}/`.startsWith(p))) continue
+        if (e.isDirectory()) walk(child)
+        else if (exts.includes(extname(e.name))) out.push(child)
+      }
+    }
+    walk(prefix)
+  }
+  return [...new Set(out)].sort()
+}
+
+// 基线 = 2026-09-27 实测各文件行数（由 scripts/ 采集器机械产出，非手抄）。
+// 文件变小 ⇒ 第 3 条判据会红，要求把数字一起下调：登记值一旦高于真实值就成了第二份真相。
+export const RATCHET_BASELINE = {
+  'src-tauri/crates/yeli-core/src/ai_chat/stream.rs': 2334, // 2026-12-05 阶段二 2.2a 内联测试（tests / integration_tests / e2e_tests 三个模块）迁至 stream/{tests,integration_tests,e2e_tests}/：6947 → 2334；2026-12-04 阶段二删码（性格摘要块 + 活动计数）：7000 → 6947； // 2026-12-01 删除 compaction 注入段（checkpoint 全链路删除）：7013 → 7000；2026-11-27 OpenAI 思考流状态机修复 + 2 条回归：6947 → 7013；2026-11-26 全仓 cargo fmt：6929 → 6947；2026-11-24 夜间去重：6932 → 6929（内联 SystemTime 取时收敛到 runtime::history）；2026-11-23 思考分段：6934 → 6932（三处 reasoning 落点收为 record_reasoning）
+  'src-tauri/crates/yeli-core/src/runtime/agent_loop.rs': 2675, // 2026-12-05 阶段二 2.2a 内联测试并入 agent_loop/tests/（按主题分 7 个文件，原 budget_fuse / tool_contract 不动）：6334 → 2675；2026-12-04 阶段三清库（删回忆计费去重（claim_recall_billing 等）+ memory 工具去 request_id）：6431 → 6334；2026-12-04 阶段二删码（疲劳计费 e2e 测试随节律下线）：6541 → 6431； // 2026-11-26 全仓 cargo fmt：6348 → 6541；2026-11-24 夜间去重：6351 → 6348（内联 SystemTime 取时收敛到 runtime::history）；2026-11-02 budget 熔断：6398 → 6352（build_feedback 测试迁出至 agent_loop/tests/budget_fuse.rs）
+  'src-tauri/crates/yeli-core/src/session_loop/perception/snapshot.rs': 3537, // 2026-12-04 阶段二：疲劳/相位改读 clock：3547 → 3537； // 2026-11-24 夜间去重：3550 → 3547（内联 SystemTime 取时收敛到 runtime::history）
+  'src/views/SettingsView.vue': 2842, // 2026-12-04 阶段二：下线梦境面板：2904 → 2842； // 2026-12-04 下线性格/作息/关系三张设置卡入口：2919 → 2904；2026-12-01 删除 checkpoint 视图入口（useCheckpointViewer 全链路删除）：2922 → 2919；2026-11-10 删除原生 CUA 授权设置页：2926 → 2922
+  'src-tauri/crates/yeli-core/src/runtime/session.rs': 2592, // 2026-12-04 RememberInput 补 pinned 字段，字面量改 ..Default：2593 → 2592；2026-11-11 CUA 恢复与监听生命周期收口至 session/
+  'src-tauri/crates/yeli-core/src/anima/db.rs': 2017, // 2026-12-04 阶段三清库（迁移 v22 清废表：删废表存在性测试/v13 幂等测试）：2084 → 2017；2026-12-03 v17+ 迁移搬到 anima/db/late.rs 并恢复 v14 原样（迁移不可变）：2087 → 2084；2026-12-02 拆分 media_tasks 迁移的版本总线到 media/db.rs（migrate_v16 去掉建表 DDL 只留记账）：2123 → 2087；2026-12-01 v1.7 时间语义迁移（situation TTL 列+索引）+ 删除 anima_memory_candidates 表：2120 → 2123；2026-11-26 全仓 cargo fmt：2110 → 2120；2026-11-24 夜间去重：2158 → 2110（内联 SystemTime 取时收敛到 runtime::history）
+  'src/views/AgentSpaceView.vue': 2116, // 2026-12-01 删除未就绪 Agent 展示区块：2126 → 2116；2026-11-14 多 Agent 委托升级：实时 tab + 委托卡操作 + 会话记录（实时面板独立为 DelegationLivePanel.vue）；2026-11-24 2137→2126：委托状态标签收口到 core/delegation/agentMeta
+  'src-tauri/crates/yeli-core/src/anima/e2e.rs': 1576, // 2026-12-04 阶段三清库（删 persona 表断言）：1613 → 1576；2026-12-04 阶段二删码（梦境/性格/疲劳 e2e）：2099 → 1613； // 2026-12-01 Memory 构造补 expires_at 字段：2095 → 2099；2026-11-26 全仓 cargo fmt：2053 → 2095
+  'src-tauri/crates/yeli-core/src/session_loop/perception/care.rs': 2082, // 2026-11-26 全仓 cargo fmt：1939 → 2082
+  'src-tauri/crates/yeli-core/src/anima/commands.rs': 1503, // 2026-12-04 阶段三清库（anima_reflect 不再写 anima_persona）：1520 → 1503；2026-12-04 阶段二删码（梦境/性格/节律命令）：1860 → 1520； // 2026-12-02 AnimaState::new 补 media::db::init_media_tables 调用：1856 → 1860；2026-12-01 Memory 构造补 expires_at 字段：1854 → 1856；2026-11-26 全仓 cargo fmt：1829 → 1854；2026-11-24 夜间去重：1856 → 1829（内联 SystemTime 取时收敛到 runtime::history）
+  'src-tauri/crates/yeli-core/src/orchestrator/process_manager.rs': 1318, // 2026-11-26 全仓 cargo fmt：1315 → 1318；2026-11-25 取时收敛：1321 → 1315（now_millis 委托 runtime::history::now_ms，内联取时改调它）；2026-11-14 多 Agent 委托升级：会话记录器接线 + 原生会话绑定（transcript/agent_registry 已拆出）
+  'src-tauri/crates/yeli-core/src/orchestrator/sdk_client.rs': 861, // 2026-11-26 全仓 cargo fmt：842 → 861；2026-11-14 真机修复：Windows verbatim runtime 路径规范化 + Node 主入口回归测试及 rustfmt（registry/transcript 已拆出）
+  'src-tauri/crates/yeli-core/src/ai_chat/turn_persist.rs': 928, // 2026-12-03 去重/续期逻辑搬到 anima/lifecycle.rs：931 → 928；2026-12-02 修 MAX_ACTIVE_VERSIONS 归档不可达 + 清除过时 Compactor 注释：920 → 931；2026-12-01 删除 Compaction 异步压缩块（checkpoint 全链路删除）：1019 → 920；2026-11-24 夜间去重：1028 → 1019（内联 SystemTime 取时收敛到 runtime::history）；2026-11-11 自动提炼来源门禁，解析/免疫测试迁至 turn_persist/
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/fs_tools.rs': 2010, // 2026-11-26 全仓 cargo fmt：1788 → 2010
+  'src-tauri/crates/yeli-core/src/session_loop/goal_engine.rs': 1774, // 2026-11-26 全仓 cargo fmt：1770 → 1774；2026-11-24 夜间去重：1779 → 1770（truncate_summary 收敛到 runtime::history::truncate_str）；2026-11-03 缺陷 G（realtest3）：1729 → 1779（计划校验拒步骤 id 重复 + 测试）
+  'src-tauri/crates/yeli-core/src/runtime/thread_store.rs': 1717,
+  'src-tauri/crates/yeli-core/src/anima/repository.rs': 971, // 2026-12-04 阶段三清库（删 apply_recall_scope / upsert_persona / 废表 DELETE 及其测试）：1291 → 971；2026-12-04 阶段二删码（梦境/情绪缓存/节律种子）：1635 → 1291； // 2026-12-03 清除代际 + 近况 TTL 辅助搬到 anima/lifecycle.rs（含迁出 spontaneous 清除用例）：1653 → 1635；2026-12-02 测试夹具参数化 + 全仓 cargo fmt 带带出其他未格式化漂移：1624 → 1653；2026-12-01 insert/select 同步 expires_at 列：1621 → 1624；2026-11-26 全仓 cargo fmt：1611 → 1621；2026-11-24 夜间去重：1641 → 1611（内联 SystemTime 取时收敛到 runtime::history）
+  'src-tauri/crates/yeli-core/src/session_loop/perception/care_runner.rs': 1734, // 2026-12-04 RememberInput 补 pinned 字段，字面量改 ..Default：1735 → 1734；2026-12-04 阶段二：测试夹具去 rhythm_engine：1739 → 1735； // 2026-11-26 全仓 cargo fmt：1621 → 1739
+  'src-tauri/crates/yeli-core/src/chat_index.rs': 1716, // 2026-11-26 全仓 cargo fmt：1619 → 1716
+  'src/composables/useStarMap.ts': 1602,
+  'src-tauri/crates/yeli-core/src/anima/immune.rs': 1787, // 2026-12-02 修 MAX_ACTIVE_VERSIONS 归档不可达（定义"一簇=整条修订链" + 同步 ann + 4 条新测试）：1537 → 1787；2026-12-01 Memory 构造补 expires_at 字段：1536 → 1537；2026-11-26 全仓 cargo fmt：1531 → 1536
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/mod.rs': 1161, // 2026-12-04 回忆工具定义迁至 tools/recall_tool.rs（memory+history 收口为单一入口）：1184 → 1161；2026-11-27 内联测试迁至 tools/tests.rs 再加 evolution_decide：1555 → 1184；2026-11-26 全仓 cargo fmt：1548 → 1555；2026-11-10 电脑控制免确认：1550 → 1548
+  'src-tauri/crates/yeli-core/src/session_loop/perception/activity.rs': 1436,
+  'src-tauri/src/lib.rs': 1240, // 2026-12-04 阶段二删码（梦境/节律/性格循环）：1392 → 1240； // 2026-12-04 情绪基线不再读 rhythm：1408 → 1392；2026-12-04 摘除 9 条已无前端调用的 persona/rhythm/relation 命令注册：1417 → 1408；2026-12-04 周期 persona 聚合加调制总闸并压缩注释：1420 → 1417；2026-11-26 全仓 cargo fmt：1395 → 1420；2026-11-25 取时收敛：1404 → 1395（三处内联 SystemTime 改走 yeli_core::runtime::history，后者升 pub）；2026-11-11 CUA 状态收口至 core，限定只读窗口
+  'src-tauri/src/lesson_phase0.rs': 1489, // 2026-11-26 全仓 cargo fmt：1202 → 1489
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/todo.rs': 995, // 2026-11-26 全仓 cargo fmt：991 → 995；2026-11-24 夜间去重：994 → 991（内联 SystemTime 取时收敛到 runtime::history）；2026-11-03 缺陷 G 展示层批（realtest4）：996 → 994（步骤 id 完整展示替换 8 位截断，format! 收成单行净减 2）
+  // 2026-11-02 新登记（测试配套文件，非产品代码）：todo.rs 的内联测试整体搬出
+  //（todo.rs 1349 → 996）+ 新增定时提醒测试。源文件净减 353 行，本文件承接为
+  // todo 模块唯一测试载体（include! 挂回原模块），再拆只会碎成无意义的多份。
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/todo_tests.rs': 877, // 2026-11-03 缺陷 G 展示层批（realtest4）：835 → 877（cua 步骤完整 id 可区分测试）
+  'src-tauri/crates/yeli-core/src/session_loop/perception/store.rs': 1290, // 2026-12-01 删除记忆候选池（anima_memory_candidates 生产零写者）：1448 → 1290；2026-11-26 全仓 cargo fmt：1345 → 1448
+  'src-tauri/crates/yeli-core/src/orchestrator/acp/client.rs': 1309, // 2026-11-26 全仓 cargo fmt：1303 → 1309；2026-11-02 零下放拆除批（§7.292）：1321 → 1303（launch/launch_cancellable/handshake/new_session 参数链删 mcp_servers）
+  'src-tauri/src/drift_guard.rs': 998, // 2026-12-05 阶段三 Commit 3：删 TS legacyDb.ts ↔ Rust 的跨端相等断言（常量真相回到 Rust）、加 db_merge 常量引用守卫：1016 → 998；2026-12-05 rpc.rs 拆成 rpc/ 目录，读源码改调 rpc::tests::read_all_rpc_sources：1023 → 1016；2026-12-04 history 工具收口，跨端锚只对 memory：1027 → 1023；2026-12-04 阶段二：删 persona::aggregate arity 守卫：1176 → 1027； // 2026-11-26 全仓 cargo fmt：1184 → 1176
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/task_tools.rs': 570, // 2026-11-26 全仓 cargo fmt：556 → 570；2026-11-12 原测试迁至 task_tools/tests.rs
+  'src-tauri/crates/yeli-core/src/runtime/turn.rs': 982, // 2026-11-12 来源归档迁至 turn/input_history.rs；2026-11-26 chat_history source 映射迁至同文件 chat_row_source
+  'src-tauri/crates/yeli-core/src/anima/graph.rs': 1131, // 2026-12-01 Memory 构造补 expires_at 字段：1130 → 1131；2026-11-26 全仓 cargo fmt：1118 → 1130；2026-11-24 夜间去重：1130 → 1118（内联 SystemTime 取时收敛到 runtime::history）；2026-11-24 夜间去重：1140 → 1130（本地 truncate_utf8 收敛到 runtime::history::truncate_str）
+  'src-tauri/crates/yeli-core/src/orchestrator/acp/types.rs': 1137,
+  'src-tauri/crates/yeli-core/src/anima/spontaneous.rs': 887, // 2026-12-03 状态持久化与清除代际守卫搬到 spontaneous/store.rs：914 → 887；2026-12-02 全仓 cargo fmt：912 → 914；2026-11-26 内联测试迁至 spontaneous/tests.rs（1124 → 912，同批收紧回应判据）
+  'src-tauri/crates/yeli-core/src/a2a/server.rs': 1105, // 2026-11-26 全仓 cargo fmt：1094 → 1105
+  'src-tauri/crates/yeli-core/src/session_loop/perception/candidates.rs': 1186, // 2026-11-26 全仓 cargo fmt：1051 → 1186
+  'src/views/HubView.vue': 883, // 2026-12-05 删除 [Live2D][像素诊断] 一次性诊断块：918 → 883
+  'src/core/Live2DManager.ts': 1042, // 2026-11-02 窗口守卫+Live2D 惰性化：1043 → 1042（守卫接线净减一行）
+  'src-tauri/crates/yeli-core/src/anima/embedder.rs': 1031, // 2026-11-26 全仓 cargo fmt：1026 → 1031
+  'src-tauri/crates/yeli-core/src/anima/retrieval.rs': 950, // 2026-12-04 阶段三清库（删 charge_fatigue 与 apply_recall_scope（scope_to_subject 放 recall.rs））：993 → 950；2026-12-04 阶段二：去 persona/rhythm 接线：1010 → 993； // 2026-12-01 Memory 构造补 expires_at 字段 + situation TTL 主召回硬过滤：1006 → 1010；2026-11-26 全仓 cargo fmt：1018 → 1006
+  'src-tauri/crates/yeli-core/src/session_loop/perception/win_events.rs': 995, // 2026-11-26 全仓 cargo fmt：990 → 995
+  'src-tauri/crates/yeli-core/src/media/video.rs': 704, // 2026-11-24 夜间去重：710 → 704（内联 SystemTime 取时收敛到 runtime::history）；2026-11-12 原测试迁至 video/tests.rs
+  'src/views/AnimaStarMapView.vue': 957, // 2026-11-24 958→957：truncatedContent 改走 core/text.truncateText
+  'src-tauri/crates/yeli-core/src/ai_chat/types.rs': 938, // 2026-11-26 全仓 cargo fmt：937 → 938
+  'src/views/settings/SkillSettings.vue': 940,
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/tool_sweep.rs': 970, // 2026-11-26 全仓 cargo fmt：946 → 970；2026-11-23 表情锚定：949 → 946（task_output/task_view 共用 id_args）
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/skill_tool.rs': 917, // 2026-11-26 全仓 cargo fmt：922 → 917
+  // 2026-11-02 新登记（跨过 800 阈值）：设置页 SFC 内聚，主人配对卡片与 IM 配置强耦合，
+  // 拆子组件会扩大改动面 —— 收口阶段不做重构，先入棘轮钉住不再增长。
+  'src/views/settings/ImSettings.vue': 877,
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/config_tool.rs': 891, // 2026-12-04 阶段二：去 anima.rhythm 配置项：893 → 891； // 2026-11-26 全仓 cargo fmt：871 → 893
+  'src-tauri/crates/yeli-core/src/plugins/manager.rs': 861,
+  'src-tauri/crates/yeli-core/src/runtime/mcp_connection.rs': 372, // 2026-11-26 全仓 cargo fmt：307 → 372
+  // 2026-11-03 CUA 收口批新登记（跨过 800 阈值，含三轮真机修复的最终态；拆分留后续批次）：
+  'src-tauri/crates/yeli-core/src/embodiment/gui/action.rs': 1135, // 2026-11-26 全仓 cargo fmt：1073 → 1135；2026-11-10 删除确认弹窗及重复前台辅助：1198 → 1073
+  'src-tauri/crates/yeli-core/src/embodiment/gui/step.rs': 1159, // 2026-11-26 全仓 cargo fmt：1006 → 1159；2026-11-10 删除逐动作确认门：1162 → 1006
+  'src-tauri/crates/yeli-core/src/runtime/cua_goal.rs': 686, // 2026-11-11 安全快照，测试迁至 cua_goal/
+  'src-tauri/crates/yeli-core/src/runtime/app_server.rs': 841, // 685 → 841（G 短 id 前缀解析 + 步骤/目标 id 指引报错 + 测试）
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/live2d_act.rs': 918, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/media_tools.rs': 891, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）
+  'src-tauri/crates/yeli-core/src/media/config.rs': 866, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）
+  'src-tauri/crates/yeli-core/src/media/spec.rs': 820, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）
+  'src-tauri/crates/yeli-core/src/runtime/mcp_connection/tests.rs': 866, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）
+  'src-tauri/crates/yeli-core/src/session_loop/perception/app_categories.rs': 819, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）
+  'src-tauri/crates/yeli-core/src/session_loop/perception/scores.rs': 818, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）
+}
+
+test('采集器自检：每个扫描前缀都必须采到文件（整类静默失踪比报错更贵）', () => {
+  const all = collect()
+  const empty = SCAN.map(({ prefix }) => prefix).filter((p) => !all.some((f) => f.startsWith(`${p}/`)))
+  assert.deepEqual(empty, [], `这些前缀采到 0 个文件 ⇒ 目录被移动/改名过，棘轮正在对不存在的范围报"干净"：${empty.join(', ')}`)
+})
+
+test(`口径内不得有未登记的 >${CAP} 行文件（新文件破了上限必须当场拆，别进基线）`, () => {
+  const offenders = collect().filter((f) => !(f in RATCHET_BASELINE) && lineCount(f) > CAP)
+  assert.deepEqual(
+    offenders.map((f) => `${f}=${lineCount(f)}`),
+    [],
+    `出现新的破线文件 ⇒ 当场拆分，或显式登记进 RATCHET_BASELINE 并说明为什么这次拆不了`
+  )
+})
+
+test('已登记文件不得继续变大（棘轮只许往回转）', () => {
+  const grew = Object.entries(RATCHET_BASELINE)
+    .filter(([f]) => existsSync(join(ROOT, f)))
+    .map(([f, cap]) => [f, cap, lineCount(f)])
+    .filter(([, cap, n]) => n > cap)
+  assert.deepEqual(
+    grew.map(([f, cap, n]) => `${f}: 登记 ${cap} → 现 ${n}`),
+    [],
+    '破线上限的文件只能不变或变小'
+  )
+})
+
+test('基线登记必须与现状逐位吻合（文件没了或变小了都要收账）', () => {
+  const stale = []
+  for (const [f, cap] of Object.entries(RATCHET_BASELINE)) {
+    if (!existsSync(join(ROOT, f))) { stale.push(`${f}: 登记存在但文件已不存在`); continue }
+    const n = lineCount(f)
+    if (n < cap) stale.push(`${f}: 登记 ${cap} → 现 ${n} ⇒ 把基线一起下调`)
+  }
+  assert.deepEqual(stale, [], '基线是各文件的个人上限，落后于现状就是第二份真相')
+})
