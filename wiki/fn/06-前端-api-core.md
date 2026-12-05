@@ -134,12 +134,15 @@
 
 ## core 层 — 纯逻辑
 
-### 数据库：Database.ts / legacyDb.ts / dbMerge.ts
+### 数据库：Database.ts（阶段三后只剩 rpc 外壳）
+
+> ℹ️ **阶段三（2026-12-05）**：`legacyDb.ts` / `dbMerge.ts` 已删除，前端不再持有任何 SQL 连接。`getDB` / `initDB` / `ensureMerged` / `copyTable` / 迁移清单与全部 DDL 常量都已下沉 Rust（`yeli-core/src/db_merge.rs` + `db_merge/schema.rs`，由 app setup 在窗口创建前同步幂等执行）；下面的「修改记录」里出现的这些名字都是当时的历史。前端现在只通过 `src/api/chatHistory.ts`（聊天记录 6 个命令）与 `src/api/taskStore.ts`（任务树 / 委托校验 9 个命令）走 `rpc_handler`。
 
 修改记录：
 
 | 日期 | 说明 |
 |------|------|
+| 2026-12-05 | **阶段三：前端收口到 Rust，删除 `legacyDb.ts` / `dbMerge.ts` / `getDB` / `initDB`**。Commit 1 聊天记录读写 / 统计 / 一键清除→ `chat_history.rs`；Commit 2 `task` / `task_event` / `delegation_verification` → `orchestrator/task_store.rs`（`tree.ts` / `verification.ts` / `orchestrator/delegation.ts` 的导出签名不变，改走 `src/api/taskStore.ts`；删 `initTaskTables` / `initVerificationTables`；选号改取数值最大值 +1）；Commit 3 旧库合并 + v1–v9 迁移→`db_merge.rs`，移除 `tauri-plugin-sql` 全链。前端对外的 6 个函数签名与行为契约不变。 |
 | 2026-10-23 | **`animaMemoryHistory` / `listThreads` 两个桥恢复（批 266）**。批 265 按「零引用」删掉它们之后，`ipc-surface` ⑤ 与 `rpc-wire` W0/W5 立刻红：Rust 命令仍在注册+放行，而前端连名字都不提 ⇒ 这是「权限放出去了没人发」的既红形态，不是可删死代码（`threads.ts` 文件头本就写着「UI 消费方待建」）。两处桥与文件头注释原样恢复，门禁数字不动。 |
 | 2026-10-23 | **前端纯逻辑层减法（批 265）**：删除 character mirror/guard/blindspot/drift 与 task tree/event/types 的 24 个零引用符号（`generateBeliefId`/`createInitialBeliefs`/`reinforceBelief`/`applyMirrorDecay`/`generateMirrorNarrative`/`removeWeakBeliefs`/`getDefaultTopology`/`getGuardLevelModifier`/`applyGuardDecay`/`applyTierBreak`/`GUARD_LEVELS`/`SENSITIVITY_MODS`/`computeGuardModifier`/`createDefaultBlindSpots`/`getBlindSpotTemplates`/`isBlindSpotSurfaced`/`buildCharacterStateBlock`/`shouldSurface`/`renameTask`/`listChildTasks`/`getTaskEvents`/`verifyConsistency`/`isValidTaskId`/`TASK_ID_REGEX`），保留 `challengeBelief`/`checkBlindSpotRevelation`/`GUARD_LEVELS`/`computeGuard*` 等活函数；删除未消费的前端 IPC wrapper `animaMemoryHistory`/`listThreads`（Rust command 保留）；`src/core/settingsDeepLink.ts` 整文件退役。`truncateText` 新增于 `src/core/text.ts`（通用展示文本工具；评审后从 `agentMeta.ts` 迁出）。 |
 | 2026-10-22 | **`clearAllFrontendTables()` 契约改为返回失败表名（批 251）**。2026-09-23 那笔逐表容错只加了「末尾汇总 `warn`」，**没把名单交给调用方** ⇒ 返回 `void` 让「`chat_history` 没清掉」这条路径根本不经过调用点的 catch，于是「一键清除数据」在半清状态下照常 `reload()`，用户看到的是一次成功刷新。现在返回 `Promise<string[]>`（**永不抛**：它自己都清不干净时没有资格抛给外层），数据文件打不开 ⇒ 返回**全部 5 张**表名（口径是「一张都没清」）。调用点是新抽的 `src/views/settings/clearAllActions.ts`，别在它外面补假 try/catch——那会重新造出「吞掉」的形状。详见 [FN-07](07-前端-composables-views.md) 与 [11-数据存储与配置](../11-数据存储与配置.md)。回归：`tests/unit/core/clearFrontendTablesReports.test.ts` 7 例。 |
@@ -155,15 +158,15 @@
 
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
-| `getDB` / `initDB` | 前端 SQLite 单例（tauri-plugin-sql，data/yeli.db）与建表迁移 | 各数据模块 | sql 插件 |
+| ~~`getDB` / `initDB`~~ | **已删除（2026-12-05）**：原前端 SQLite 单例与建表迁移，现由 Rust `db_merge::run_startup`（setup 里窗口前同步幂等）承担 | — | — |
 | `fetchHistory(limit, sessionId)` / `insertMessage(...)` | 聊天历史读取（含 parts 列）/ 写入；insert 成功返回行 id（插件不提供 id 时为 null），DB 不可用或 SQL 失败 reject，调用方必须停止回合并保留重试入口 | useChat | DB |
 | `clearHistoryDB(sessionId)` | 会话清空；DB 不可用或 SQL 失败 reject，只有成功后调用方才清 UI/会话元数据 | useChatMessage / ChatView | DB |
 | `clearAllFrontendTables` | 一键全清前端业务表（双库合并后 Rust ClearAllData 只删旧库 + anima 表，前端补齐）。**2026-09-23 重写**为「清单常量 `CLEAR_FRONTEND_TABLES` + **逐表独立 try/catch** + 缺表跳过」——修掉既有缺陷：原实现是"一串裸 `await execute` + 一个大 try/catch"，`evolution_candidate` 在活库里不存在 → `no such table` → **中途静默中断**，其后所有 DELETE（含 `delegation_verification`）全部跳过（「一键清除数据」的隐私承诺落空）。同时移除已退役的 `memory_meta` / `memory_fts` 两行。**2026-10-22（批 251）契约改为返回 `Promise<string[]>`（失败表名，永不抛）**：`void` 让部分失败在调用点不可见，「清了一半」被当成「清完了」 | `settings/clearAllActions.ts` | DB |
 | `getDatabaseStats` | 聊天总条数（Anima 未就绪时的回退数据源；已移除 chat_history_archive 死查询） | useAppInit | DB |
-| `LEGACY_MEMORY_DB_FILE` / `LEGACY_BACKUP_PREFIX`（legacyDb） | 旧独立记忆库文件名与备份前缀（ensureMerged 探测源） | dbMerge | — |
-| `dbMerge` 各 DDL 常量（MERGE_TARGET_DDL / TASK_DDL 等） | 双库合并的全部建表 DDL —— **与各 init*Tables 单一真相共用**（P2-⑩ 收敛）。**2026-09-23 清理死条目**：删 `MEMORY_META_DDL` / `MEMORY_META_INDEX` / `MEMORY_FTS_DDL` / `MEMORY_FTS_INSERT_SQL` 四个导出，`MERGE_COPY_TABLES` 删 `history_fts`（从未在生产跑过）/ `evolution_candidate` / `memory_meta`（与 `memory_fts` 同批**已退役**，见下节），`MERGE_TARGET_DDL` 删 `history_fts` + `history_fts_idx` + 三索引 + `EVOLUTION_CANDIDATE_DDL` 段 + 三段 memory DDL（**全是活库里不存在的死条目**）；`chat_history` 目标 DDL 补 `meta TEXT` | ensureMerged | DB |
-| `inferFillValueByType` / `buildBackupName` | NOT NULL 无 DEFAULT 列的缺省填充（防 INSERT OR IGNORE 静默吞行）/ 备份命名 | copyTable | — |
-| `MERGE_STATE_TABLE` / `MERGE_COPY_TABLES` / `COPY_CHUNK_SIZE` | 幂等守卫标记表 / 需复制业务表清单 / 分批行数（约 600 绑定变量低于上限） | ensureMerged | — |
+| ~~`LEGACY_MEMORY_DB_FILE` / `LEGACY_BACKUP_PREFIX`（legacyDb）~~ | **已删除**：唯一真相现在是 Rust `yeli_core::{LEGACY_MEMORY_DB_FILE, LEGACY_BACKUP_PREFIX}`（app 层 `drift_guard` 守护派生关系，`db_merge` / ClearAllData 只走常量） | — | — |
+| ~~`dbMerge` 各 DDL 常量（MERGE_TARGET_DDL / TASK_DDL 等）~~ | **已删除**：建表 DDL 只剩 Rust 一份——`chat_history.rs::CHAT_HISTORY_TABLE_DDL`、`task_store.rs::TASK_SCHEMA_SQL`、`db_merge/schema.rs::SCHEMA_VERSION_DDL`（`db_merge` 建目标表直接复用）。此前 2026-09-23 清理的死条目（`history_fts` / `evolution_candidate` / `memory_meta` 等）同样不在 Rust 的 `COPY_TABLES` 里 | — | — |
+| ~~`inferFillValueByType` / `buildBackupName`~~ | **已删除**：Rust `db_merge::infer_fill_value`（NOT NULL 无 DEFAULT 列按类型补默认，防 `INSERT OR IGNORE` 静默吞行）与 `backup_legacy`（只改名、不删除） | — | — |
+| ~~`MERGE_STATE_TABLE` / `MERGE_COPY_TABLES` / `COPY_CHUNK_SIZE`~~ | **已删除**：Rust `db_merge::{MERGE_STATE_TABLE, COPY_TABLES}`；单表复制包进一个 IMMEDIATE 事务，不再需要分批行数 | — | — |
 
 ### 聊天模型：chatFlow.ts / chatRequest.ts / goalProposal.ts
 
@@ -202,7 +205,7 @@
 | 函数/类型 | 作用 | 上游 | 下游 |
 |------|------|------|------|
 | `VALID_TRANSITIONS` / `TERMINAL_STATES` / `EVENT_TO_STATUS`（types.ts） | 任务状态机：open/in_progress/blocked/done/abandoned/retrying 的合法转换表、终态、事件→状态映射 | transitionTask | — |
-| `initTaskTables` / `listTasks` / `listChildTasks` / `getTaskEvents`（tree.ts） | 表初始化与查询（DDL 与 MERGE_TARGET_DDL 共用） | HubView / 任务树 UI（`useAgentSpace.reloadTaskTree`：批 255 起带代次守卫 + 自带 catch，六个委托状态事件的 fire-and-forget 重载只有最后一次能写状态；读失败保留上一棵树） | DB |
+| `listTasks` / `createTask` / `transitionTask` / `deleteTask`（tree.ts） | 任务树 CRUD：签名不变，现在只是 `src/api/taskStore.ts` 的 `rpc_handler` 外壳（实现在 Rust `orchestrator/task_store.rs`：建表每个入口幂等 ensure，创建 / 转换 / 删除各自单事务）；`initTaskTables` 已删除 | HubView / 任务树 UI（`useAgentSpace.reloadTaskTree`：批 255 起带代次守卫 + 自带 catch，六个委托状态事件的 fire-and-forget 重载只有最后一次能写状态；读失败保留上一棵树） | Rust task_store |
 | `createTask` | 建任务（ID = 同级最大编号+1）+ INSERT created 事件 | delegateTask | DB |
 | `transitionTask` | 状态转换（事件溯源 + 物化视图双轨）：终态保护 → 合法性检查 → INSERT 事件 → UPDATE task → 终态设 ended_at | 任务 UI / delegation | DB |
 | `deleteTask` | 级联删除后代 + 事件历史（「遗忘」而非状态转换，不追加 deleted 事件以免复活行） | 任务树 ✕ 按钮 | DB |
@@ -222,7 +225,7 @@
 | `subscribeToTaskStatus` / `subscribeToTaskProgress` | 订阅委托状态/进度事件。返回的是 **`Promise<UnlistenFn>`（注册中的 Promise，resolve 后才是 unlisten），不是 unlisten 本身** ⇒ 消费方要把这个 Promise **原样**交给 `createUnlistenRegistry().track()`，**不许在调用点 `await`**（await 会把注册失败抢回直线控制流，一处抛 ⇒ 后面的订阅整条没命，批 256 立口径；批 257 把最长的一窗 `HubView.vue` 搬到同一形状，那里链外层 catch 还会把启动阶段报成 `failed` ⇒ 半径更大；批 258 搬到 `ChatView.vue` 六处 ⇒ 聊天室的媒体台账补拉不再被订阅失败带走） | 委托面板（`useAgentSpace.onMounted` `:286`）、hub 委托状态日志（`HubView.vue:411`），均经 `listeners.track()` | Tauri listen |
 | `classifyRiskTier(result)`（verification.ts） | 风险分级：Tier0 只读 / Tier1 本地可逆 / Tier2 有副作用（git push/删除/shell/网络） | collectAndReconcile | — |
 | `runVerification` | 自动校验四项按成本升序短路：范围检查 → lint → build → test（Tier0 直接跳过） | collectAndReconcile | run_project_command |
-| `initVerificationTables` / `createVerificationRecord` / `updateVerificationResult` / `listVerifications` / `incrementRetryCount` | 校验记录 CRUD（delegation_verification 表，DDL 单一真相） | collectAndReconcile | DB |
+| `createVerificationRecord` / `updateVerificationResult` / `listVerifications` / `incrementRetryCount`（verification.ts） | 校验记录 CRUD：签名不变，经 `src/api/taskStore.ts` 走 `rpc_handler`（Rust `task_store`）；`initVerificationTables` 已删除。重试上限的「祖先链重试总数」由 Rust 一条递归 CTE 计算（`verificationCountChainRetries`，读失败抛错、不读成 0 放行） | collectAndReconcile | Rust task_store |
 | ~~`requestCheckpointWrite`（writerCoordinator.ts）~~ **已退役（2026-12-01）** | 原为单写者不变式（同 session 仅一个 writer，新请求覆盖 pending slot）；随 checkpoint 全链路删除，`writerCoordinator.ts` 整文件移除（唯一调用方 `useChatDB.ts` 同批删除） | — | — |
 | `agentMeta(name)` / `loadAvailableAgents` / `delegationStatusLabel(s)`（agentMeta.ts） | agent 展示元数据（label/icon，只做映射）/ 只读拉取可用 agent / 委托状态短码→中文标签（未知原样回显、缺省「未知」；2026-11-24 由 AgentSpaceView / DelegationPanel / DelegationLivePanel 三份同款 switch 收口） | 委托 UI | api/orchestrator |
 | `getDelegationTools`（delegationBridge.ts） | 委托工具定义（按依赖可用性过滤——未安装 claude/codex CLI 的 agent 不注入，避免 LLM 选中后才失败） | 工具注入 | — |

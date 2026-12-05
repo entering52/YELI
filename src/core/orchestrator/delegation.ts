@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { EVENT } from '@/types/events'
 import { getIpcBridge } from '@/core/ipc'
 import { createTask, transitionTask, listTasks } from '@/core/task/tree'
+import { verificationCountChainRetries } from '@/api/taskStore'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { assembleTaskBriefing } from './briefing'
 import {
@@ -179,33 +180,13 @@ export async function collectAndReconcile(
   console.log(`[delegation] 回收完成: task=${taskId}, result=${verificationResult}, action=${finalAction}`)
 }
 
-/** 统计整条任务链的总重试次数（当前任务 + 所有祖先），防止无限嵌套 */
+/**
+ * 统计整条任务链的总重试次数（当前任务 + 所有祖先），防止无限嵌套。
+ * 阶段三 Commit 2：祖先链由 Rust 一条递归 CTE 走完（原实现是前端逐级 select 父任务、再拼 IN 占位符，
+ * 多次 IPC），读失败会抛错——调用方把它当「还能不能再重试」的闸，不能读成 0 放行。
+ */
 async function countChainRetries(sessionId: string, taskId: string): Promise<number> {
-  const { getDB } = await import('@/core/Database')
-  const db = await getDB()
-
-  // 从当前任务向上遍历到根，收集整条链的 task_id
-  const chainIds: string[] = []
-  let currentId: string | null = taskId
-  while (currentId) {
-    chainIds.push(currentId)
-    const rows: { parentTaskId: string | null }[] = await db.select(
-      `SELECT parent_task_id AS parentTaskId FROM task WHERE session_id = $1 AND id = $2`,
-      [sessionId, currentId]
-    )
-    currentId = rows[0]?.parentTaskId ?? null
-  }
-
-  if (chainIds.length === 0) return 0
-
-  const placeholders = chainIds.map((_, i) => `$${i + 2}`).join(',')
-  const rows = await db.select<{ total: number }[]>(
-    `SELECT COALESCE(SUM(retry_count), 0) AS total
-     FROM delegation_verification
-     WHERE session_id = $1 AND task_id IN (${placeholders})`,
-    [sessionId, ...chainIds]
-  )
-  return rows[0]?.total ?? 0
+  return verificationCountChainRetries(sessionId, taskId)
 }
 
 // ─── 事件订阅 ──────────────────────────────────────────────────

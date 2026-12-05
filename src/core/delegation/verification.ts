@@ -2,8 +2,12 @@
 // 委托结果校验机制 — 风险分级 + 确定性检查（设计文档 4.7）
 
 import pm from 'picomatch'
-import { getDB } from '@/core/Database'
-import { DELEGATION_VERIFICATION_DDL, DELEGATION_VERIFICATION_INDEXES } from '@/core/dbMerge'
+import {
+  verificationCreate,
+  verificationUpdate,
+  verificationList,
+  verificationIncrementRetry,
+} from '@/api/taskStore'
 import { getIpcBridge } from '@/core/ipc'
 import { useRustConfig } from '@/composables/useRustConfig'
 import type {
@@ -16,18 +20,11 @@ import type {
 } from './types'
 
 // ─── 建表 ───────────────────────────────────────────────────────
-// P2-⑩ 收敛: delegation_verification 建表 DDL 与索引的唯一真相来源在
-// @/core/dbMerge（DELEGATION_VERIFICATION_DDL / DELEGATION_VERIFICATION_INDEXES），
-// 本模块不得本地硬编码，统一 import 引用。
-
-/** 初始化委托校验表（在 HubView onMounted 中调用） */
-export async function initVerificationTables(): Promise<void> {
-  const db = await getDB()
-  await db.execute(DELEGATION_VERIFICATION_DDL)
-  for (const idx of DELEGATION_VERIFICATION_INDEXES) {
-    await db.execute(idx)
-  }
-}
+// 阶段三 Commit 2：本模块不再直连 SQLite（`@tauri-apps/plugin-sql`）。delegation_verification 的读写、
+// 以及建表（原 `initVerificationTables`）已搬进 Rust `yeli-core/src/orchestrator/task_store.rs`：
+// 每个入口幂等 ensure，前端不再初始化。建表 DDL 是 Rust `task_store::TASK_SCHEMA_SQL` 的唯一一份
+// （阶段三 Commit 3 起前端不再有任何 DDL 副本）。
+// 导出函数的签名与行为契约不变，wire 层见 `src/api/taskStore.ts`。
 
 // ─── 风险分级 ───────────────────────────────────────────────────
 
@@ -154,7 +151,7 @@ export async function runVerification(
 
 // ─── 记录与查询 ─────────────────────────────────────────────────
 
-/** 创建校验记录 */
+/** 创建校验记录（初始 pending），返回新行 id。写失败是抛错（Rust 侧不再靠「再 select 一次」取 id） */
 export async function createVerificationRecord(
   sessionId: string,
   taskId: string,
@@ -163,60 +160,29 @@ export async function createVerificationRecord(
   declaredScope: string[],
   snapshotRef: string | null,
 ): Promise<number> {
-  const db = await getDB()
-  const now = Date.now()
-  await db.execute(
-    `INSERT INTO delegation_verification
-       (session_id, task_id, target_agent, risk_tier, declared_scope, snapshot_ref, started_at, verification_result)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')`,
-    [sessionId, taskId, adapterName, riskTier, JSON.stringify(declaredScope), snapshotRef, now]
-  )
-  // 返回最新插入的 ID
-  const rows = await db.select<{ id: number }[]>(
-    `SELECT id FROM delegation_verification WHERE session_id = $1 AND task_id = $2 ORDER BY id DESC LIMIT 1`,
-    [sessionId, taskId]
-  )
-  return rows[0]?.id ?? 0
+  return verificationCreate(sessionId, taskId, adapterName, riskTier, declaredScope, snapshotRef)
 }
 
-/** 更新校验结果 */
+/** 更新校验结果（Rust 同时写 completed_at） */
 export async function updateVerificationResult(
   id: number,
   verificationResult: VerificationResult,
   details: VerificationDetails,
   finalAction: FinalAction,
 ): Promise<void> {
-  const db = await getDB()
-  const now = Date.now()
-  await db.execute(
-    `UPDATE delegation_verification
-     SET verification_result = $1, verification_details = $2, final_action = $3, completed_at = $4
-     WHERE id = $5`,
-    [verificationResult, JSON.stringify(details), finalAction, now, id]
-  )
+  await verificationUpdate(id, verificationResult, details, finalAction)
 }
 
 /** 查询某 session 的所有校验记录 */
 export async function listVerifications(
   sessionId: string,
 ): Promise<DelegationVerificationRow[]> {
-  const db = await getDB()
-  return db.select<DelegationVerificationRow[]>(
-    `SELECT id, session_id AS session_id, task_id, target_agent, risk_tier,
-            declared_scope, snapshot_ref, started_at, completed_at,
-            verification_result, verification_details, final_action, retry_count
-     FROM delegation_verification WHERE session_id = $1 ORDER BY started_at DESC`,
-    [sessionId]
-  )
+  return verificationList(sessionId)
 }
 
 /** 递增重试计数 */
 export async function incrementRetryCount(id: number): Promise<void> {
-  const db = await getDB()
-  await db.execute(
-    `UPDATE delegation_verification SET retry_count = retry_count + 1 WHERE id = $1`,
-    [id]
-  )
+  await verificationIncrementRetry(id)
 }
 
 // ─── 辅助函数 ──────────────────────────────────────────────────

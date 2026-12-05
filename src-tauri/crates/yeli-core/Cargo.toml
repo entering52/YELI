@@ -25,9 +25,6 @@ tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dunce = "1"
-# FTS 写事务严格原子（第四轮）：vendor fork 强制 SQLite 池 max_connections=1，
-# 保证前端分散 BEGIN/COMMIT 事务落在同一连接。上游 diff 仅 vendor/wrapper.rs 一处。
-tauri-plugin-sql = { path = "../../vendor/tauri-plugin-sql", version = "2.4.0", features = ["sqlite"] }
 tauri-plugin-store = "2.4.2"
 tokio = { version = "1", features = ["process", "io-util", "rt-multi-thread", "macros", "net"] }
 sherpa-onnx = { version = "1.13", default-features = false, features = ["static"], optional = true }

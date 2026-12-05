@@ -544,7 +544,7 @@ mod tests {
     /// 为什么钉的是 snake_case：`exit_code` 是全仓 IPC **响应**载荷里唯一不走 camelCase 的
     /// 字段（其余 `rpc.rs` 臂里的 `json!` 都写 camel），而消费方直接按这个名字读——
     /// `src/api/command.ts:4` 与 `src/core/ipc/IpcBridge.ts:26` 手抄 `{ passed, stdout,
-    /// stderr, exit_code }`，`src/core/delegation/verification.ts:248` 判
+    /// stderr, exit_code }`，`src/core/delegation/verification.ts:215` 判
     /// `result.exit_code !== 0`。有人把它"顺手规范化成 camelCase"，编译器与 `vue-tsc`
     /// 都不会响（两侧都是字符串），前端那处就变成 `undefined !== 0` ⇒ 恒真：
     /// 校验门会把**成功**的构建判成失败（还要 stderr 非空才显形，最难查的那种）。

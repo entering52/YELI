@@ -46,7 +46,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' ipc: ipc://localhost http://ipc.localhost ws://localhost:1420 http://localhost:1420 http://asset.localhost https://asset.localhost; worker-src 'self' blob:",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' ipc: ipc://localhost http://ipc.localhost http://asset.localhost https://asset.localhost; worker-src 'self' blob:",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; media-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; connect-src 'self' ipc: ipc://localhost http://ipc.localhost ws://localhost:1420 http://localhost:1420 http://asset.localhost https://asset.localhost; worker-src 'self' blob:",
       "assetProtocol": {
         "enable": true,
         "scope": [
@@ -54,7 +55,7 @@
           "$APPDATA/backgrounds/**/*",
           "$APPDATA/attachments/**/*",
           "$RESOURCE/**/*",
-          "**/resources/models/**/*"
+          "$RESOURCE/resources/models/**/*"
         ]
       }
     }

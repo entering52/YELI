@@ -1,7 +1,5 @@
 import { ref } from 'vue'
-import { initDB, getDatabaseStats } from '@/core/Database'
-import { initTaskTables } from '@/core/task/tree'
-import { initVerificationTables } from '@/core/delegation/verification'
+import { getDatabaseStats } from '@/core/Database'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { isConfigDegradedError } from '@/api/rpc'
 import { animaGetMood, animaStats } from '@/api/anima'
@@ -58,21 +56,10 @@ export function useAppInit() {
   async function initialize() {
     const perf = import.meta.env.DEV
 
-    // initMemoryTables（memory_meta / memory_fts 建表 + 索引播种）已随文件记忆
-    // 索引整链退役删除（2026-09-23，裁决 D3）——两表由迁移 v8/v9 DROP。
-    // initDB() 及之后的调用顺序不变。
-
-    if (perf) performance.mark('init-db-start')
-    await initDB()
-    if (perf) { performance.mark('init-db-end'); performance.measure('initDB', 'init-db-start', 'init-db-end') }
-
-    if (perf) performance.mark('init-task-tables-start')
-    await initTaskTables()
-    if (perf) { performance.mark('init-task-tables-end'); performance.measure('initTaskTables', 'init-task-tables-start', 'init-task-tables-end') }
-
-    if (perf) performance.mark('init-verification-tables-start')
-    await initVerificationTables()
-    if (perf) { performance.mark('init-verification-tables-end'); performance.measure('initVerificationTables', 'init-verification-tables-start', 'init-verification-tables-end') }
+    // 前端不再初始化任何数据库（阶段三 Commit 3）：旧库合并 + schema 迁移（原 initDB）由 Rust
+    // `db_merge::run_startup` 在 app setup 里、窗口创建前同步幂等执行完毕；task / task_event /
+    // delegation_verification 的建表在 Rust `task_store` 每个入口幂等 ensure。
+    // （initMemoryTables 已随文件记忆索引整链退役，2026-09-23 裁决 D3——两表由迁移 v8/v9 DROP。）
 
     if (perf) performance.mark('load-data-start')
     await loadData()

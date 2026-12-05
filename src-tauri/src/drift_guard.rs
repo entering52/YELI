@@ -1,6 +1,8 @@
-//! L2 基础服务层 + L5 前端服务层 — 跨端命名/路径漂移守护（双库合并 + 数据目录 identifier）
-//! 职责: 守护 TS `src/core/legacyDb.ts` 与 Rust `lib.rs` 的旧库文件名/备份前缀
-//!       常量一致；断言 `rpc.rs` ClearAllData 清理逻辑只走 crate 常量、无裸字面量；
+//! L2 基础服务层 + L5 前端服务层 — 跨端命名/路径漂移守护（数据目录 identifier + Rust 单一真相）
+//! 职责: 守护旧库文件名/备份前缀常量只有 **Rust 一份真相**（阶段三 Commit 3 起前端 `legacyDb.ts`
+//!       已随旧库合并下沉到 `db_merge.rs` 一并删除，原「TS ↔ Rust 逐字相等」断言随之退役）：
+//!       `lib.rs` 的 `LEGACY_MEMORY_DB_FILE` / `LEGACY_BACKUP_PREFIX` 满足派生关系，`rpc/` ClearAllData
+//!       清理逻辑与 `db_merge.rs` 只走 crate 常量、无裸字面量；
 //!       断言 `lib.rs APP_DATA_DIR_NAME` 与 `tauri.conf.json` `identifier` 一致
 //!       （前端 appDataDir() 按 identifier 解析，Rust 手拼 %APPDATA% 会静默漂移），
 //!       并守护 rpc.rs 数据目录解析一律走 `app.path().app_data_dir()`。
@@ -12,32 +14,19 @@
 //! 规则: R2.5.1（单一数据库文件）、R4.2.3（前后端类型同步）、R8.1.2（零新增依赖）、
 //!       R8.6.4（文件头注释）。本模块仅在 `#[cfg(test)]` 下由 lib.rs 注册编译。
 //!
-//! 背景（2026-08-06 双库合并）：前端 `Database.ts ensureMerged` 把旧库改名
-//! `yeli_memory.db.bak-<ts>` 备份；Rust `rpc.rs ClearAllData` 按
-//! `LEGACY_MEMORY_DB_FILE` / `LEGACY_BACKUP_PREFIX` 前缀清理。两端任何一端改动
-//! 而另一端未同步，备份要么永远删不掉（前缀漂移变短），要么误删（前缀漂移变长）。
-//! 本测试用纯 std 读取 TS 源码提取常量值并断言与 Rust 侧相等——文件缺失或格式
-//! 变更都会使测试失败并给出明确信息，这正是守护的意义。
+//! 背景（2026-08-06 双库合并）：旧库被改名 `yeli_memory.db.bak-<ts>` 备份（现由 Rust `db_merge` 完成）；
+//! Rust `rpc/ ClearAllData` 按 `LEGACY_MEMORY_DB_FILE` / `LEGACY_BACKUP_PREFIX` 前缀清理。
+//! 备份前缀若漂移，备份要么永远删不掉（前缀变短），要么误删（前缀变长）。
+//! 本测试用纯 std 读取源码断言常量只经 crate 常量引用——文件缺失或格式变更都会使测试失败并给出明确信息。
 //!
-//! 另一处跨端漂移（audit A5 挂起项）：前端 `appDataDir()`（Database.ts data/yeli.db
-//! 与 legacyDb）由 Tauri 按 `tauri.conf.json` `identifier` 解析，而 Rust 侧曾用
-//! `std::env::var("APPDATA")` + `APP_DATA_DIR_NAME` 手拼路径（rpc.rs CopyToAppData /
-//! ClearAllData）。identifier 改动时前端自动跟随、Rust 硬编码不变 → 两端静默分叉。
-//! 本模块断言常量与 identifier 一致，并守护 rpc.rs 一律走 `app.path().app_data_dir()`。
+//! 另一处跨端漂移（audit A5 挂起项）：前端 `appDataDir()` 由 Tauri 按 `tauri.conf.json`
+//! `identifier` 解析，而 Rust 侧曾用 `std::env::var("APPDATA")` + `APP_DATA_DIR_NAME`
+//! 手拼路径（rpc.rs CopyToAppData / ClearAllData）。identifier 改动时前端自动跟随、Rust 硬编码不变
+//! → 两端静默分叉。本模块断言常量与 identifier 一致，并守护 rpc.rs 一律走 `app.path().app_data_dir()`。
 
 use std::path::{Path, PathBuf};
 
-/// 前端命名契约文件（`CARGO_MANIFEST_DIR` = `src-tauri/`）。
-fn legacy_ts_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/core/legacyDb.ts")
-}
-
-/// 被守护的 Rust 清理逻辑文件。
-fn rpc_rs_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rpc.rs")
-}
-
-/// 前端技能配置键契约文件（与 `core/legacyDb.ts` 同层）。
+/// 前端技能配置键契约文件（`CARGO_MANIFEST_DIR` = `src-tauri/`）。
 fn skill_manager_ts_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/core/SkillManager.ts")
 }
@@ -61,7 +50,7 @@ fn extract_ts_const(src: &str, name: &str) -> Result<String, String> {
     let needle = format!("const {name}");
     let start = src
         .find(&needle)
-        .ok_or_else(|| format!("legacyDb.ts 中找不到 `{needle}`（常量缺失或已重命名）"))?;
+        .ok_or_else(|| format!("TS 源文件中找不到 `{needle}`（常量缺失或已重命名）"))?;
     let after_name = &src[start + needle.len()..];
     let eq = after_name
         .find('=')
@@ -104,7 +93,7 @@ fn parse_string_value(src: &str, name: &str, rhs: &str) -> Result<String, String
             resolve_template(src, name, &body[..close])
         }
         other => Err(format!(
-            "`{name}` 的初始值不是字符串/模板字面量（首个字符 `{other}`）——legacyDb.ts 格式已变更"
+            "`{name}` 的初始值不是字符串/模板字面量（首个字符 `{other}`）——TS 常量格式已变更"
         )),
     }
 }
@@ -179,55 +168,42 @@ fn extract_identifier(src: &str) -> Result<String, String> {
 }
 
 #[test]
-fn test_db_merge_naming_contract() {
-    let path = legacy_ts_path();
-    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-        panic!(
-            "无法读取前端命名契约文件 {}（{e}）——双库合并漂移守护需要它。\
-             若文件被移动/删除，请同步更新本测试的路径",
-            path.display()
-        )
-    });
-    let ts_file = extract_ts_const(&src, "LEGACY_MEMORY_DB_FILE")
-        .expect("从 legacyDb.ts 提取 LEGACY_MEMORY_DB_FILE 失败");
-    let ts_prefix = extract_ts_const(&src, "LEGACY_BACKUP_PREFIX")
-        .expect("从 legacyDb.ts 提取 LEGACY_BACKUP_PREFIX 失败");
-
+fn test_rust_backup_prefix_derives_from_file() {
+    // Rust 内部不变量（单一真相）：备份前缀必须等于 `<文件名>.bak-`。
+    // 阶段三 Commit 3：原先「TS legacyDb.ts ↔ Rust 逐字相等」的跨端断言随前端旧库合并下沉到 Rust 一并退役，
+    // 常量真相只剩 Rust 这一份（备份改名由 `db_merge::backup_legacy` 完成，清理由 ClearAllData 完成）。
     assert_eq!(
-        ts_file,
-        crate::LEGACY_MEMORY_DB_FILE,
-        "跨端命名漂移：TS legacyDb.ts `LEGACY_MEMORY_DB_FILE = {ts_file:?}` \
-         与 Rust lib.rs `crate::LEGACY_MEMORY_DB_FILE = {:?}` 不一致——\
-         ensureMerged 备份名与 ClearAllData 清理目标将失配",
-        crate::LEGACY_MEMORY_DB_FILE
-    );
-    assert_eq!(
-        ts_prefix,
         crate::LEGACY_BACKUP_PREFIX,
-        "跨端命名漂移：TS legacyDb.ts `LEGACY_BACKUP_PREFIX = {ts_prefix:?}` \
-         与 Rust lib.rs `crate::LEGACY_BACKUP_PREFIX = {:?}` 不一致——\
-         备份将永远删不掉或误删其它文件",
-        crate::LEGACY_BACKUP_PREFIX
+        format!("{}.bak-", crate::LEGACY_MEMORY_DB_FILE),
+        "Rust lib.rs `LEGACY_BACKUP_PREFIX` 未从 `LEGACY_MEMORY_DB_FILE` 派生"
     );
 }
 
 #[test]
-fn test_rust_backup_prefix_derives_from_file() {
-    // Rust 侧内部不变量：备份前缀必须等于 `<文件名>.bak-`，与 TS 端
-    // `${LEGACY_MEMORY_DB_FILE}.bak-` 的派生关系同构。
-    assert_eq!(
-        crate::LEGACY_BACKUP_PREFIX,
-        format!("{}.bak-", crate::LEGACY_MEMORY_DB_FILE),
-        "Rust lib.rs `LEGACY_BACKUP_PREFIX` 未从 `LEGACY_MEMORY_DB_FILE` 派生，\
-         与 TS 端模板字面量的派生关系不一致"
+fn test_db_merge_uses_crate_constants_only() {
+    // 旧库合并（`db_merge.rs` 本体，不含 db_merge/ 下的测试）备份改名与路径解析只能走 crate 常量：
+    // 裸字面量意味着改名产物与 ClearAllData 的清理目标可能失配（备份删不掉 / 误删）。
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/yeli-core/src/db_merge.rs");
+    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "无法读取 {}（{e}）——若文件被移动/删除，请同步更新本测试的路径",
+            path.display()
+        )
+    });
+    assert!(
+        !src.contains("\"yeli_memory.db\"") && !src.contains("\"yeli_memory.db.bak-\""),
+        "db_merge.rs 出现旧库名/备份前缀的裸字面量，应改用 crate::LEGACY_MEMORY_DB_FILE / LEGACY_BACKUP_PREFIX"
+    );
+    assert!(
+        src.contains("crate::LEGACY_MEMORY_DB_FILE") && src.contains("crate::LEGACY_BACKUP_PREFIX"),
+        "db_merge.rs 未引用 crate 常量，旧库合并与 ClearAllData 的命名契约脱钩"
     );
 }
 
 #[test]
 fn test_rpc_clear_all_uses_crate_constants() {
-    let path = rpc_rs_path();
-    let src = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("无法读取 rpc.rs（{}）——漂移守护需要它：{e}", path.display()));
+    // 2026-12-05 起 `rpc.rs` 拆成 `rpc/` 目录：读全部 .rs（含 tests/），严格度与拆分前读整个文件一致
+    let src = crate::rpc::tests::read_all_rpc_sources();
     // ClearAllData 清理逻辑必须只走 crate 常量。任何带引号的裸字面量一旦出现即失败：
     // 它意味着某处硬编码了旧库名/前缀，两端漂移后备份会删不掉或误删。
     assert!(
@@ -264,8 +240,8 @@ fn test_app_data_dir_name_matches_identifier() {
         identifier,
         "跨端路径漂移：tauri.conf.json `identifier = {identifier:?}` 与 \
          Rust lib.rs `crate::APP_DATA_DIR_NAME = {:?}` 不一致——\
-         前端 appDataDir()（Database.ts data/yeli.db / legacyDb）由 Tauri 按 identifier \
-         解析，而 Rust 侧若手拼 %APPDATA% + APP_DATA_DIR_NAME 将写入旧目录，两端静默漂移。\
+         前端 appDataDir() 由 Tauri 按 identifier \
+         解析，Rust `db_merge::target_db_path` 与各处数据目录须同样走 `app.path().app_data_dir()`；若手拼 %APPDATA% + APP_DATA_DIR_NAME 将写入旧目录，两端静默漂移。\
          改 identifier 时必须同步 lib.rs 常量（rpc.rs 已改走 app.path().app_data_dir()）",
         crate::APP_DATA_DIR_NAME
     );
@@ -278,9 +254,8 @@ fn collapse_ws(s: &str) -> String {
 
 #[test]
 fn test_rpc_uses_app_data_dir_not_env() {
-    let path = rpc_rs_path();
-    let src = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("无法读取 rpc.rs（{}）——漂移守护需要它：{e}", path.display()));
+    // 2026-12-05 起 `rpc.rs` 拆成 `rpc/` 目录：读全部 .rs（含 tests/），严格度与拆分前读整个文件一致
+    let src = crate::rpc::tests::read_all_rpc_sources();
     // CopyToAppData / ClearAllData 的数据目录必须走 app.path().app_data_dir()
     // （跟随 identifier 解析，与前端 appDataDir() 同源），禁止用 std::env::var("APPDATA")
     // 手拼——后者在 identifier 改动时与前端自动跟随的目录静默分叉。

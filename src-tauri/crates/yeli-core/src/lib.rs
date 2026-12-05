@@ -15,6 +15,7 @@ pub mod anima;
 pub mod chat_history;
 pub mod chat_index;
 pub mod config;
+pub mod db_merge;
 pub mod db_open;
 // 具身行动层（CUA 电脑操作，docs/CUA电脑操作接入设计.md）：默认关闭，
 // embodiment.gui.enabled=false 时零 Win32 UIA/键鼠调用
@@ -70,11 +71,11 @@ use tauri::{AppHandle, Emitter};
 /// appDataDir() 同源）；本常量仅作文档化契约与跨端一致性断言基准，禁止手拼
 /// %APPDATA% 路径（audit B5 / A5）。
 pub const APP_DATA_DIR_NAME: &str = "com.fg.yeli";
-/// 旧版独立记忆库文件名（双库合并搬迁源）— 唯一真相来源。
-/// ⚠️ 必须与前端 `src/core/legacyDb.ts` 的 LEGACY_MEMORY_DB_FILE 一致，由 app 层
-/// db-merge-drift 守护测试校验
+/// 旧版独立记忆库文件名（双库合并搬迁源）— **唯一真相来源**。
+/// 阶段三 Commit 3 起前端不再有副本（`legacyDb.ts` 已随旧库合并下沉到 `db_merge` 一并删除）；
+/// app 层 drift_guard 守护它与 `LEGACY_BACKUP_PREFIX` 的派生关系、`db_merge` / ClearAllData 只走常量。
 pub const LEGACY_MEMORY_DB_FILE: &str = "yeli_memory.db";
-/// 旧库备份前缀（ensureMerged 改名产物: `<文件名>.bak-<ts>`）— 派生自 LEGACY_MEMORY_DB_FILE，须与其一致
+/// 旧库备份前缀（`db_merge` 改名产物: `<文件名>.bak-<ts>`）— 派生自 LEGACY_MEMORY_DB_FILE，须与其一致
 pub const LEGACY_BACKUP_PREFIX: &str = "yeli_memory.db.bak-";
 
 /// A2 / R2.4.4 日志脱敏 — 复刻 `src/core/im/sanitize.ts` 的 token 模式，

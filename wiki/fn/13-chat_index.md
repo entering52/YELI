@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS _yeli_chat_fts_state (key TEXT PRIMARY KEY, value TEX
 ```
 
 - **外部内容（external content）不是 contentless**：`snippet()` 可用（contentless 表上恒 `NULL`）、正文零冗余（只存一份）。
-- **两个写入方都零改动**：前端 plugin-sql 写 user 行、Rust rusqlite 写 assistant 行，索引更新全由 SQLite 引擎执行触发器完成 ⇒ **不存在 dual-write gap**（裁决 §1.4-1、D5 T3）。
+- **两个写入方都零改动**：user 行原先由前端 plugin-sql 写、阶段三（2026-12-05）起改由 Rust `chat_history_insert` 命令写；assistant 行一直是 Rust rusqlite 写。两条路径现在都是 rusqlite，索引更新仍全由 SQLite 引擎执行触发器完成 ⇒ **不存在 dual-write gap**（裁决 §1.4-1、D5 T3）。
 - `COALESCE(...,'')` 不可省：`chat_history.content` 可空，显式归一避免各 SQLite 版本行为差异。
 
 ## 三个「不可改」的设计约束

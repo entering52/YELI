@@ -103,7 +103,7 @@ L0 物理层(预留)  传感器 · 执行器 · IoT · 机器人
 ## 技术栈
 
 **前端**：Vue 3.5 · TypeScript · Pinia · Vite 6 · PixiJS 6 + pixi-live2d-display · xterm · vue-i18n · marked / highlight.js
-**后端**：Rust（edition 2021）· Tauri v2 · tokio · SQLite（vendored tauri-plugin-sql，FTS 事务严格原子）· reqwest · tracing
+**后端**：Rust（edition 2021）· Tauri v2 · tokio · SQLite（rusqlite，库文件统一经 `db_open` 打开；前端不持有任何 SQL 连接，写事务在 Rust 侧单连接内严格原子）· reqwest · tracing
 **语音**：whisper-cli sidecar（STT）· sherpa-onnx（本地 TTS）
 **构建**：NSIS（perMachine → `C:\Program Files\yeli\`），release 优化 lto=thin / codegen-units=1 / strip
 

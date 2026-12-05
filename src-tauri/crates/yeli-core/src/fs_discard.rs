@@ -4,7 +4,7 @@ use std::path::Path;
 
 /// 删一个文件；失败只留痕、不改控制流（调用方本来就按删除成功往下走）。
 /// `ctx` 要指得到那次状态变更，日志才不至于只剩"删除失败"。
-/// ⚠️ `pub` 而非 `pub(crate)`：app 壳（`src/rpc.rs` 的 ClearAllData）也要用它 ⇒ 跨 crate 只有一个实现
+/// ⚠️ `pub` 而非 `pub(crate)`：app 壳（`src/rpc/system.rs` 的 ClearAllData）也要用它 ⇒ 跨 crate 只有一个实现
 /// （§7.220：那条流程的注释写着"失败仅日志"，而 `let _ =` 两个都不做）。
 pub fn remove_file_logged(path: &Path, ctx: &'static str) {
     if let Err(e) = std::fs::remove_file(path) {

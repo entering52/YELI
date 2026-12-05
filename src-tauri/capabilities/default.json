@@ -8,10 +8,6 @@
   "permissions": [
     "allow-report-startup-stage",
     "core:default",
-    "sql:default",
-    "sql:allow-load",
-    "sql:allow-execute",
-    "sql:allow-select",
     "fs:default",
     "fs:allow-exists",
     "fs:allow-mkdir",
@@ -66,7 +62,6 @@
         { "path": "$APPDATA/data/**/*" }
       ]
     },
-    "shell:default",
     "dialog:default",
     {
       "identifier": "http:default",

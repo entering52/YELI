@@ -483,7 +483,6 @@ pub fn run() {
         })
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
@@ -636,11 +635,12 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
         return Ok(());
     }
 
-    // ── Runtime（codex 化大爆炸重构，2026-08-27）──
-    // RuntimeState: ThreadManager + 会话↔线程映射 + rollout 存储（线程惰性启动）。
-    // init 含一次性 chat_history → rollout 迁移（幂等标记守门）。失败不阻断
-    // 启动——命令/rpc 侧 try_state 降级为明确错误（聊天不可用）。
-    // block_on: setup 为同步上下文；init 内 spawn_blocking 读旧库不阻塞主线程池。
+    let _ = yeli_core::db_merge::run_startup(app); // 旧库合并 + schema 迁移（原前端 ensureMerged/initDB）：窗口前同步幂等，须先于任何读写 yeli.db 的模块；失败只落日志、下次启动重试（db_merge.rs）
+                                                   // ── Runtime（codex 化大爆炸重构，2026-08-27）──
+                                                   // RuntimeState: ThreadManager + 会话↔线程映射 + rollout 存储（线程惰性启动）。
+                                                   // init 含一次性 chat_history → rollout 迁移（幂等标记守门）。失败不阻断
+                                                   // 启动——命令/rpc 侧 try_state 降级为明确错误（聊天不可用）。
+                                                   // block_on: setup 为同步上下文；init 内 spawn_blocking 读旧库不阻塞主线程池。
     {
         let handle = app.clone();
         match tauri::async_runtime::block_on(crate::runtime::app_server::RuntimeState::init(
@@ -667,7 +667,7 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
 
     // ── 全量对话记录检索索引（2026-09-23，裁决 D8-2）──
     // ⚠️ **时序意义**：三个同步触发器必须**先于任何写入**存在，否则那段时间里
-    // 写进 chat_history 的行（前端 plugin-sql 写 user 行）永远不会被索引。
+    // 写进 chat_history 的行（`chat_history_insert` 写的 user 行）永远不会被索引。
     // 本调用位于 DB 迁移之后、后台任务之前，且在窗口加载之前跑完 ⇒ 窗口期为零。
     // 失败不阻断启动（索引是增强不是依赖：history 工具自动降级为纯 LIKE）。
     tauri::async_runtime::block_on(crate::chat_index::ensure_chat_index_on_startup(app));

@@ -170,7 +170,7 @@ export class Live2DManager {
     const preserve = this.enhancedScheduler || this.expressionPresets !== null;
     if (Live2DConfig.preserveExpressionOnMotion !== preserve) {
       Live2DConfig.preserveExpressionOnMotion = preserve;
-      console.log(`[Live2D] preserveExpressionOnMotion = ${preserve}（增强调度=${this.enhancedScheduler}，预设通道=${this.expressionPresets !== null}）`);
+      if (import.meta.env.DEV) console.debug(`[Live2D] preserveExpressionOnMotion = ${preserve}（增强调度=${this.enhancedScheduler}，预设通道=${this.expressionPresets !== null}）`);
     }
   }
 
@@ -455,7 +455,7 @@ export class Live2DManager {
       }
       Promise.allSettled(tasks).then(results => {
         const ok = results.filter(r => r.status === 'fulfilled').length;
-        console.log(`[Live2D] 动作预加载完成: ${ok}/${tasks.length}`);
+        if (import.meta.env.DEV) console.debug(`[Live2D] 动作预加载完成: ${ok}/${tasks.length}`);
       });
     }, PRELOAD_DELAY_MS);
   }
@@ -562,7 +562,7 @@ export class Live2DManager {
 
       // 检查点 1（预检后）：已被更新的一次加载/清空取代 → 直接退出（尚未创建模型，无需销毁）
       if (token !== this.loadToken) {
-        console.log(`[Live2D] 加载已被换装或清空取代，放弃: ${modelUrl}`);
+        if (import.meta.env.DEV) console.debug(`[Live2D] 加载已被换装或清空取代，放弃: ${modelUrl}`);
         return;
       }
 
@@ -584,7 +584,7 @@ export class Live2DManager {
         } catch (e) {
           console.warn('[Live2D] 丢弃过期模型时跳过异常:', e);
         }
-        console.log(`[Live2D] 加载已被换装或清空取代，已销毁过期模型: ${modelUrl}`);
+        if (import.meta.env.DEV) console.debug(`[Live2D] 加载已被换装或清空取代，已销毁过期模型: ${modelUrl}`);
         return;
       }
 
@@ -684,7 +684,7 @@ export class Live2DManager {
       //    不清理（会摧毁后一次加载已就位的模型）、不广播 MODEL_LOAD_ERROR（会把
       //    HubView 的 modelState 打成 'error' 盖住已经正常的画面）、不上抛
       if (token !== this.loadToken) {
-        console.log(`[Live2D] 加载失败但已被换装或清空取代，忽略本次错误: ${modelUrl}`, error);
+        if (import.meta.env.DEV) console.debug(`[Live2D] 加载失败但已被换装或清空取代，忽略本次错误: ${modelUrl}`, error);
         return;
       }
 
@@ -727,12 +727,12 @@ export class Live2DManager {
     const lipSyncIds = internal.lipSyncIds;
     if (!Array.isArray(lipSyncIds) || lipSyncIds.length === 0) return; // 模型未声明 → 无冲突
     if (!lipSyncIds.includes('ParamMouthOpenY')) {
-      console.log(`[Live2D] 模型 LipSync 组声明了 ${lipSyncIds.join(', ')}（不含 ParamMouthOpenY），不予干预`);
+      if (import.meta.env.DEV) console.debug(`[Live2D] 模型 LipSync 组声明了 ${lipSyncIds.join(', ')}（不含 ParamMouthOpenY），不予干预`);
       return;
     }
     try {
       internal.lipSyncIds = lipSyncIds.filter(id => id !== 'ParamMouthOpenY');
-      console.log('[Live2D] 已将 ParamMouthOpenY 从库内 lipSync 目标移除（口型独占 yeli）');
+      if (import.meta.env.DEV) console.debug('[Live2D] 已将 ParamMouthOpenY 从库内 lipSync 目标移除（口型独占 yeli）');
     } catch (e) {
       console.warn('[Live2D] 移除库内 lipSync 目标失败（口型可能与库内混合）:', e);
     }
@@ -759,7 +759,7 @@ export class Live2DManager {
     const newResolution = Math.min(scaleFactor, 2);
     this.app.renderer.resolution = newResolution;
     this.app.renderer.resize(window.innerWidth, window.innerHeight);
-    console.log(`[Live2D] DPI changed to ${scaleFactor}, resolution set to ${newResolution}`);
+    if (import.meta.env.DEV) console.debug(`[Live2D] DPI changed to ${scaleFactor}, resolution set to ${newResolution}`);
   }
 
   // ================= 🌟 动作系统核心功能 🌟 =================
@@ -787,7 +787,7 @@ export class Live2DManager {
   // 2. 播放指定的具体动作 (供动作面板点选使用；用户主动点选 → 增强模式下走 FORCE 优先级)
   public playSpecificMotion(group: string, index: number) {
     if (!this.currentModel) return;
-    console.log(`▶️ 正在播放具体动作: 组[${group}] 索引[${index}]`);
+    if (import.meta.env.DEV) console.debug(`▶️ 正在播放具体动作: 组[${group}] 索引[${index}]`);
     void this.playMotion(group, index, MotionPriority.FORCE);
   }
 
@@ -808,7 +808,7 @@ export class Live2DManager {
     }
 
     const randomGroup = candidateGroups[Math.floor(Math.random() * candidateGroups.length)];
-    console.log(`▶️ 随机触发动作组: ${randomGroup}`);
+    if (import.meta.env.DEV) console.debug(`▶️ 随机触发动作组: ${randomGroup}`);
     void this.playMotion(randomGroup, undefined, MotionPriority.NORMAL);
   }
 
@@ -854,7 +854,7 @@ export class Live2DManager {
       
       // 🛡️ 清理 PixiJS 全局纹理缓存，防止内存泄漏
       PIXI.utils.clearTextureCache();
-      console.log("🧹 模型资源已深度清理");
+      if (import.meta.env.DEV) console.debug("🧹 模型资源已深度清理");
     }
   }
   
@@ -872,7 +872,7 @@ export class Live2DManager {
       timestamp: new Date().toISOString()
     };
     
-    console.log(`📊 PixiJS 内存状态 | 纹理: ${textures} | 基础纹理: ${baseTextures} | 舞台对象: ${modelsInStage}`);
+    if (import.meta.env.DEV) console.debug(`📊 PixiJS 内存状态 | 纹理: ${textures} | 基础纹理: ${baseTextures} | 舞台对象: ${modelsInStage}`);
     return usage;
   }
   

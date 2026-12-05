@@ -19,11 +19,9 @@ use crate::events::EVENT_HISTORY_UPDATED;
 use crate::session_loop::types::TurnParts;
 use crate::shell_env::truncate::floor_char_boundary;
 
-/// chat_history 幂等 ensure：表缺失建表（全列，含 tool_entries/parts/turn_id/meta
-/// ——与前端 v7 最终 schema 一致）；列缺失 ALTER 补齐（前端迁移未跑时本模块不依赖其时序）。
-pub(crate) fn ensure_chat_history_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS chat_history (
+/// chat_history 建表 DDL（全列，含 tool_entries/parts/turn_id/meta——v7 最终 schema）。
+/// 单一真相来源：本模块的 ensure 与 `db_merge`（旧库合并的目标表 / 迁移）共用这一份。
+pub(crate) const CHAT_HISTORY_TABLE_DDL: &str = "CREATE TABLE IF NOT EXISTS chat_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             role TEXT,
             content TEXT,
@@ -34,9 +32,17 @@ pub(crate) fn ensure_chat_history_schema(conn: &Connection) -> Result<(), rusqli
             parts TEXT,
             turn_id TEXT,
             meta TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_session_id ON chat_history(session_id);",
-    )?;
+        )";
+
+/// chat_history 的会话索引 DDL（同上，两处共用）。
+pub(crate) const CHAT_HISTORY_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS idx_session_id ON chat_history(session_id)";
+
+/// chat_history 幂等 ensure：表缺失建表（全列，含 tool_entries/parts/turn_id/meta
+/// ——与 v7 最终 schema 一致）；列缺失 ALTER 补齐（`db_merge::migrate_schema` 未跑时本模块不依赖其时序）。
+pub(crate) fn ensure_chat_history_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(CHAT_HISTORY_TABLE_DDL)?;
+    conn.execute_batch(CHAT_HISTORY_INDEX_DDL)?;
     // 列补齐（旧库可能缺列——前端迁移未跑时的防御）
     for col in ["tool_entries", "parts", "turn_id", "meta"] {
         let has: bool = conn
@@ -359,5 +365,317 @@ pub fn log_growth_sample<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<Growth
     }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 前端读写收口（2026-12-05 阶段三 · Commit 1）
+//
+// 背景：`src/core/Database.ts` 原先经 `@tauri-apps/plugin-sql`（sqlx）直连 `data/yeli.db`，
+// 与本模块（rusqlite）是**同一个文件的两套连接栈**。这里把聊天记录相关的 6 个前端入口
+// 收口到 Rust，前端改走 `rpc_handler` 的强类型命令（`src-tauri/src/rpc/`）。
+//
+// 形态：每个操作都是「纯函数 + `&Connection`」。RPC 层经 [`with_frontend_db`] 在 `spawn_blocking`
+// 里开短命连接再调它们 ⇒ 单测直接用 tempfile 库覆盖，不需要 mock app。
+//
+// 红线：
+//  1. 打开库一律走 [`crate::db_open`]：「库打不开」是故障，带原因 `Err`，**不**折叠成「没有数据」。
+//  2. 行为契约与原 TS 逐条对齐（见各函数文档），尤其 [`clear_frontend_tables`]：
+//     逐表隔离、忽略 `no such table`、永不 panic、返回未清空的表名。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// 「一键清除数据」要清空的前端业务表（**顺序即执行顺序**）。
+/// 与 `src/core/Database.ts` 的 `CLEAR_FRONTEND_TABLES` 逐项一致（TS 侧只在 IPC 整体失败时
+/// 用它兜底报「全部没清掉」）；两侧一致由 `tests/unit/core/clearFrontendTablesReports.test.ts` 钉住。
+pub const FRONTEND_TABLES: [&str; 5] = [
+    "chat_history",
+    "task",
+    "task_event",
+    "evolution_candidate",
+    "delegation_verification",
+];
+
+/// 与 [`persist_turn_history`] 同一组 PRAGMA：WAL 是文件级持久属性（已是 WAL 时为空操作），
+/// busy_timeout 是**连接级**设置 ⇒ 每条短命连接都要设，否则与 sqlx 连接并发写时随机报 locked。
+const FRONTEND_PRAGMAS: &str =
+    "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
+
+/// 一行聊天记录（wire 字段名沿用原 SQL 列名 snake_case ⇒ 前端 `ChatRow` 类型零变化）。
+///
+/// 文本列全部是 `Option<String>`：库里这些列没有 NOT NULL，旧版 JS 拿到的就是 `null`，
+/// 这里如实传出，不替它们编默认值。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChatHistoryRow {
+    pub id: i64,
+    pub role: Option<String>,
+    pub content: Option<String>,
+    pub tool_entries: Option<String>,
+    pub parts: Option<String>,
+    pub turn_id: Option<String>,
+    pub created_at: Option<String>,
+    pub source: Option<String>,
+}
+
+/// 待插入的一条消息（8 个参数收成结构体：clippy `too_many_arguments` 的阈值是 7）。
+#[derive(Debug, Clone, Copy)]
+pub struct NewChatMessage<'a> {
+    pub role: &'a str,
+    pub content: &'a str,
+    pub session_id: &'a str,
+    pub source: &'a str,
+    pub tool_entries: Option<&'a str>,
+    pub parts: Option<&'a str>,
+    pub turn_id: Option<&'a str>,
+}
+
+/// 会话分叉的消息级边界（语义对齐前端 `ForkBoundary`：`through_turn` 含该回合 / `before_turn` 不含）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryBoundary<'a> {
+    ThroughTurn(&'a str),
+    BeforeTurn(&'a str),
+}
+
+/// `data/yeli.db` 的路径。`app_data_dir` 解析失败 ⇒ `Err`（已落日志层），**不**返回空路径。
+pub fn frontend_db_path<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+) -> Result<std::path::PathBuf, String> {
+    match crate::db_open::app_data_dir_logged(app, "聊天记录") {
+        Some(dir) => Ok(dir.join("data").join("yeli.db")),
+        None => Err("聊天记录库路径无法解析（app_data_dir 不可用）".into()),
+    }
+}
+
+/// 打开前端读写用的短命连接：`db_open` 收口（打不开 ⇒ 带原因 `Err`）+ 连接级 PRAGMA。
+pub fn open_frontend_conn(path: &std::path::Path) -> Result<Connection, String> {
+    let conn = crate::db_open::open_db_logged(path, "聊天记录")?;
+    conn.execute_batch(FRONTEND_PRAGMAS).map_err(|e| {
+        let reason = format!("聊天记录库 PRAGMA 设置失败 {}：{e}", path.display());
+        tracing::warn!(target: "DbOpen", "{reason}");
+        reason
+    })?;
+    Ok(conn)
+}
+
+/// RPC 入口的统一骨架：解析路径 → `spawn_blocking`（R2.5.4）→ 开连接 → 跑 `job`。
+/// 任何一步失败都是 `Err(原因)`；JoinError（panic/取消）也是 `Err`，不吞。
+pub async fn with_frontend_db<R, T, F>(app: &AppHandle<R>, job: F) -> Result<T, String>
+where
+    R: tauri::Runtime,
+    T: Send + 'static,
+    F: FnOnce(&Connection) -> Result<T, String> + Send + 'static,
+{
+    let path = frontend_db_path(app)?;
+    tokio::task::spawn_blocking(move || {
+        let conn = open_frontend_conn(&path)?;
+        job(&conn)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("聊天记录任务失败（panic/取消）：{e}")))
+}
+
+/// 文本列宽容读取：个别旧行把 `created_at` 存成数值时，严格 `String` 读取会让**整页历史**加载失败。
+fn lenient_text(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Option<String>> {
+    use rusqlite::types::Value;
+    Ok(match row.get::<_, Value>(idx)? {
+        Value::Null => None,
+        Value::Text(s) => Some(s),
+        Value::Integer(i) => Some(i.to_string()),
+        Value::Real(f) => Some(f.to_string()),
+        Value::Blob(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+    })
+}
+
+/// 读会话历史：先按 `id DESC LIMIT` 取最近 `limit` 条，再升序返回。
+pub fn fetch_history(
+    conn: &Connection,
+    session_id: &str,
+    limit: u32,
+) -> Result<Vec<ChatHistoryRow>, String> {
+    ensure_chat_history_schema(conn).map_err(|e| format!("schema: {e}"))?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, role, content, tool_entries, parts, turn_id, created_at, source \
+             FROM (SELECT * FROM chat_history WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2) \
+             ORDER BY id ASC",
+        )
+        .map_err(|e| format!("prepare: {e}"))?;
+    let rows = stmt
+        .query_map(rusqlite::params![session_id, limit], |r| {
+            Ok(ChatHistoryRow {
+                id: r.get(0)?,
+                role: lenient_text(r, 1)?,
+                content: lenient_text(r, 2)?,
+                tool_entries: lenient_text(r, 3)?,
+                parts: lenient_text(r, 4)?,
+                turn_id: lenient_text(r, 5)?,
+                created_at: lenient_text(r, 6)?,
+                source: lenient_text(r, 7)?,
+            })
+        })
+        .map_err(|e| format!("query: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("row: {e}"))
+}
+
+/// 写一条消息（user 行由前端经此写入；assistant 行仍由 [`persist_turn_history`] 写）。
+/// 返回新行 rowid；写失败是 `Err`（调用方**不得**继续启动回合），不是 `Ok(None)`。
+/// 全量记录索引的触发器必须先于本行存在 ⇒ 与 [`persist_turn_history`] 同款兜底 ensure（进程级缓存）。
+pub fn insert_message(conn: &Connection, m: &NewChatMessage<'_>) -> Result<Option<i64>, String> {
+    ensure_chat_history_schema(conn).map_err(|e| format!("schema: {e}"))?;
+    if let Err(e) = crate::chat_index::ensure_chat_index_cached(conn) {
+        tracing::warn!("聊天索引 ensure 失败 ⇒ 这一行可能永远进不了 FTS：{e}");
+    }
+    let changed = conn
+        .execute(
+            "INSERT INTO chat_history \
+               (role, content, session_id, source, tool_entries, parts, turn_id, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'))",
+            rusqlite::params![
+                m.role,
+                m.content,
+                m.session_id,
+                m.source,
+                m.tool_entries,
+                m.parts,
+                m.turn_id
+            ],
+        )
+        .map_err(|e| format!("insert: {e}"))?;
+    Ok((changed > 0).then(|| conn.last_insert_rowid()))
+}
+
+/// 整段复制会话历史到新会话（会话分叉的显示历史落地；"分叉即快照"语义）。
+///
+/// 边界 SQL 与原 TS 逐字一致：`through_turn` 用 `<=`、`before_turn` 用 `<`，且
+/// **`turn_id IS NULL` 的行恒被复制**（旧 user 行没有 turn_id；assistant 行自 D6-(d2) 起带 turn_id，
+/// 边界才对它们生效）。返回复制行数；`boundary = None` 即 latest 全量。
+pub fn copy_session_history(
+    conn: &Connection,
+    source_session_id: &str,
+    target_session_id: &str,
+    boundary: Option<HistoryBoundary<'_>>,
+) -> Result<usize, String> {
+    ensure_chat_history_schema(conn).map_err(|e| format!("schema: {e}"))?;
+    // 三条**整句常量** SQL，不再 `format!` 拼边界子句：边界只有三种，没有任何运行期文本需要进 SQL，
+    // 也就不给 sql-text 门禁新增一个要登记的拼接站点。
+    const COPY_ALL_SQL: &str = "INSERT INTO chat_history \
+           (role, content, session_id, source, tool_entries, parts, turn_id, meta, created_at) \
+         SELECT role, content, ?2, source, tool_entries, parts, turn_id, meta, created_at \
+           FROM chat_history WHERE session_id = ?1 ORDER BY id ASC";
+    const COPY_THROUGH_SQL: &str = "INSERT INTO chat_history \
+           (role, content, session_id, source, tool_entries, parts, turn_id, meta, created_at) \
+         SELECT role, content, ?2, source, tool_entries, parts, turn_id, meta, created_at \
+           FROM chat_history WHERE session_id = ?1 AND (turn_id IS NULL OR turn_id <= ?3) ORDER BY id ASC";
+    const COPY_BEFORE_SQL: &str = "INSERT INTO chat_history \
+           (role, content, session_id, source, tool_entries, parts, turn_id, meta, created_at) \
+         SELECT role, content, ?2, source, tool_entries, parts, turn_id, meta, created_at \
+           FROM chat_history WHERE session_id = ?1 AND (turn_id IS NULL OR turn_id < ?3) ORDER BY id ASC";
+    let (sql, turn) = match boundary {
+        None => (COPY_ALL_SQL, None),
+        Some(HistoryBoundary::ThroughTurn(t)) => (COPY_THROUGH_SQL, Some(t)),
+        Some(HistoryBoundary::BeforeTurn(t)) => (COPY_BEFORE_SQL, Some(t)),
+    };
+    match turn {
+        Some(t) => conn.execute(
+            sql,
+            rusqlite::params![source_session_id, target_session_id, t],
+        ),
+        None => conn.execute(sql, rusqlite::params![source_session_id, target_session_id]),
+    }
+    .map_err(|e| format!("copy: {e}"))
+}
+
+/// 清空某会话的聊天行（只删 `chat_history`；`history_fts` 已于 2026-08-24 裁撤，
+/// 现行的 `chat_history_fts` 由触发器随 DELETE 自动维护）。返回删除行数。
+pub fn clear_history(conn: &Connection, session_id: &str) -> Result<usize, String> {
+    ensure_chat_history_schema(conn).map_err(|e| format!("schema: {e}"))?;
+    conn.execute(
+        "DELETE FROM chat_history WHERE session_id = ?1",
+        rusqlite::params![session_id],
+    )
+    .map_err(|e| format!("clear: {e}"))
+}
+
+/// 聊天总条数（`useAppInit` 在 Anima 未就绪时的回退数据源）。
+pub fn get_stats(conn: &Connection) -> Result<i64, String> {
+    ensure_chat_history_schema(conn).map_err(|e| format!("schema: {e}"))?;
+    conn.query_row("SELECT COUNT(*) FROM chat_history", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map_err(|e| format!("count: {e}"))
+}
+
+/// 全部前端业务表的名字（`FRONTEND_TABLES` 的拥有所有权版本）。
+pub fn all_frontend_tables() -> Vec<String> {
+    FRONTEND_TABLES.iter().map(|t| (*t).to_string()).collect()
+}
+
+/// 清空前端业务表（「一键清除数据」）。**返回值是契约**：未能清空的表名，空 = 全清干净。
+///
+/// - **逐表隔离**：任一张表失败只记录后**继续**下一张（历史缺陷：一张 `no such table`
+///   曾让其后所有表都被跳过，而函数整体静默降级 ⇒ 隐私承诺没兑现，批 208 D6-f）。
+/// - **`no such table` = 无内容可清**（等价已清空），不算失败。
+/// - 永不 panic、永不向上抛：调用方要的是"到底哪几张没清"，抛出会让它丢掉这份清单。
+pub fn clear_frontend_tables(conn: &Connection) -> Vec<String> {
+    let mut failed = Vec::new();
+    for table in FRONTEND_TABLES {
+        // 表名来自本模块常量，不含外部输入 ⇒ 直接拼进 SQL 是安全的
+        match conn.execute(&format!("DELETE FROM {table}"), []) {
+            Ok(_) => {}
+            Err(e) => {
+                if e.to_string().to_ascii_lowercase().contains("no such table") {
+                    continue;
+                }
+                tracing::error!(
+                    target: "ChatHistory",
+                    "clear_frontend_tables: DELETE {table} 失败（继续清后面的表）：{e}"
+                );
+                failed.push(table.to_string());
+            }
+        }
+    }
+    if !failed.is_empty() {
+        tracing::warn!(
+            target: "ChatHistory",
+            "clear_frontend_tables: 部分表未能清空（{}）—— 数据可能仍有残留，请重试「一键清除数据」",
+            failed.join(", ")
+        );
+    }
+    failed
+}
+
+/// [`clear_frontend_tables`] 的按路径版：**库打不开 = 一张都没清 ⇒ 返回全部表名**
+/// （旧 TS 实现里 `if (!instance) return` 会把它读成"清干净了"）。
+pub fn clear_frontend_tables_at(path: &std::path::Path) -> Vec<String> {
+    match open_frontend_conn(path) {
+        Ok(conn) => clear_frontend_tables(&conn),
+        Err(reason) => {
+            tracing::error!(
+                target: "ChatHistory",
+                "clear_frontend_tables: {reason} ⇒ {} 张前端表一张都没清掉",
+                FRONTEND_TABLES.len()
+            );
+            all_frontend_tables()
+        }
+    }
+}
+
+/// RPC 入口版：路径解析失败 / 任务 panic 同样按"一张都没清"返回全部表名。
+pub async fn clear_frontend_tables_for_app<R: tauri::Runtime>(app: &AppHandle<R>) -> Vec<String> {
+    let path = match frontend_db_path(app) {
+        Ok(p) => p,
+        Err(reason) => {
+            tracing::error!(target: "ChatHistory", "clear_frontend_tables: {reason} ⇒ 一张都没清掉");
+            return all_frontend_tables();
+        }
+    };
+    tokio::task::spawn_blocking(move || clear_frontend_tables_at(&path))
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(target: "ChatHistory", "clear_frontend_tables 任务失败（panic/取消）：{e} ⇒ 一张都没清掉");
+            all_frontend_tables()
+        })
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod frontend_tests;

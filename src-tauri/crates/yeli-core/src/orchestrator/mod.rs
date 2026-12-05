@@ -15,6 +15,7 @@ pub mod session_store;
 /// Phase 2(a) 观测：子代理 mutation 尝试账本（纯观测，不改任何判定）
 pub mod subagent_attempts;
 pub(crate) mod task_origin;
+pub mod task_store;
 pub mod transcript;
 pub mod worker;
 pub mod writer_coordinator;

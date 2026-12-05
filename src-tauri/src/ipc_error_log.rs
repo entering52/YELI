@@ -1,7 +1,7 @@
 //! IPC 边界的错误留痕 —— 目标要求「在服务器端记录详细上下文，绝不静默吞掉错误」的落点。
 //!
 //! 病根不在这里，在 `yeli_core::error::AppError::to_payload()`：它把 `Db(rusqlite::Error)` 剥成
-//! 「数据读写异常」，原因在转换那一刻就永久消失了（`src/rpc.rs` 里那句"不能走 to_payload"的注释
+//! 「数据读写异常」，原因在转换那一刻就永久消失了（`src/rpc/media.rs` 里那句"不能走 to_payload"的注释
 //! 就是前人撞墙后绕过的证据）。`ErrorPayload::detail` 把原因带过边界，本模块负责在边界上落一次。
 //!
 //! wire 契约不变：`detail` 是 `#[serde(skip)]`，前端拿到的仍是脱敏三件套（R2.2.3）。
@@ -297,20 +297,44 @@ mod tests {
     /// 提一句、另开一条绕过 `rpc_handler` 的命令），所以这里换三条硬措施：
     /// 1. 看的是 `code_only` 掏空注释与字面量之后的文本 ⇒ 注释喂不绿它；
     /// 2. 两处留痕必须**挂在真门禁的控制式下面**（ACL 判定 / `if let Err`）⇒ `if false { … }` 不算；
-    /// 3. 数生产段里 `rpc_handler_impl` 的出现次数 ⇒ 在 rpc.rs 里另开一条入口当场红；
-    ///    跨文件的绕过由 `rpc_handler_impl` 去掉 `pub` 交给编译器管（那才是真的写不出来）。
+    /// 3. 数生产段里 `rpc_handler_impl` 的出现次数 ⇒ 在 rpc/mod.rs 里另开一条入口当场红；
+    ///    跨 `rpc` 模块树的绕过由 `rpc_handler_impl` 去掉 `pub` 交给编译器管（那才是真的写不出来）。
+    ///
+    /// 2026-12-05 `rpc.rs` 拆成 `rpc/` 目录后多了一条边：子模块**能看见**父模块的私有函数，
+    /// 所以领域文件里直接 `super::rpc_handler_impl(..)` 也能绕过留痕 ⇒ 第 4 条补上：
+    /// 所有领域文件的代码里 `rpc_handler_impl` 必须是 0 次。
     #[test]
     fn rpc_handler_is_the_single_choke_point() {
-        let masked = code_only(include_str!("rpc.rs"));
+        /// `rpc/mod.rs` 生产段（`#[cfg(test)]` 之前）的实测行数，与下限（约 9 成）。
+        const MOD_RS_PROD_BASELINE: usize = 512;
+        const MOD_RS_PROD_FLOOR: usize = 450;
+        let masked = code_only(include_str!("rpc/mod.rs"));
+        for (name, src) in [
+            ("chat", include_str!("rpc/chat.rs")),
+            ("im", include_str!("rpc/im.rs")),
+            ("media", include_str!("rpc/media.rs")),
+            ("orchestrator", include_str!("rpc/orchestrator.rs")),
+            ("provider_probe", include_str!("rpc/provider_probe.rs")),
+            ("settings", include_str!("rpc/settings.rs")),
+            ("system", include_str!("rpc/system.rs")),
+        ] {
+            let hits = code_only(src).matches("rpc_handler_impl").count();
+            assert_eq!(
+                hits, 0,
+                "rpc/{name}.rs 的代码里出现 `rpc_handler_impl` {hits} 次 ⇒ 领域模块绕过了 `rpc_handler` 的 ACL 与留痕收口"
+            );
+        }
         // —— 面下限：切片塌了会把"扫不到"读成"没有绕过"，那是本项目反复踩过的那格
         let cut = masked
             .find("#[cfg(test)]")
             .expect("找不到测试模块边界 ⇒ 无从区分生产段与测试段");
         let pre = &masked[..cut];
         let pre_lines = pre.matches('\n').count();
+        // 基线：拆分前单文件 rpc.rs 生产段 2173 行（含全部分支体）；拆分后分支体搬进领域文件，
+        // mod.rs 只剩 enum 定义 + 门禁入口 + 路由（实测见下）。下限按"约 9 成"留余量。
         assert!(
-            pre_lines >= 2000,
-            "生产段只剩 {pre_lines} 行（基线 2173）⇒ `#[cfg(test)]` 被前移，绕过入口就扫不到了"
+            pre_lines >= MOD_RS_PROD_FLOOR,
+            "生产段只剩 {pre_lines} 行（mod.rs 基线 {MOD_RS_PROD_BASELINE}）⇒ `#[cfg(test)]` 被前移，绕过入口就扫不到了"
         );
         let impls = pre.matches("rpc_handler_impl").count();
         assert_eq!(

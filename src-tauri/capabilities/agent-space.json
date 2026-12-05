@@ -16,10 +16,6 @@
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "http://127.0.0.1:*/*" }]
     },
-    "sql:default",
-    "sql:allow-load",
-    "sql:allow-execute",
-    "sql:allow-select",
     "fs:default",
     "fs:allow-exists",
     "fs:allow-mkdir",

@@ -450,41 +450,6 @@ onMounted(async () => {
       // scale=0.26 后仍高 1764px，纵向溢出 208%，可见区只剩中间一条 → 看起来像没渲染。
       // 改为每次加载成功后按画布尺寸重算取景，与 AAAAGENT 的 framing 同语义。
       getManager()?.applyFraming('half')
-      // 像素级落盘诊断：日志里「可见/可渲染/边界正常」与肉眼「什么都没有」矛盾时，
-      // 只能靠读回 canvas 实际像素来判定（此前的自检读的是 PIXI 场景图属性，
-      // 只要节点存在就报 true，无法区分「节点在但没画出来」）。
-      setTimeout(() => {
-        try {
-          const cv = live2dCanvas.value
-          if (!cv) { console.log('[Live2D][像素诊断] canvas 引用为空'); return }
-          const gl = cv.getContext('webgl2') ?? cv.getContext('webgl')
-          const c2d = document.createElement('canvas')
-          c2d.width = cv.width; c2d.height = cv.height
-          const ctx = c2d.getContext('2d')
-          if (!ctx) { console.log('[Live2D][像素诊断] 无法建 2D 上下文'); return }
-          ctx.drawImage(cv, 0, 0)
-          const d = ctx.getImageData(0, 0, c2d.width, c2d.height).data
-          let nonZero = 0, maxA = 0
-          for (let i = 3; i < d.length; i += 4) { if (d[i] > 0) nonZero++; if (d[i] > maxA) maxA = d[i] }
-          const total = d.length / 4
-          // 顺便取中心与右上（模型应在的位置）几个采样点
-          const px = (x: number, y: number) => {
-            const i = (y * c2d.width + x) * 4
-            return `rgba(${d[i]},${d[i+1]},${d[i+2]},${d[i+3]})`
-          }
-          console.log('[Live2D][像素诊断]', {
-            canvas属性: `${cv.width}x${cv.height}`,
-            canvasCSS: `${Math.round(cv.getBoundingClientRect().width)}x${Math.round(cv.getBoundingClientRect().height)}`,
-            webgl上下文: gl ? (gl instanceof WebGL2RenderingContext ? 'webgl2' : 'webgl') : '无',
-            可见性: getComputedStyle(cv).visibility,
-            非透明像素: `${nonZero}/${total} (${(nonZero/total*100).toFixed(1)}%)`,
-            最大alpha: maxA,
-            采样_中心: px(Math.floor(c2d.width/2), Math.floor(c2d.height/2)),
-            采样_右上: px(Math.floor(c2d.width*0.75), Math.floor(c2d.height*0.25)),
-            采样_左上: px(5, 5),
-          })
-        } catch (e) { console.warn('[Live2D][像素诊断] 异常:', e) }
-      }, 1500)
     })
   )
 
