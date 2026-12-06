@@ -35,6 +35,7 @@ export function useAnima() {
   const embedStatus = ref<EmbeddingStatusResponse | null>(null)
   const reembedProgress = ref<ReembedProgressPayload | null>(null)
   const embedderLoading = ref(false)
+  const embeddingStatusLoading = ref(false)
   const embedderError = ref<string | null>(null)
 
   let moodTimer: ReturnType<typeof setInterval> | null = null
@@ -140,15 +141,17 @@ export function useAnima() {
   }
 
   async function refreshEmbeddingStatus() {
+    if (embeddingStatusLoading.value) return
+    embeddingStatusLoading.value = true
+    embedderError.value = null
     try {
       embedStatus.value = await animaGetEmbeddingStatus()
-      // 此前是三元两分支同为 null 的死条件（疑似笔误）；统一在此清进度——
-      // reembedding 期间进度由 onReembedProgress 事件持续回填
-      if (embedStatus.value) {
-        reembedProgress.value = null
-      }
+      // 刷新文件状态不应抹掉仍在运行的重嵌入进度。
+      if (embedStatus.value.status !== 'reembedding') reembedProgress.value = null
     } catch (e) {
       embedderError.value = String(e)
+    } finally {
+      embeddingStatusLoading.value = false
     }
   }
 
@@ -202,15 +205,8 @@ export function useAnima() {
       if (embedStatus.value) {
         embedStatus.value = { ...embedStatus.value, ...s, pending: embedStatus.value.pending, processed: embedStatus.value.processed }
       } else {
-        embedStatus.value = {
-          kind: s.kind,
-          dim: s.dim,
-          status: s.status,
-          degraded: s.degraded,
-          reason: s.reason,
-          pending: 0,
-          processed: 0,
-        }
+        // 事件不含目录/缺失文件，必须查询完整状态，不能伪造路径或就绪清单。
+        void refreshEmbeddingStatus()
       }
     }))
   }
@@ -229,6 +225,7 @@ export function useAnima() {
     embedStatus,
     reembedProgress,
     embedderLoading,
+    embeddingStatusLoading,
     embedderError,
     remember,
     recall,

@@ -27,6 +27,9 @@ pub(super) fn run(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !migration_applied(conn, 22)? {
         migrate_v22(conn)?;
     }
+    if !migration_applied(conn, 23)? {
+        migrate_v23(conn)?;
+    }
     Ok(())
 }
 
@@ -213,6 +216,31 @@ fn migrate_v21(conn: &Connection) -> Result<(), rusqlite::Error> {
     })
 }
 
+fn migrate_v23(conn: &Connection) -> Result<(), rusqlite::Error> {
+    with_immediate_tx(conn, |tx| {
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS idx_anima_archived;
+             DROP INDEX IF EXISTS idx_anima_importance;
+             DROP INDEX IF EXISTS idx_anima_graph_scope;
+             CREATE INDEX idx_anima_importance ON anima_memories(importance DESC, id);
+             CREATE INDEX idx_anima_graph_scope ON anima_memories(embedding_model, is_revoked, importance DESC, id);",
+        )?;
+        if has_column(tx, "anima_memories", "is_archived")? {
+            tx.execute_batch("ALTER TABLE anima_memories DROP COLUMN is_archived;")?;
+        }
+        if !migration_applied(tx, 23)? {
+            tx.execute(
+                "INSERT INTO anima_schema_migrations (version, applied_at) VALUES (23, ?1)",
+                rusqlite::params![crate::runtime::history::now_secs()],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod archive_migration_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,7 +264,6 @@ mod tests {
             last_accessed: created_at,
             source: "test".into(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
-            is_archived: false,
             base_stability: Some(1.0),
             fatigue_at_write: 0.0,
             fact_kind: "inferred".into(),
@@ -308,8 +335,7 @@ mod tests {
     /// v20：已归档记忆复位，已撤销的仍不召回，重跑幂等。
     #[test]
     fn test_migrate_v20_unarchives_existing_memories_idempotently() {
-        let conn = Connection::open_in_memory().unwrap();
-        init_tables(&conn).unwrap();
+        let conn = db_at_v21();
         let now = crate::runtime::history::now_secs();
         for id in ["arch", "live", "revoked_arch"] {
             crate::anima::repository::insert(&conn, &mem_for_migration(id, &["fact"], now))

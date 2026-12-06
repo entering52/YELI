@@ -58,7 +58,6 @@ pub struct Memory {
     pub last_accessed: i64,
     pub source: String,
     pub tags: Vec<String>,
-    pub is_archived: bool,
     /// v1.5: 永不折扣的基础 stability（疲劳折扣只作用于 stability，不作用于 base_stability）
     #[serde(default)]
     pub base_stability: Option<f32>,
@@ -223,8 +222,6 @@ pub struct AnimaStats {
     #[ts(type = "number")]
     pub active_count: usize,
     #[ts(type = "number")]
-    pub subconscious_count: usize,
-    #[ts(type = "number")]
     pub dream_insights: usize,
     pub avg_retention: f32,
     pub mood: Mood,
@@ -265,8 +262,14 @@ pub struct EmbeddingStatus {
 }
 
 impl EmbeddingStatus {
-    pub fn to_response(&self) -> EmbeddingStatusResponse {
+    pub fn to_response(&self, model_dir: &std::path::Path) -> EmbeddingStatusResponse {
         EmbeddingStatusResponse {
+            model_dir: model_dir.to_string_lossy().into_owned(),
+            missing_files: super::embedder::MODEL_FILES
+                .iter()
+                .filter(|name| !model_dir.join(name).is_file())
+                .map(|name| (*name).to_string())
+                .collect(),
             kind: self.kind.clone(),
             dim: self.dim,
             status: self.status.as_str().to_string(),
@@ -291,6 +294,8 @@ impl EmbeddingStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct EmbeddingStatusResponse {
+    pub model_dir: String,
+    pub missing_files: Vec<String>,
     pub kind: String,
     #[ts(type = "number")]
     pub dim: usize,

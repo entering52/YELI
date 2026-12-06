@@ -110,7 +110,7 @@ const BASELINE = {
   'src-tauri/crates/yeli-core/src/anima/e2e.rs': 1,
   'src-tauri/crates/yeli-core/src/anima/graph.rs': 10,     // 5 → 10：5 处跨行字面量此前隐形
   'src-tauri/crates/yeli-core/src/anima/immune.rs': 2,
-  'src-tauri/crates/yeli-core/src/anima/repository.rs': 8, // 9 → 8（2026-12-04 删 load_dream_memories）：7 → 9：2 处跨行（{ACTIVE_COLS} + IN({})）
+  'src-tauri/crates/yeli-core/src/anima/repository.rs': 6, // 8 → 6：删除归档加载与重复未撤销加载；9 → 8（2026-12-04 删 load_dream_memories）：7 → 9：2 处跨行（{ACTIVE_COLS} + IN({})）
   'src-tauri/crates/yeli-core/src/chat_history.rs': 2,     // 1 → 2（2026-12-05 阶段三 Commit 1：`clear_frontend_tables` 的 `DELETE FROM {table}`，表名来自本模块常量 FRONTEND_TABLES，表名不能绑定；从 Database.ts 账上搬家，净增 0）
   'src-tauri/crates/yeli-core/src/chat_history/frontend_tests.rs': 1, // 新登记：测试辅助 rows_in 的 `SELECT COUNT(*) FROM {table}`，表名只会是用例里写死的前端业务表字面量（整文件只进测试构建）
   'src-tauri/crates/yeli-core/src/chat_index.rs': 4,       // 3 → 4：1 处跨行（IN ({}) 占位符表）
@@ -132,30 +132,13 @@ const EXEMPT = [
   {
     file: 'src-tauri/crates/yeli-core/src/anima/graph.rs',
     slot: 'model',
-    match: "is_archived = {archived} AND is_revoked = 0 AND embedding_model = '{model}'", // 只有 scope_where 命中
+    match: "is_revoked = 0 AND embedding_model = '{model}'", // 只有 scope_where 命中
     needles: [
       [".filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')", 14],
       'fn test_scope_where_sanitizes_injection_characters',
     ],
     why: 'scope_where 那一路的 model：过白名单清洗（清洗行要在站点上方 14 行内，防同文件别处'
       + '的清洗行喂绿），注入字符回归测试必须还在',
-  },
-  {
-    file: 'src-tauri/crates/yeli-core/src/anima/graph.rs',
-    slot: 'archived',
-    match: "is_archived = {archived} AND is_revoked = 0 AND embedding_model = '{model}'",
-    needles: [['let archived = if include_archived { "1" } else { "0" };', 6]],
-    why: '同一条字面量的另一个槽：archived 只能是 "1"/"0" 两个字面量之一，不是外部数据',
-  },
-  {
-    file: 'src-tauri/crates/yeli-core/src/anima/graph.rs',
-    slot: 'model',
-    match: "WHERE id = ?1 AND is_revoked = 0 AND embedding_model = '{model}'", // 只有 run_detail 命中
-    needles: [['fn run_detail(', 24], ['let model = embedder.kind().as_str();', 12]],
-    why: 'run_detail 那一路的 model：**不经过** scope_where，值取自封闭枚举 EmbedderKind::as_str()'
-      + '（只有 hash / bge-small-zh / gte-small-zh 三个 &\'static 字面量）。那行取值在文件里出现两次'
-      + '（:342 与 :608）⇒ 必须绑到站点上方 12 行内。⚠️ 权衡：同函数里把取值行挪出窗口会**假红**，'
-      + '需要人重新判定并改这一行 —— 比"全文 grep 谁都能喂绿"贵，但方向是响而不是哑。',
   },
 ]
 
@@ -444,9 +427,9 @@ const NONVALUE_LEDGER = {
   'src-tauri/crates/yeli-core/src/anima/db.rs :: table :: ident': 1,
   'src-tauri/crates/yeli-core/src/anima/e2e.rs :: table :: ident': 1,
   'src-tauri/crates/yeli-core/src/anima/graph.rs :: NODE_COLS :: ident': 2,
-  'src-tauri/crates/yeli-core/src/anima/graph.rs :: scope :: clause': 4,
+  'src-tauri/crates/yeli-core/src/anima/graph.rs :: scope :: clause': 5, // detail 复用经白名单清洗的 scope_where，替代直接 model 插值
   'src-tauri/crates/yeli-core/src/anima/immune.rs :: where_clause :: clause': 2,
-  'src-tauri/crates/yeli-core/src/anima/repository.rs :: ACTIVE_COLS :: ident': 7,
+  'src-tauri/crates/yeli-core/src/anima/repository.rs :: ACTIVE_COLS :: ident': 5,
   'src-tauri/crates/yeli-core/src/chat_history.rs :: col :: ident': 1,
   'src-tauri/crates/yeli-core/src/chat_history.rs :: table :: ident': 1, // 阶段三 Commit 1：clear_frontend_tables，表名∈FRONTEND_TABLES 常量，非用户数据
   'src-tauri/crates/yeli-core/src/chat_history/frontend_tests.rs :: table :: ident': 1, // 用例辅助 rows_in，调用点都是字面量表名

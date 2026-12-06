@@ -26,6 +26,7 @@ fn main() {
             "anima_clear_all",
             "anima_delete_memory",
             "anima_get_embedding_status",
+            "anima_open_embedding_dir",
             "anima_start_reembed",
             "anima_stop_reembed",
             "anima_set_embedder",

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 测试用 Memory 构造（`Memory` 无 `Default`，27 个字段需逐个给值；
+/// 测试用 Memory 构造（`Memory` 无 `Default`，字段需逐个给值；
 /// 形态照 `anima/retrieval.rs:605` 的既有样板）
 fn test_memory(
     content: &str,
@@ -26,7 +26,6 @@ fn test_memory(
         last_accessed: 0,
         source: "care".into(),
         tags,
-        is_archived: false,
         base_stability: Some(5.0),
         fatigue_at_write: 0.0,
         fact_kind: fact_kind.into(),

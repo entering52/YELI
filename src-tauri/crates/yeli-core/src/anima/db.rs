@@ -6,8 +6,7 @@ use rusqlite::Connection;
 
 mod late;
 
-/// Latest schema version. Increment this when adding new migrations.
-const CURRENT_VERSION: i32 = 22;
+const CURRENT_VERSION: i32 = 23;
 
 /// Initialize database: create migrations table if needed, run pending migrations.
 pub fn init_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
@@ -1027,8 +1026,9 @@ mod tests {
 
     #[test]
     fn test_migrate_v5_preserves_v4_data() {
-        let conn = Connection::open_in_memory().unwrap();
-        init_tables(&conn).unwrap();
+        let conn = v2_db();
+        migrate_v3(&conn).unwrap();
+        migrate_v4(&conn).unwrap();
         conn.execute(
             "INSERT INTO anima_memories
                 (id, content, memory_type, embedding, valence, arousal, stability, importance,

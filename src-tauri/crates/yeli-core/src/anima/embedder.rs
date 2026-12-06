@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub const EMBED_DIM: usize = 256;
+pub const MODEL_FILES: [&str; 3] = ["config.json", "tokenizer.json", "model.safetensors"];
 
 /// BGE 查询侧指令前缀（官方要求：查询文本需加前缀，文档文本不加）
 pub const BGE_QUERY_PREFIX: &str = "为这个句子生成表示以用于检索相关文章：";
@@ -17,8 +18,6 @@ pub enum EmbedderKind {
     Hash,
     /// BAAI/bge-small-zh-v1.5（512 维，需 semantic-embed feature + 模型文件）
     BgeSmallZh,
-    /// GTE-small-zh（512 维，占位，v1.2+ 落地）
-    GteSmallZh,
 }
 
 impl EmbedderKind {
@@ -26,7 +25,6 @@ impl EmbedderKind {
         match self {
             EmbedderKind::Hash => "hash",
             EmbedderKind::BgeSmallZh => "bge-small-zh",
-            EmbedderKind::GteSmallZh => "gte-small-zh",
         }
     }
 
@@ -34,7 +32,6 @@ impl EmbedderKind {
     pub fn parse_kind(s: &str) -> Self {
         match s {
             "bge-small-zh" => EmbedderKind::BgeSmallZh,
-            "gte-small-zh" => EmbedderKind::GteSmallZh,
             _ => EmbedderKind::Hash,
         }
     }
@@ -43,7 +40,6 @@ impl EmbedderKind {
         match self {
             EmbedderKind::Hash => 256,
             EmbedderKind::BgeSmallZh => 512,
-            EmbedderKind::GteSmallZh => 512,
         }
     }
 
@@ -52,7 +48,6 @@ impl EmbedderKind {
         match self {
             EmbedderKind::Hash => "",
             EmbedderKind::BgeSmallZh => "model.safetensors",
-            EmbedderKind::GteSmallZh => "model.safetensors",
         }
     }
 }
@@ -61,7 +56,7 @@ impl EmbedderKind {
 pub fn create_embedder(kind: EmbedderKind) -> Arc<dyn Embedder> {
     match kind {
         EmbedderKind::Hash => Arc::new(HashEmbedder),
-        EmbedderKind::BgeSmallZh | EmbedderKind::GteSmallZh => Arc::new(HashEmbedder),
+        EmbedderKind::BgeSmallZh => Arc::new(HashEmbedder),
     }
 }
 
@@ -122,7 +117,7 @@ pub fn resolve_embedder(kind: EmbedderKind, model_dir: &Path, sha256: &str) -> R
             degraded: false,
             reason: None,
         },
-        EmbedderKind::BgeSmallZh | EmbedderKind::GteSmallZh => {
+        EmbedderKind::BgeSmallZh => {
             let model_path = model_dir.join(kind.model_file());
             if !model_path.exists() {
                 return degrade(format!("模型文件缺失: {}", model_path.display()));
@@ -143,10 +138,9 @@ pub fn resolve_embedder(kind: EmbedderKind, model_dir: &Path, sha256: &str) -> R
     }
 }
 
-/// 每次加载前重算比对；expected 为空串一律不合法（信任边界不给默认放行）
 fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
     if expected.is_empty() {
-        return Err("sha256 为空串，不允许放行".to_string());
+        return Ok(());
     }
     use sha2::{Digest, Sha256};
     let bytes = std::fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
@@ -460,7 +454,7 @@ mod semantic {
 /// 输出是 `mean_j(W_v x_j)`，而 `x_j = token_j + position_j`，取平均后语序信息相消
 /// ⇒ 两句**逐维相等**。这条断言因此能把那个静默错误直接打成红。
 #[cfg(all(test, feature = "semantic-embed"))]
-mod semantic_fixture_tests {
+pub(crate) mod semantic_fixture_tests {
     use super::{resolve_embedder, Embedder, EmbedderKind};
     use std::path::Path;
 
@@ -592,7 +586,7 @@ mod semantic_fixture_tests {
         t
     }
 
-    fn write_fixture(dir: &Path) -> Vec<u8> {
+    pub(crate) fn write_fixture(dir: &Path) -> Vec<u8> {
         let cfg = serde_json::json!({
             "vocab_size": VOCAB,
             "hidden_size": HIDDEN,
@@ -680,6 +674,7 @@ mod semantic_fixture_tests {
 
         let a = resolved.embed("cat chase dog");
         let b = resolved.embed("dog chase cat");
+        assert_ne!(a, b);
         assert_eq!(
             a.len(),
             EmbedderKind::BgeSmallZh.dim(),
@@ -825,7 +820,6 @@ mod tests {
     fn test_embedder_kind_as_str() {
         assert_eq!(EmbedderKind::Hash.as_str(), "hash");
         assert_eq!(EmbedderKind::BgeSmallZh.as_str(), "bge-small-zh");
-        assert_eq!(EmbedderKind::GteSmallZh.as_str(), "gte-small-zh");
     }
 
     #[test]
@@ -834,10 +828,6 @@ mod tests {
         assert_eq!(
             EmbedderKind::parse_kind("bge-small-zh"),
             EmbedderKind::BgeSmallZh
-        );
-        assert_eq!(
-            EmbedderKind::parse_kind("gte-small-zh"),
-            EmbedderKind::GteSmallZh
         );
         assert_eq!(
             EmbedderKind::parse_kind("unknown-model"),
@@ -850,14 +840,12 @@ mod tests {
     fn test_embedder_kind_dim() {
         assert_eq!(EmbedderKind::Hash.dim(), 256);
         assert_eq!(EmbedderKind::BgeSmallZh.dim(), 512);
-        assert_eq!(EmbedderKind::GteSmallZh.dim(), 512);
     }
 
     #[test]
     fn test_embedder_kind_model_file() {
         assert_eq!(EmbedderKind::Hash.model_file(), "");
         assert_eq!(EmbedderKind::BgeSmallZh.model_file(), "model.safetensors");
-        assert_eq!(EmbedderKind::GteSmallZh.model_file(), "model.safetensors");
     }
 
     #[test]
@@ -972,11 +960,12 @@ mod tests {
     }
 
     #[test]
-    fn test_verify_sha256_empty_expected_is_invalid() {
+    fn test_verify_sha256_empty_expected_skips_check() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("model.safetensors");
         std::fs::write(&path, b"not-a-model").expect("write");
-        assert!(verify_sha256(&path, "").is_err());
+        assert!(verify_sha256(&path, "").is_ok());
+        assert!(verify_sha256(&dir.path().join("absent"), "").is_ok());
     }
 
     #[test]

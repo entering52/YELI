@@ -180,7 +180,6 @@ mod tests {
             last_accessed: created_at,
             source: "test".into(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
-            is_archived: false,
             base_stability: Some(1.0),
             fatigue_at_write: 0.0,
             fact_kind: "inferred".into(),

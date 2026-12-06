@@ -108,7 +108,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
   const detailNode = shallowRef<GraphNode | null>(null)
   const focusId = ref('') // 键盘焦点
   const colorBlind = ref(false)
-  const showArchived = ref(false)
 
   // ── 配置（`anima.starmap.*`，裁决 Q5：只用逐键 ConfigGet，不扩 acl.rs）──
   // 星图窗口在 `acl.rs:62-70` 的 ConfigGet 七窗口白名单内，但**不在** ConfigGetBatch 的
@@ -129,7 +128,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
   const STAR_MAP_CONFIG_KEYS = [
     'anima.starmap.enabled',
     'anima.starmap.colorBlindSafe',
-    'anima.starmap.showArchived',
     'anima.starmap.maxNodes',
     'anima.starmap.lodThresholds',
     'anima.starmap.ripple.hopIntervalMs',
@@ -155,8 +153,8 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
     return fallback
   }
 
-  /// 单键 → ref 应用；返回副作用类型（redraw = 重绘，reload = 数据需重取，none = 下次自然生效）
-  function applyStarmapConfig(key: string, raw: unknown): 'redraw' | 'reload' | 'none' {
+  /// 单键 → ref 应用；返回副作用类型（redraw = 重绘，none = 下次自然生效）
+  function applyStarmapConfig(key: string, raw: unknown): 'redraw' | 'none' {
     switch (key) {
       case 'anima.starmap.enabled':
         enabled.value = cfgBool(raw, true)
@@ -164,9 +162,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
       case 'anima.starmap.colorBlindSafe':
         colorBlind.value = cfgBool(raw, false)
         return 'redraw'
-      case 'anima.starmap.showArchived':
-        showArchived.value = cfgBool(raw, false)
-        return 'reload'
       case 'anima.starmap.maxNodes':
         maxTotalNodes.value = Math.max(1, Math.floor(cfgNumber(raw, MAX_TOTAL_NODES_DEFAULT)))
         return 'redraw'
@@ -215,8 +210,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
       if (effect === 'redraw') needRedraw = true
     }
     if (needRedraw) invalidate()
-    // showArchived 若被配置打开，首帧数据就是按 includeArchived=false 拉的 → 重取一次
-    if (showArchived.value) void reload()
   }
 
   /// 热更新（config://changed）：`theme`/`*` 之外，只认本窗口关心的 `anima.starmap.` 前缀
@@ -230,7 +223,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
     }
     const effect = applyStarmapConfig(key, raw)
     if (effect === 'redraw') invalidate()
-    else if (effect === 'reload') void reload()
   }
 
   // ── 视图变换（平移/缩放）──
@@ -419,7 +411,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
         // 0.3 = 服务端默认值，同理（后端 `graph.rs:603` 才套用 `anima.starmap.minStrength`）；
         // 与 rebuildAdjacency 的邻接过滤共用同一常量（裁决 Q6(e)）
         minStrength: EDGE_MIN_STRENGTH_DEFAULT,
-        includeArchived: showArchived.value,
         maxEdgesPerNode: 12,
       })
       // 陈旧响应（期间已 reload/再翻页）丢弃——不污染新图数据（R8.3 取消陈旧异步）
@@ -689,21 +680,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
       // id→index 缓存：list 引用变化时重建（消除每帧 findIndex O(E×N)，R8.3）
       ensureNodeIndex(list)
 
-      // 归档层：最先绘制、alpha×0.3、不可交互
-      // （去掉 list.some() 前置 O(n) 扫描——无归档节点时内层 if 直接跳过，等价且省一次全扫）
-      ctx.save()
-      ctx.globalAlpha = 0.3
-      const cbMode = colorBlind.value // 帧内一次读取，热路径免重复 .value
-      for (let i = 0; i < list.length; i++) {
-        const n = list[i]
-        if (!n.isArchived) continue
-        const px = pos[i * 2]
-        const py = pos[i * 2 + 1]
-        if (!inViewX(px) || !inViewY(py)) continue
-        drawNode(ctx, n, px * sc + ox, py * sc + oy, { colorBlind: cbMode, screenScale: sc, lod: nodeLod })
-      }
-      ctx.restore()
-
       // 边按透明度桶批量提交 path；星座高亮保留独立桶，避免每条边 beginPath/stroke。
       const edgeList = getEdgesForDraw(list, edges.value, lod)
       drawEdges(ctx, edgeList, nodeIndexMap, pos, {
@@ -719,12 +695,11 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
       })
       ctx.globalAlpha = 1
 
-      // 活跃节点
+      const cbMode = colorBlind.value // 帧内一次读取，热路径免重复 .value
       const focused = focusId.value
       const constellNb = constellationNeighbors
       for (let i = 0; i < list.length; i++) {
         const n = list[i]
-        if (n.isArchived) continue
         const px = pos[i * 2]
         const py = pos[i * 2 + 1]
         if (!inViewX(px) || !inViewY(py)) continue
@@ -1004,7 +979,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
         for (let k = 0; k < cell.length; k++) {
           const i = cell[k]
           const n = list[i]
-          if (n.isArchived) continue
           const px = pos[i * 2]
           const py = pos[i * 2 + 1]
           if (px < wx0 || px > wx1 || py < wy0 || py > wy1) continue
@@ -1207,7 +1181,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
     const oy = offsetY.value
     for (let i = 0; i < list.length; i++) {
       const n = list[i]
-      if (n.isArchived) continue
       // 内联坐标换算（原 toScreen 每节点分配一个 [x,y] 元组——框选拖拽热路径）
       const x = pos[i * 2] * sc + ox
       const y = pos[i * 2 + 1] * sc + oy
@@ -1518,7 +1491,7 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
 
     // 配置并发拉取（Q5：逐键 ConfigGet + Promise.all，不扩 ACL）与首屏数据并行：
     // 首帧不等待配置（默认值与文档默认一致 → 无配置时视觉逐位等于改造前），
-    // 配置到达后按需重绘；`showArchived` 被配置打开时由 loadStarmapConfig 触发一次 reload
+    // 配置到达后按需重绘
     void loadStarmapConfig()
 
     // 数据异步到达后 layoutNodes → Worker 回传 positions → 画布自动补帧
@@ -1586,7 +1559,6 @@ export function useStarMap(canvasRef: { value: HTMLCanvasElement | null }) {
     timelineMax,
     cutoffTime,
     colorBlind,
-    showArchived,
     showHelp,
     constellationNodeId,
     constellationEdges,

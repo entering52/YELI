@@ -1232,7 +1232,6 @@ fn make_memory(
     importance: f32,
     created_at: i64,
     last_accessed: i64,
-    archived: bool,
 ) -> yeli_core::anima::model::Memory {
     use yeli_core::anima::model::{Memory, MemoryType};
     Memory {
@@ -1251,7 +1250,6 @@ fn make_memory(
         last_accessed,
         source: "extracted".to_string(),
         tags: vec![],
-        is_archived: archived,
         base_stability: Some(stability),
         fatigue_at_write: 0.0,
         fact_kind: "inferred".to_string(),
@@ -1275,7 +1273,7 @@ fn recall_under_production_pool() {
     use yeli_core::anima::model::Mood;
 
     const N_ACTIVE: usize = 200; // 历史实现 load_recent_active(200)（该函数已于 2026-09-23 删除）
-    const N_ARCHIVED: usize = 50; // 历史实现 load_recent_archived(50)（同上）
+    const N_OLDER: usize = 50;
     const SUBJECT: &str = "owner";
 
     let lessons = parse_anti_patterns(&corpus_text());
@@ -1284,7 +1282,7 @@ fn recall_under_production_pool() {
     let emb = create_embedder(EmbedderKind::Hash);
     let emb: &dyn Embedder = emb.as_ref();
 
-    let distractors = build_distractor_texts(N_ACTIVE + N_ARCHIVED);
+    let distractors = build_distractor_texts(N_ACTIVE + N_OLDER);
     if distractors.len() < N_ACTIVE {
         println!(
             "\n⚠️ 干扰语料不足（{} 条），跳过生产池实验",
@@ -1293,7 +1291,7 @@ fn recall_under_production_pool() {
         return;
     }
 
-    // ── 构造池：18 经验 + 200 活跃干扰 + 50 归档干扰（带惩罚）──
+    // ── 构造池：18 经验 + 200 活跃干扰 + 50 早期干扰──
     let mut pool: Vec<yeli_core::anima::model::Memory> = Vec::new();
     // 经验条目：高 importance、中等 stability、最近写入（生产里刚记下的教训）
     for (i, e) in lessons.iter().enumerate() {
@@ -1306,7 +1304,6 @@ fn recall_under_production_pool() {
             0.7,
             NOW - (i as i64) * DAY,
             NOW - (i as i64) * DAY / 2,
-            false,
         ));
     }
     // 活跃干扰：stability/importance/时间都按真实分布铺开
@@ -1323,16 +1320,14 @@ fn recall_under_production_pool() {
             0.3 + r2 * 0.5,
             NOW - ((r3 * 90.0) as i64 + 1) * DAY,
             NOW - ((r1 * 30.0) as i64) * DAY,
-            false,
         ));
     }
-    // 归档干扰：复刻 stream.rs:2079-2086 的惩罚
-    let n_arch = distractors.len() - N_ACTIVE;
-    for i in 0..n_arch {
+    let n_older = distractors.len() - N_ACTIVE;
+    for i in 0..n_older {
         let idx = N_ACTIVE + i;
         let r1 = prng(idx as u64 + 31_337);
         let r2 = prng(idx as u64 + 555_555);
-        let mut m = make_memory(
+        let m = make_memory(
             &format!("Z{i}"),
             &distractors[idx],
             emb,
@@ -1341,12 +1336,7 @@ fn recall_under_production_pool() {
             0.3 + r2 * 0.5,
             NOW - ((r1 * 180.0) as i64 + 1) * DAY,
             NOW - ((r2 * 120.0) as i64) * DAY,
-            true,
         );
-        let base = m.base_stability.unwrap_or(m.stability);
-        m.stability *= 0.3;
-        m.base_stability = Some(base * 0.3);
-        m.importance *= 0.5;
         pool.push(m);
     }
 
@@ -1445,11 +1435,11 @@ fn recall_under_production_pool() {
 
     println!("\n══════ Phase 0 实验 5：生产规模候选池下的召回 ══════");
     println!(
-        "候选池：{} 条 = {} 条经验 + {} 条活跃干扰 + {} 条归档干扰（带 ×0.3/×0.5 惩罚）",
+        "候选池：{} 条 = {} 条经验 + {} 条活跃干扰 + {} 条早期干扰",
         total,
         n_lessons,
         N_ACTIVE.min(distractors.len()),
-        n_arch
+        n_older
     );
     println!("干扰来源：.workbuddy/memory + docs + wiki 的真实中文段落，按 260 字切段均匀取样");
     println!("随机命中率 1/{} = {:.2}%\n", total, 100.0 / total as f32);

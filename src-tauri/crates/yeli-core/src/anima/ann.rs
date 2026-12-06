@@ -1,5 +1,5 @@
 //! L3 Agent 核心层 — Anima 向量索引（候选集生成）
-//! 职责: 内存向量缓存（当前 embedding_model 的**全部未撤销记忆，含归档**）+ 多路候选集生成
+//! 职责: 内存向量缓存（当前 embedding_model 的全部未撤销记忆）+ 多路候选集生成
 //! 规则: R2.7（tokio/parking_lot 锁序：conn → ann，绝不反向）、R8.1.2（零新增依赖）、R8.6.4
 //!
 //! 选型结论（详见任务报告 benchmark 数据）：
@@ -10,13 +10,8 @@
 //! 非近似），并保留 重要性/近因 兜底保证（任务要求 fallback guarantee）。
 //!
 //! 一致性：正确性兜底在调用侧（`anima/retrieval.rs` 的 hard filter）加载候选行后按
-//! is_revoked/embedding_model/embedding_dim/is_archived 过滤，即使索引因未同步而过期
+//! is_revoked/embedding_model/embedding_dim 过滤，即使索引因未同步而过期
 //! 也不会泄漏脏结果；结构变更（换模型/清库）置 dirty，下次 recall 惰性重建。
-//!
-//! 2026-09-23（批 2）：索引范围从"仅活跃行"扩到"**含归档行**"—— 归档（潜意识）记忆必须
-//! 能参与语义候选，是否放行由 `candidate_ids(…, include_archived)` 决定。
-//! 此前 dreamer 归档时直接 `remove(id)`，使"归档永不参与召回"成为结构性事实，
-//! 也是"界面查不到、对话却能提起"这类两条路径行为相反的根因。
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -38,13 +33,6 @@ struct Entry {
     importance: f32,
     created_at: i64,
     last_accessed: i64,
-    /// 归档（潜意识）标记，2026-09-23 起索引**同时覆盖归档行**。
-    ///
-    /// 一致性契约：本字段只用于**候选生成期的粗过滤**（避免归档行挤占活跃候选名额），
-    /// **权威判定始终在调用侧回查后的 hard filter**（DB 是真相源）。
-    /// 因此本字段即使短暂陈旧（如 `immune.rs` 版本链超限归档时未同步），也只会轻微
-    /// 降低候选质量，不会泄漏不该召回的记忆。
-    is_archived: bool,
 }
 
 /// upsert 单行参数（重嵌入回填）——收敛 arity（clippy::too_many_arguments）。
@@ -56,7 +44,6 @@ pub struct UpsertRow<'a> {
     pub importance: f32,
     pub created_at: i64,
     pub last_accessed: i64,
-    pub is_archived: bool,
 }
 
 /// 内存向量索引。所有方法都要求调用方已持有 `conn`（`Arc<Mutex<Connection>>`）锁，
@@ -108,7 +95,7 @@ impl AnnIndex {
         self.dirty = true;
     }
 
-    /// 惰性重建：dirty / model·dim 变化 / 空索引 → 从 DB 全量加载当前模型**未撤销行（含归档）**。
+    /// 惰性重建：dirty / model·dim 变化 / 空索引 → 从 DB 全量加载当前模型未撤销行。
     /// 返回 Ok(false) 表示索引不可用（重建失败，调用方应回退全量加载）。
     pub fn ensure_ready(
         &mut self,
@@ -129,10 +116,7 @@ impl AnnIndex {
         model: &str,
         dim: usize,
     ) -> Result<(), rusqlite::Error> {
-        // 2026-09-23：改为加载**全部未撤销行（含归档）**——归档记忆必须能参与语义候选
-        // （潜意识打捞），由 `candidate_ids` 的 `include_archived` 决定本次是否放行。
-        // 此前只加载 is_archived=0，使"归档永不参与召回"成为结构性事实。
-        let rows = repository::load_all_model_unrevoked(conn, model)?;
+        let rows = repository::load_all_active_model(conn, model)?;
         let mut entries = Vec::with_capacity(rows.len());
         let mut id_to_idx = HashMap::with_capacity(rows.len());
         for m in rows {
@@ -147,7 +131,6 @@ impl AnnIndex {
                 importance: m.importance,
                 created_at: m.created_at,
                 last_accessed: m.last_accessed,
-                is_archived: m.is_archived,
             });
         }
         self.model = model.to_string();
@@ -159,11 +142,7 @@ impl AnnIndex {
     }
 
     /// 插入/更新单条。已存在同 id → 更新向量与标量（幂等）。维度不符或零向量 → 跳过。
-    ///
-    /// `is_archived`：归档行**也留在索引中**（与 `rebuild` 同语义），仅在候选生成期
-    /// 按 `candidate_ids(…, include_archived)` 过滤。因此归档 / 复活动作必须同步本参数
-    /// ——dreamer Phase 1 归档传 `true`、Phase 3 潜意识打捞传 `false`。
-    #[allow(clippy::too_many_arguments)]
+    /// 调用方仅传未撤销记忆，撤销后须同步 `remove`。
     pub fn add(
         &mut self,
         id: &str,
@@ -171,7 +150,6 @@ impl AnnIndex {
         importance: f32,
         created_at: i64,
         last_accessed: i64,
-        is_archived: bool,
     ) {
         if emb.len() != self.dim || emb.iter().all(|x| x.abs() <= 1e-8) {
             return;
@@ -182,7 +160,6 @@ impl AnnIndex {
             e.importance = importance;
             e.created_at = created_at;
             e.last_accessed = last_accessed;
-            e.is_archived = is_archived;
             return;
         }
         self.id_to_idx.insert(id.to_string(), self.entries.len());
@@ -192,7 +169,6 @@ impl AnnIndex {
             importance,
             created_at,
             last_accessed,
-            is_archived,
         });
     }
 
@@ -207,17 +183,7 @@ impl AnnIndex {
             row.importance,
             row.created_at,
             row.last_accessed,
-            row.is_archived,
         );
-    }
-
-    /// 更新归档标记（**不触碰向量与标量**）。供 dreamer 归档 / 潜意识打捞同步索引——
-    /// 归档时手上只有 id、没有向量，为此重新加载整行不划算。
-    /// 不存在该 id → 幂等 no-op（该行可能尚未入索引，`rebuild` 时会带上正确标记）。
-    pub fn set_archived(&mut self, id: &str, is_archived: bool) {
-        if let Some(&idx) = self.id_to_idx.get(id) {
-            self.entries[idx].is_archived = is_archived;
-        }
     }
 
     /// 删除单条（swap_remove 保 O(1)）。不存在 → 幂等 no-op。
@@ -241,22 +207,10 @@ impl AnnIndex {
 
     /// 候选集生成：余弦 top-N ∪ 重要性 top-K ∪ 近因(last_accessed) top-K ∪ 新近(created_at) top-K。
     /// 返回候选记忆 id（有序，余弦在前）。N = max(top_k×CANDIDATE_MULTIPLIER, CANDIDATE_MIN)。
-    ///
-    /// `include_archived`：`false` 时归档行不参与候选生成（避免挤占活跃名额）；
-    /// `true` 时归档行与活跃行同等参与四路召回——潜意识打捞依赖它。
-    /// 两条分支的结果都仍需经调用侧回查后的 hard filter（`is_archived` 的权威判定）。
-    pub fn candidate_ids(
-        &self,
-        query_emb: &[f32],
-        top_k: usize,
-        include_archived: bool,
-    ) -> Vec<String> {
+    pub fn candidate_ids(&self, query_emb: &[f32], top_k: usize) -> Vec<String> {
         if self.entries.is_empty() {
             return Vec::new();
         }
-        // 候选生成期粗过滤：排除归档（否则归档行会挤占活跃候选名额，稀释召回）
-        let eligible = |i: usize| include_archived || !self.entries[i].is_archived;
-
         // `saturating_mul`：`top_k` 是外部输入（IPC / LLM 参数 / 配置键，`config.rs::get`
         // 零值域校验），乘法溢出在 debug 构建下是 panic、release 下是回绕成一个**小**值
         // （候选池被静默缩水）。饱和到 `usize::MAX` 后由下面的 `cap` 收敛到 `entries.len()`。
@@ -267,7 +221,6 @@ impl AnnIndex {
             .entries
             .iter()
             .enumerate()
-            .filter(|(i, _)| eligible(*i))
             .map(|(i, e)| (embedder::cosine(query_emb, &e.emb), i))
             .collect();
         if sims.len() > n_cos {
@@ -303,7 +256,6 @@ impl AnnIndex {
             .entries
             .iter()
             .enumerate()
-            .filter(|(i, _)| eligible(*i))
             .map(|(i, e)| (e.importance, i))
             .collect();
         imp.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
@@ -319,7 +271,6 @@ impl AnnIndex {
             .entries
             .iter()
             .enumerate()
-            .filter(|(i, _)| eligible(*i))
             .map(|(i, e)| (e.last_accessed, i))
             .collect();
         rec.sort_by_key(|b| std::cmp::Reverse(b.0));
@@ -335,7 +286,6 @@ impl AnnIndex {
             .entries
             .iter()
             .enumerate()
-            .filter(|(i, _)| eligible(*i))
             .map(|(i, e)| (e.created_at, i))
             .collect();
         cr.sort_by_key(|b| std::cmp::Reverse(b.0));
@@ -386,7 +336,6 @@ mod tests {
             last_accessed,
             source: "test".into(),
             tags: vec![],
-            is_archived: false,
             base_stability: Some(1.0),
             fatigue_at_write: 0.0,
             fact_kind: "experienced".into(),
@@ -463,8 +412,7 @@ mod tests {
         ann.ensure_ready(&conn, "hash", 256).unwrap();
 
         let q_emb = HashEmbedder.embed_query("我想学习 Rust 编程语言");
-        // include_archived=false：本测试只关注四路召回覆盖，不涉及归档
-        let candidates = ann.candidate_ids(&q_emb, 3, false);
+        let candidates = ann.candidate_ids(&q_emb, 3);
 
         // 暴力余弦 top-5 必须全部落入候选集
         let gt: Vec<String> = brute_top_k(&ann.entries, &q_emb, 5);
@@ -506,7 +454,7 @@ mod tests {
         ann.ensure_ready(&conn, "hash", 256).unwrap();
 
         let q_emb = HashEmbedder.embed_query("Rust 编程");
-        let candidates = ann.candidate_ids(&q_emb, 3, false);
+        let candidates = ann.candidate_ids(&q_emb, 3);
         assert!(
             candidates.contains(&"hi".to_string()),
             "高重要性记忆必须进候选集"
@@ -544,7 +492,6 @@ mod tests {
             m3.importance,
             m3.created_at,
             m3.last_accessed,
-            m3.is_archived,
         );
         assert_eq!(ann.len(), 3);
         assert!(ann.id_to_idx.contains_key("m3"));
@@ -557,7 +504,6 @@ mod tests {
             m3b.importance,
             m3b.created_at,
             m3b.last_accessed,
-            m3b.is_archived,
         );
         assert_eq!(ann.len(), 3);
     }
@@ -643,54 +589,44 @@ mod tests {
             importance: 0.5,
             created_at: now,
             last_accessed: now,
-            is_archived: b.is_archived,
         });
         assert_eq!(ann.len(), 1);
         assert!(!ann.id_to_idx.contains_key("b1"));
     }
 
-    /// 批 2 回归（2026-09-23）：归档行**留在索引内**，是否放行由 `include_archived` 决定。
-    /// 覆盖 dreamer 归档语义翻转——此前归档是 `remove(id)`，归档记忆在索引中彻底消失，
-    /// 使"归档永不参与召回"成为结构性事实。
     #[test]
-    fn test_archived_entries_stay_in_index_and_gate_by_flag() {
+    fn test_revoked_entries_excluded_on_rebuild_and_removal() {
         let conn = test_conn();
         let now = 1_700_000_000_i64;
         repository::insert(&conn, &make_mem("a1", "苹果很好吃", 0.5, now, now)).unwrap();
-        let mut archived = make_mem("arc", "香蕉很甜", 0.5, now, now);
-        archived.is_archived = true;
-        repository::insert(&conn, &archived).unwrap();
+        let mut revoked = make_mem("revoked", "香蕉很甜", 1.0, now + 1, now + 1);
+        revoked.is_revoked = true;
+        repository::insert(&conn, &revoked).unwrap();
 
         let mut ann = AnnIndex::new("hash", 256);
         ann.ensure_ready(&conn, "hash", 256).unwrap();
-        assert_eq!(ann.len(), 2, "归档行也必须进索引（rebuild 加载未撤销全量）");
-
         let q = HashEmbedder.embed_query("香蕉");
-        let without = ann.candidate_ids(&q, 5, false);
-        assert!(
-            !without.contains(&"arc".to_string()),
-            "include_archived=false 不得放行归档行: {without:?}"
-        );
-        let with = ann.candidate_ids(&q, 5, true);
-        assert!(
-            with.contains(&"arc".to_string()),
-            "include_archived=true 必须放行归档行: {with:?}"
-        );
+        assert_eq!(ann.len(), 1, "撤销行不得入索引或占用兜底候选");
+        assert!(!ann.id_to_idx.contains_key("revoked"));
+        assert_eq!(ann.candidate_ids(&q, 5), vec!["a1"]);
 
-        // set_archived：归档 / 潜意识打捞时同步标记，且**不改变索引成员数**
-        ann.set_archived("a1", true);
+        conn.execute(
+            "UPDATE anima_memories SET is_revoked = 1 WHERE id = 'a1'",
+            [],
+        )
+        .unwrap();
+        ann.remove("a1");
+        ann.remove("not-exist");
+        assert!(ann.candidate_ids(&q, 5).is_empty());
+        ann.clear();
+        ann.ensure_ready(&conn, "hash", 256).unwrap();
+        assert!(ann.is_empty(), "重建不得重新引入已撤销行");
+        assert!(ann.candidate_ids(&q, 5).is_empty());
         assert!(
-            !ann.candidate_ids(&q, 5, false).contains(&"a1".to_string()),
-            "标记归档后活跃查询不再放行"
+            repository::load_memory_by_id(&conn, "a1")
+                .unwrap()
+                .unwrap()
+                .is_revoked
         );
-        assert_eq!(ann.len(), 2, "set_archived 只改标记，不移除成员");
-        ann.set_archived("a1", false);
-        assert!(
-            ann.candidate_ids(&q, 5, false).contains(&"a1".to_string()),
-            "取消归档标记后恢复放行"
-        );
-        // 不存在的 id → 幂等 no-op
-        ann.set_archived("not-exist", true);
-        assert_eq!(ann.len(), 2);
     }
 }

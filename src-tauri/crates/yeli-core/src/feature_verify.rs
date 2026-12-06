@@ -75,6 +75,7 @@ fn cleanup(handle: &AppHandle<MockRuntime>) {
 
 #[tokio::test]
 async fn show_float_window_never_steals_focus() {
+    let _store_lock = crate::config::test_store_lock();
     // show_float 末端读真机沉浸态：pin 成非全屏，真机全屏/放映/会议不再误红（拆 §7.296 引信）
     let _live = crate::session_loop::perception::blockers::pin_detect_live(
         crate::session_loop::perception::blockers::HardState::default,

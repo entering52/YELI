@@ -52,7 +52,7 @@ function workerSample(count) {
 
 function edgeSample(count) {
   const exports = render
-  const nodes = Array.from({ length: count }, (_, i) => ({ id: `n${i}`, isArchived: false }))
+  const nodes = Array.from({ length: count }, (_, i) => ({ id: `n${i}` }))
   const pos = Float32Array.from({ length: count * 2 }, (_, i) => (i * 31) % 800)
   const edges = nodes.flatMap((n, i) => Array.from({ length: 6 }, (_, j) => ({ fromId: n.id, toId: nodes[(i + j + 1) % count].id, strength: .6 + j * .07 })))
   const index = new Map(nodes.map((n, i) => [n.id, i]))

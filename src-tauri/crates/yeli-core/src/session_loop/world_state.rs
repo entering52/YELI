@@ -436,7 +436,7 @@ pub(crate) async fn build_world_core<R: tauri::Runtime>(
             let now = crate::runtime::history::now_secs();
             let mut stmt = guard.prepare(
                 "SELECT content, created_at FROM anima_memories
-                 WHERE is_archived = 0 AND is_revoked = 0 AND subject = 'owner'
+                 WHERE is_revoked = 0 AND subject = 'owner'
                    AND tags LIKE '%\"situation\"%'
                    AND expires_at IS NOT NULL AND expires_at > ?1
                  ORDER BY created_at DESC LIMIT 3",

@@ -12,11 +12,11 @@ pub fn insert(conn: &Connection, m: &Memory) -> Result<(), rusqlite::Error> {
     conn.execute(
         "INSERT INTO anima_memories (id, content, memory_type, embedding, valence, arousal,
             stability, importance, access_count, created_at, last_accessed, source,
-            embedding_dim, embedding_model, tags, is_archived,
+            embedding_dim, embedding_model, tags,
             base_stability, fatigue_at_write, fact_kind, confidence, provenance,
             supersedes_id, revision, is_revoked, subject, relation_id, expires_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
         params![
             m.id,
             m.content,
@@ -33,10 +33,8 @@ pub fn insert(conn: &Connection, m: &Memory) -> Result<(), rusqlite::Error> {
             m.embedding_dim as i64,
             m.embedding_model,
             serde_json::to_string(&m.tags).unwrap_or_default(),
-            m.is_archived as i64,
-            // v1.5 接线：base_stability 列恒写未折扣的 raw base（docs/记忆系统.md 归档契约：
-            // 衰减基准用永不折扣的 base_stability，杜绝NULL），m.base_stability 缺省时回退
-            // m.stability（无疲劳路径构造的内存两者相等）；stability 列仍写折扣后值（decay 展示）
+            // 衰减基准恒写未折扣的 base；缺省时回退 stability，避免 NULL。
+            // stability 列仍保留写入时的折扣值（decay 展示）。
             m.base_stability.unwrap_or(m.stability),
             m.fatigue_at_write,
             m.fact_kind,
@@ -68,21 +66,13 @@ pub fn update_after_recall(conn: &Connection, m: &Memory) -> Result<(), rusqlite
     Ok(())
 }
 
-pub fn set_archived(conn: &Connection, id: &str, archived: bool) -> Result<(), rusqlite::Error> {
-    conn.execute(
-        "UPDATE anima_memories SET is_archived = ?1 WHERE id = ?2",
-        params![archived as i64, id],
-    )?;
-    Ok(())
-}
-
-/// SELECT 列序：0 id, 1 content, 2 memory_type, 3 embedding, 4-15 旧标量,
-/// 16 base_stability, 17 fatigue_at_write, 18 fact_kind, 19 confidence,
-/// 20 provenance, 21 supersedes_id, 22 revision, 23 is_revoked, 24 subject, 25 relation_id,
-/// 26 expires_at
+/// SELECT 列序：0 id, 1 content, 2 memory_type, 3 embedding, 4-14 旧标量,
+/// 15 base_stability, 16 fatigue_at_write, 17 fact_kind, 18 confidence,
+/// 19 provenance, 20 supersedes_id, 21 revision, 22 is_revoked, 23 subject, 24 relation_id,
+/// 25 expires_at
 const ACTIVE_COLS: &str = "id, content, memory_type, embedding, valence, arousal,
                 stability, importance, access_count, created_at, last_accessed,
-                source, embedding_dim, embedding_model, tags, is_archived,
+                source, embedding_dim, embedding_model, tags,
                 base_stability, fatigue_at_write, fact_kind, confidence, provenance,
                 supersedes_id, revision, is_revoked, subject, relation_id, expires_at";
 
@@ -105,48 +95,30 @@ fn row_to_memory(row: &rusqlite::Row) -> rusqlite::Result<Memory> {
         embedding_dim,
         embedding_model: row.get(13)?,
         tags: serde_json::from_str(&tags_str).unwrap_or_default(),
-        is_archived: row.get::<_, i64>(15)? != 0,
-        base_stability: row.get(16)?,
-        fatigue_at_write: row.get(17)?,
-        fact_kind: row.get(18)?,
-        confidence: row.get(19)?,
-        provenance: row.get(20)?,
-        supersedes_id: row.get(21)?,
-        revision: row.get(22)?,
-        is_revoked: row.get::<_, i64>(23)? != 0,
-        subject: row.get(24)?,
-        relation_id: row.get(25)?,
-        expires_at: row.get(26)?,
+        base_stability: row.get(15)?,
+        fatigue_at_write: row.get(16)?,
+        fact_kind: row.get(17)?,
+        confidence: row.get(18)?,
+        provenance: row.get(19)?,
+        supersedes_id: row.get(20)?,
+        revision: row.get(21)?,
+        is_revoked: row.get::<_, i64>(22)? != 0,
+        subject: row.get(23)?,
+        relation_id: row.get(24)?,
+        expires_at: row.get(25)?,
     })
 }
 
 pub fn load_all_active(conn: &Connection) -> Result<Vec<Memory>, rusqlite::Error> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {ACTIVE_COLS} FROM anima_memories WHERE is_archived = 0 AND is_revoked = 0"
+        "SELECT {ACTIVE_COLS} FROM anima_memories WHERE is_revoked = 0"
     ))?;
     let rows = stmt.query_map([], row_to_memory)?;
     rows.collect()
 }
 
-/// 只加载指定 embedding_model 的活跃记忆（跨模型比较在 SQL 层拦截，R8.6.4）
+/// 只加载指定 embedding_model 的全部未撤销记忆（跨模型比较在 SQL 层拦截，R8.6.4）
 pub fn load_all_active_model(
-    conn: &Connection,
-    model: &str,
-) -> Result<Vec<Memory>, rusqlite::Error> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {ACTIVE_COLS} FROM anima_memories WHERE is_archived = 0 AND is_revoked = 0 AND embedding_model = ?1"
-    ))?;
-    let rows = stmt.query_map(params![model], row_to_memory)?;
-    rows.collect()
-}
-
-/// 只加载指定 embedding_model 的**全部未撤销**记忆（**含归档**）—— 供 `AnnIndex::rebuild` 使用。
-///
-/// 2026-09-23（批 2）：ann 索引范围从"仅活跃"扩到"含归档"，使归档（潜意识）记忆能参与
-/// 语义候选。与 `load_all_active_model` 的唯一差异就是去掉了 `is_archived = 0` 谓词。
-/// ⚠️ 不要拿它替代召回装载：归档行是否放行由 `retrieval.rs` 的 `include_archived`
-/// hard filter 决定，直接用它会让归档混进活跃集合。
-pub fn load_all_model_unrevoked(
     conn: &Connection,
     model: &str,
 ) -> Result<Vec<Memory>, rusqlite::Error> {
@@ -157,17 +129,8 @@ pub fn load_all_model_unrevoked(
     rows.collect()
 }
 
-/// 只加载指定 embedding_model 的**近期活跃**记忆（谓词 = 活跃 + 未撤销 + 模型 + 近因排序）。
-///
-/// 用途：v1.6 矛盾检测（L1）的候选池 —— `扩展规格` perf_budget 第 4 条要求
-/// 「矛盾检测不能全扫：候选上限 200（复用同一谓词 + 模型过滤）」。
-/// `embedding_model = ?` 是必需的：跨模型余弦无意义，R8.6.4 在 SQL 层拦掉。
-/// ⚠️ 刻意**不改** `load_all_active_model` / `find_similar_memories` /
-/// `merge_duplicate_memories`：它们服务既有去重/召回热路径，改谓词会牵动已上线行为。
-///
-/// （2026-09-23 D13/A-8：同族的 `load_recent_active` / `load_recent_archived` 已删除——
-/// 它们是批 2「候选来源统一到 ann 四路并集」替换掉的**旧窗口式候选策略**遗迹，
-/// 全工作区零生产调用方，留着会让人误以为"窗口式候选"仍在候选链上。）
+/// 只加载指定模型的近期未撤销记忆，按近因排序。
+/// v1.6 矛盾检测（L1）候选池：调用方限制最多 200 条；跨模型余弦无意义，SQL 层拦截。
 pub fn load_recent_active_model(
     conn: &Connection,
     model: &str,
@@ -175,7 +138,7 @@ pub fn load_recent_active_model(
 ) -> Result<Vec<Memory>, rusqlite::Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ACTIVE_COLS} FROM anima_memories
-         WHERE is_archived = 0 AND is_revoked = 0 AND embedding_model = ?1
+         WHERE is_revoked = 0 AND embedding_model = ?1
          ORDER BY last_accessed DESC
          LIMIT ?2"
     ))?;
@@ -190,9 +153,8 @@ pub fn load_active_model_ids(
     conn: &Connection,
     model: &str,
 ) -> Result<HashSet<String>, rusqlite::Error> {
-    let mut stmt = conn.prepare(
-        "SELECT id FROM anima_memories WHERE is_archived = 0 AND is_revoked = 0 AND embedding_model = ?1",
-    )?;
+    let mut stmt = conn
+        .prepare("SELECT id FROM anima_memories WHERE is_revoked = 0 AND embedding_model = ?1")?;
     let rows = stmt.query_map(params![model], |row| row.get::<_, String>(0))?;
     rows.collect()
 }
@@ -215,21 +177,13 @@ pub fn load_memories_by_ids(
     rows.collect()
 }
 
-/// 按 id 回查单条全量 Memory（不过滤 active/revoked，供恢复/回写索引用）。
+/// 按 id 回查单条全量 Memory（不过滤 revoked，供恢复/回写索引用）。
 pub fn load_memory_by_id(conn: &Connection, id: &str) -> Result<Option<Memory>, rusqlite::Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {ACTIVE_COLS} FROM anima_memories WHERE id = ?1"
     ))?;
     let mut rows = stmt.query_map(params![id], row_to_memory)?;
     rows.next().transpose()
-}
-
-pub fn load_archived(conn: &Connection) -> Result<Vec<Memory>, rusqlite::Error> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {ACTIVE_COLS} FROM anima_memories WHERE is_archived = 1"
-    ))?;
-    let rows = stmt.query_map([], row_to_memory)?;
-    rows.collect()
 }
 
 /// 写入心境日志。
@@ -300,7 +254,7 @@ pub fn load_stale_batch(
 ) -> Result<Vec<(String, String)>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT id, content FROM anima_memories
-         WHERE is_archived = 0 AND is_revoked = 0 AND embedding_model != ?1
+         WHERE is_revoked = 0 AND embedding_model != ?1
          ORDER BY created_at ASC
          LIMIT ?2",
     )?;
@@ -313,7 +267,7 @@ pub fn load_stale_batch(
 /// 统计待重嵌入记忆总数（用于进度 total）
 pub fn count_stale(conn: &Connection, target_model: &str) -> Result<usize, rusqlite::Error> {
     conn.query_row(
-        "SELECT COUNT(*) FROM anima_memories WHERE is_archived = 0 AND is_revoked = 0 AND embedding_model != ?1",
+        "SELECT COUNT(*) FROM anima_memories WHERE is_revoked = 0 AND embedding_model != ?1",
         params![target_model],
         |row| row.get(0),
     )
@@ -335,7 +289,7 @@ pub fn find_similar_memories(
 
     let mut stmt = conn.prepare(
         "SELECT id, embedding, embedding_dim FROM anima_memories
-         WHERE is_archived = 0 AND is_revoked = 0
+         WHERE is_revoked = 0
            AND id != ?1
            AND created_at >= ?2 AND created_at <= ?3",
     )?;
@@ -529,7 +483,7 @@ mod tests {
         conn
     }
 
-    fn make_mem(id: &str, content: &str, model: &str, dim: usize, archived: bool) -> Memory {
+    fn make_mem(id: &str, content: &str, model: &str, dim: usize, revoked: bool) -> Memory {
         let now = crate::runtime::history::now_secs();
         let emb = if dim == 256 {
             HashEmbedder.embed(content)
@@ -554,7 +508,6 @@ mod tests {
             last_accessed: now,
             source: "test".into(),
             tags: vec![],
-            is_archived: archived,
             base_stability: Some(1.0),
             fatigue_at_write: 0.0,
             fact_kind: "experienced".into(),
@@ -562,7 +515,7 @@ mod tests {
             provenance: "[]".into(),
             supersedes_id: None,
             revision: 1,
-            is_revoked: false,
+            is_revoked: revoked,
             subject: "owner".into(),
             relation_id: None,
             expires_at: None,
@@ -579,12 +532,13 @@ mod tests {
             &make_mem("b1", "语义记忆一", "bge-small-zh", 512, false),
         )
         .unwrap();
-        insert(&conn, &make_mem("ha", "归档哈希", "hash", 256, true)).unwrap();
+        insert(&conn, &make_mem("hr", "撤销哈希", "hash", 256, true)).unwrap();
 
         let hash_rows = load_all_active_model(&conn, "hash").unwrap();
         assert_eq!(hash_rows.len(), 2, "hash 模型只应命中 2 条活跃");
         assert!(hash_rows.iter().all(|m| m.embedding_model == "hash"));
-        assert!(hash_rows.iter().all(|m| !m.is_archived));
+        assert!(hash_rows.iter().all(|m| !m.is_revoked));
+        assert_eq!(load_all_active(&conn).unwrap().len(), 3);
 
         let bge_rows = load_all_active_model(&conn, "bge-small-zh").unwrap();
         assert_eq!(bge_rows.len(), 1);
@@ -595,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn test_load_active_model_ids_filters_model_and_archived() {
+    fn test_load_active_model_ids_filters_model_and_revoked() {
         let conn = test_conn();
         insert(&conn, &make_mem("h1", "哈希记忆一", "hash", 256, false)).unwrap();
         insert(&conn, &make_mem("h2", "哈希记忆二", "hash", 256, false)).unwrap();
@@ -604,13 +558,13 @@ mod tests {
             &make_mem("b1", "语义记忆一", "bge-small-zh", 512, false),
         )
         .unwrap();
-        insert(&conn, &make_mem("ha", "归档哈希", "hash", 256, true)).unwrap();
+        insert(&conn, &make_mem("hr", "撤销哈希", "hash", 256, true)).unwrap();
 
         let hash_ids = load_active_model_ids(&conn, "hash").unwrap();
         assert_eq!(hash_ids.len(), 2, "hash 模型只应命中 2 条活跃");
         assert!(hash_ids.contains("h1"));
         assert!(hash_ids.contains("h2"));
-        assert!(!hash_ids.contains("ha"), "归档行不得计入");
+        assert!(!hash_ids.contains("hr"), "撤销行不得计入");
 
         let bge_ids = load_active_model_ids(&conn, "bge-small-zh").unwrap();
         assert_eq!(bge_ids.len(), 1);
@@ -646,20 +600,18 @@ mod tests {
     }
 
     #[test]
-    fn test_load_memory_by_id_includes_archived_and_revoked() {
+    fn test_load_memory_by_id_includes_revoked() {
         let conn = test_conn();
         insert(&conn, &make_mem("h1", "活跃记忆", "hash", 256, false)).unwrap();
-        insert(&conn, &make_mem("ha", "归档记忆", "hash", 256, true)).unwrap();
-        insert(&conn, &make_mem("hr", "撤销记忆", "hash", 256, false)).unwrap();
-        set_archived(&conn, "hr", true).unwrap(); // 先归档再撤销不影响本体读取
+        insert(&conn, &make_mem("hr", "撤销记忆", "hash", 256, true)).unwrap();
 
-        // 普通活跃行可读
         let m = load_memory_by_id(&conn, "h1").unwrap().expect("h1 命中");
         assert_eq!(m.content, "活跃记忆");
-        // 归档行不过滤 —— 恢复/回写索引需要读到 is_archived=1 的行
-        let ma = load_memory_by_id(&conn, "ha").unwrap().expect("ha 命中");
-        assert!(ma.is_archived);
-        // 不存在的 id → None
+        assert!(!m.is_revoked);
+        // 按 id 回查不过滤撤销行，恢复操作需要读取本体。
+        let revoked = load_memory_by_id(&conn, "hr").unwrap().expect("hr 命中");
+        assert!(revoked.is_revoked);
+        assert_eq!(revoked.content, "撤销记忆");
         assert!(load_memory_by_id(&conn, "nope").unwrap().is_none());
     }
 
@@ -683,16 +635,52 @@ mod tests {
     }
 
     #[test]
-    fn test_insert_roundtrip_model_columns() {
+    fn test_insert_roundtrip_all_metadata_columns() {
         let conn = test_conn();
-        let mem = make_mem("r1", "往返测试", "bge-small-zh", 512, false);
+        insert(&conn, &make_mem("old", "旧版", "hash", 256, false)).unwrap();
+        conn.execute(
+            "INSERT INTO anima_relations (id, subject, last_interaction_at, created_at)
+             VALUES ('rel', 'contact:test', 1700000001, 1700000000)",
+            [],
+        )
+        .unwrap();
+        let mem = Memory {
+            memory_type: MemoryType::Procedural,
+            valence: -0.625,
+            arousal: 0.875,
+            stability: 2.5,
+            importance: 0.75,
+            access_count: 17,
+            created_at: 1_700_000_000,
+            last_accessed: 1_700_000_123,
+            source: "extracted".into(),
+            tags: vec!["fact".into(), "roundtrip".into()],
+            base_stability: Some(7.25),
+            fatigue_at_write: 0.375,
+            fact_kind: "reported".into(),
+            confidence: 0.625,
+            provenance: r#"[{"source":"roundtrip"}]"#.into(),
+            supersedes_id: Some("old".into()),
+            revision: 4,
+            subject: "contact:test".into(),
+            relation_id: Some("rel".into()),
+            expires_at: Some(1_700_172_800),
+            ..make_mem("r1", "往返测试", "bge-small-zh", 512, true)
+        };
         insert(&conn, &mem).unwrap();
-
-        let rows = load_all_active_model(&conn, "bge-small-zh").unwrap();
+        let rows = load_memories_by_ids(&conn, &[mem.id.clone()]).unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].embedding_model, "bge-small-zh");
-        assert_eq!(rows[0].embedding_dim, 512);
-        assert_eq!(rows[0].content, "往返测试");
+        let single = load_memory_by_id(&conn, &mem.id).unwrap().unwrap();
+        for row in [&rows[0], &single] {
+            assert_eq!(row.embedding_model, "bge-small-zh");
+            assert_eq!(row.embedding_dim, 512);
+            assert_eq!(row.content, "往返测试");
+            assert_eq!(row.embedding, mem.embedding); // serde 跳过向量及模型字段
+            assert_eq!(
+                serde_json::to_value(row).unwrap(),
+                serde_json::to_value(&mem).unwrap()
+            );
+        }
     }
 
     #[test]

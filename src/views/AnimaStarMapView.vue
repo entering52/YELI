@@ -49,10 +49,6 @@ function closeHelp() {
 function toggleColorBlind() {
   sm.colorBlind.value = !sm.colorBlind.value
 }
-function toggleArchive() {
-  sm.showArchived.value = !sm.showArchived.value
-  sm.reload()
-}
 function closeDetail() {
   sm.detailNode.value = null
 }
@@ -273,14 +269,6 @@ onUnmounted(() => {
           @click="toggleColorBlind"
         >
           ♿ 色盲
-        </button>
-        <button
-          class="glass-btn"
-          :class="{ active: sm.showArchived.value }"
-          title="显示已归档记忆"
-          @click="toggleArchive"
-        >
-          归档
         </button>
         <button v-if="sm.selectedIds.value.length > 0" class="glass-btn danger" @click="sm.deleteSelected()">
           删除所选

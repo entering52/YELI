@@ -1,5 +1,7 @@
 # FN-04 · Anima 记忆系统（yeli-core/anima）
 
+> 2026-12-07：归档状态已删除，下文旧批次的归档描述仅为历史。当前 `Memory`/`GraphNode` 无归档字段，召回与星图只保留撤销、模型、主体、TTL 等现行过滤；潜意识统计、归档配置、ArchivePolicy、归档绘制层均删除。v23 在同一事务内重建索引后删列，历史迁移不改。`apply_revision → 超限旧版 is_revoked=1 → commit → ANN.remove`；`run_conflict_revision` 与 `memory_book::correct` 继续传递 ANN。迁移回归位于 `db/late/archive_migration_tests.rs`。
+
 > **状态更正（2026-12-04，阶段二删码）**：`dreamer.rs` / `dream_writer.rs` / `dream_store.rs` / `persona.rs` / `persona_edges.rs` / `rhythm.rs` 已删除，下文对应小节仅作历史参考；现行替代见 `clock.rs` / `llm_caller.rs`。`anima_remember` 不再做疲劳/情绪噪声/性格调制，`retrieval::retrieve` 不再计疲劳、强化乘子恒 1.0。后台任务只剩：mood 心跳（固定基线 + 每 30min 清理 mood_log）与 spontaneous。
 
 > 模块级文档：[06-Anima记忆系统](../06-Anima记忆系统.md)（三层记忆、五维检索、心境、梦境数据流）
@@ -11,13 +13,15 @@
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-07 | 删除 Anima 归档字段/参数/配置/降权与前端展示；版本链超限改撤销并同步 ANN；v23 重建索引后删列，升级、幂等、回滚及无损保留回归同步。 |
+| 2026-12-06 | 应用默认启用本地 BGE，删除 GTE 占位；目录统一为 embeddings/bge-small-zh，SHA256 留空跳过、非空严格校验。状态响应增加 model_dir/missing_files；设置页逐文件引导与打开目录；切换成功启动重嵌入，降级不改写存量向量；取消结束广播就绪，允许再次启动或切换。 |
 | 2026-11-24 | 夜间去重（行为不变）：anima 下 61 处内联 `SystemTime::now().duration_since(UNIX_EPOCH)…as_secs()/as_millis() as i64`（db 16、repository 10、soul 10、commands 9、dreamer 4、graph 4、recall 3、relations 2、backup/rhythm/dream_writer 各 1）统一改调 `crate::runtime::history::now_secs()` / `now_ms()`（全 crate 唯一时钟取法）。行数 db 2158→2110、repository 1641→1611、commands 1856→1829、dreamer 1381→1369、graph 1130→1118、rhythm 928→925、dream_writer 907→904。 |
 | 2026-11-24 | 夜间去重（行为不变）：`dream_writer::truncate_utf8`（pub）与 `graph.rs` 私有 `truncate_utf8` 删除，`dream_writer` / `dreamer` / `graph` 改用 `runtime::history::truncate_str`（同为按字符截断、超长附 `…`）。 |
 | 2026-10-30 | **合并批 273**：`conn.rs` 写探测临时文件清理失败不再静默（`let _ = remove_file` → `tracing::warn!`），避免残留污染下次诊断。 |
 | 2026-09-06 | 省电模式与嵌入器配置写入传播持久化错误，已初始化配置保存成功后才改运行态。 |
 | 2026-09-23 | D21/A-13：`anima_set_embedder` 的模型目录改为**与启动路径同源**解析（读 `anima.embedding.modelDir`，缺省 `<appData>/models`，新增私有 `resolve_model_dir`），同一个值既用于 `resolve_embedder` 又用于持久化——不再把该键**持久化成空串**（原先每次切换都清空用户已配的目录）。目录解析为空（appDataDir 不可用）时改为**不写**该键 + warn。新增两锚：`test_set_embedder_does_not_clear_model_dir` / `test_set_embedder_defaults_model_dir_like_startup`。今天行为中性（`semantic-embed` 未启用 ⇒ 恒降级 Hash）。 |
 
-调用关系：`anima_set_battery_saving → ConfigManager::set_raw? → battery_saving 标志 → 节律快照广播`；`anima_set_embedder → resolve_model_dir（配置缺省 <appData>/models）→ resolve_embedder → 三项配置 setter? → embedder/status/ANN 运行态切换`。配置管理器缺失保留原有 warn + 仅内存降级。三项 embedder 配置仍是独立提交，后项失败可能部分落盘，不宣称多键或跨运行态事务；IPC 错误 payload/wire 不变。
+调用关系：`启动 / anima_set_embedder / anima_get_embedding_status / anima_open_embedding_dir → resolve_model_dir（配置缺省 <appData>/embeddings/bge-small-zh）`；`anima_set_embedder → resolve_embedder → 配置持久化 → embedder/status/ANN 切换 → anima_start_reembed → spawn_reembed`。状态响应报告目标目录与缺失文件；打开目录命令仅向 settings 授权。配置管理器缺失保留 warn；三项配置仍独立提交，不宣称跨配置/运行态事务。
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
@@ -31,7 +35,8 @@
 | `anima_get_persona` / `anima_estimate_persona_now` / `anima_lock_persona` / `anima_reset_persona` | 人格快照读 / 强制聚合 / 锁定 / 重置 | 前端人格面板 | `persona` |
 | `anima_get_rhythm` / `anima_set_battery_saving` | 节律快照 / 省电模式开关 | 前端设置页 | `rhythm` |
 | `anima_memory_erase` / `anima_memory_restore` / `anima_memory_list_revoked` / `anima_memory_history` | 被遗忘权：软撤销（+audit）/ 恢复 / 已撤销列表 / 版本链查询 | 前端记忆管理 | `immune` |
-| `anima_get_embedding_status` / `anima_start_reembed` / `anima_stop_reembed` / `anima_set_embedder` / `spawn_auto_reembed_if_stale` / `spawn_reembed` | 嵌入器管理：状态查询 / 启停重嵌入（单飞 CAS）/ 切换模型（自动触发重嵌入）/ 后台逐批重嵌入（cancel 检查 + 50ms 节流 + progress 事件） | 前端设置页、lib.rs 启动接线 | `repository::load_stale_batch/update_embedding` |
+| `anima_get_embedding_status` / `anima_start_reembed` / `anima_stop_reembed` / `anima_set_embedder` / `spawn_auto_reembed_if_stale` / `spawn_reembed` | 嵌入器管理：状态查询 / 启停重嵌入（单飞 CAS）/ 切换模型（自动触发重嵌入）/ 后台逐批重嵌入（cancel 检查 + 50ms 节流 + progress 事件）；命令测试位于 `commands/tests.rs` | 前端设置页、lib.rs 启动接线 | `repository::load_stale_batch/update_embedding` |
+| `anima_open_embedding_dir`（app 壳 `src/embedding.rs`） | 创建并打开配置解析出的模型目录，无前端路径输入，仅 settings 窗口有权限 | `EmbeddingSettings.vue` → `api/anima.ts` | `resolve_model_dir` → `create_dir_all` → opener |
 | `anima_export`（backup.rs） | 全量导出记忆 | 前端设置页 | `repository` |
 
 ## retrieval.rs — **召回统一入口**（单一召回升堂）

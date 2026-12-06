@@ -8,9 +8,6 @@
 //      不得再出现手抄公式的特征串）。任一 侧重新手抄 → 本文件变红。
 //   3. 亮度统一锚：非色盲分支 light 必须是 60（星图原 55、列表原 60，已收敛）——把共享模块改成
 //      55 会让第 3 组断言立刻失败（这是本锚存在的唯一理由：防「一致性」被两边同时改成同一个错值）。
-//   4. 归档视觉锚（2026-09-23）：归档（潜意识）记忆在列表侧用**虚线**左边框区分，且边框串必须由
-//      `memoryOrbBorder` 从同一份 `MemoryOrbColor` 拼出——归档只允许改 line-style，不得引入配色偏差
-//      （也不得改 opacity：那是 retention 的「鲜活度」语义）。
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
@@ -144,8 +141,6 @@ describe('一致性锚：星图节点与列表 orb 同源', () => {
     expect(body.length).toBeGreaterThan(80)
     expect(body).toContain('borderLeft')
     expect(body).toContain('memoryOrbColor(')
-    // 2026-09-23：归档视觉区分引入后，边框串也必须走共享模块——
-    // 防有人改回手写 `4px solid hsl(...)`（那样归档虚线就绕过了配色唯一来源）
     expect(body).toContain('memoryOrbBorder(')
     expect(body).not.toContain('4px solid')
     expect(body).not.toContain('4px dashed')
@@ -157,28 +152,19 @@ describe('一致性锚：星图节点与列表 orb 同源', () => {
   })
 })
 
-describe('memoryOrbBorder：归档用虚线（形状维度承载归档语义）', () => {
-  const c = memoryOrbColor({ valence: 0.5, arousal: 0.4, retention: 0.6 })
-
-  it('活跃 → 实线；归档 → 虚线', () => {
-    expect(memoryOrbBorder(c, false)).toBe(`4px solid hsl(${c.hue}, ${c.sat}%, ${c.light}%)`)
-    expect(memoryOrbBorder(c, true)).toBe(`4px dashed hsl(${c.hue}, ${c.sat}%, ${c.light}%)`)
+describe('memoryOrbBorder', () => {
+  it('实线边框使用同一份 MemoryOrbColor，不改变颜色或透明度', () => {
+    for (const valence of VALENCES) {
+      const color = memoryOrbColor({ valence, arousal: 0.4, retention: 0.6 })
+      const before = { ...color }
+      expect(memoryOrbBorder(color)).toBe(`4px solid hsl(${color.hue}, ${color.sat}%, ${color.light}%)`)
+      expect(color).toEqual(before)
+    }
   })
 
-  it('归档只改 line-style，不碰 hue/sat/light（配色公式禁改）', () => {
-    const active = memoryOrbBorder(c, false)
-    const archived = memoryOrbBorder(c, true)
-    // 抹掉 line-style 后两串必须逐字相同 —— 证明归档不引入任何配色偏差
-    expect(active.replace('solid', '')).toBe(archived.replace('dashed', ''))
-    expect(active).toContain(`hsl(${c.hue}, ${c.sat}%, ${c.light}%)`)
-  })
-
-  it('边框串必须由传入的 MemoryOrbColor 拼出（防调用侧另算颜色）', () => {
+  it('边框串使用传入的颜色，而不是另一条记忆的颜色', () => {
     const other = memoryOrbColor({ valence: -0.8, arousal: 1, retention: 0.2 })
-    expect(memoryOrbBorder(other, false)).toContain(
-      `hsl(${other.hue}, ${other.sat}%, ${other.light}%)`,
-    )
-    expect(memoryOrbBorder(other, false)).not.toContain(`hsl(${c.hue},`)
+    expect(memoryOrbBorder(other)).toContain(`hsl(${other.hue}, ${other.sat}%, ${other.light}%)`)
   })
 })
 

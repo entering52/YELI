@@ -14,7 +14,6 @@ export interface StarMapTokens {
   nodePos: string
   nodeNeg: string
   edgeColor: string
-  archivedColor: string
   constellationColor: string
 }
 
@@ -27,7 +26,6 @@ export function readStarMapTokens(): StarMapTokens {
     nodePos: style.getPropertyValue('--starmap-node-pos').trim() || '#ffb4ab',
     nodeNeg: style.getPropertyValue('--starmap-node-neg').trim() || '#aac7ff',
     edgeColor: style.getPropertyValue('--starmap-edge').trim() || 'rgba(255,255,255,0.12)',
-    archivedColor: style.getPropertyValue('--starmap-archived').trim() || 'rgba(255,255,255,0.04)',
     constellationColor: style.getPropertyValue('--starmap-constellation').trim() || 'rgba(167,139,250,0.35)',
   }
 }

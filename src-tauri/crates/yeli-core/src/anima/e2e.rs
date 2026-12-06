@@ -111,8 +111,8 @@ async fn remember_full(
     .expect("anima_remember failed")
 }
 
-/// 直接构造一条已归档记忆（模拟历史数据）
-fn insert_archived_memory(conn: &Connection, content: &str, id: &str, age_days: i64) {
+/// 直接构造一条已撤销记忆（模拟历史数据）
+fn insert_revoked_memory(conn: &Connection, content: &str, id: &str, age_days: i64) {
     let now = now_secs();
     let mem = Memory {
         id: id.to_string(),
@@ -130,7 +130,6 @@ fn insert_archived_memory(conn: &Connection, content: &str, id: &str, age_days: 
         last_accessed: now - age_days * 86_400,
         source: "test".into(),
         tags: vec![],
-        is_archived: true,
         base_stability: Some(0.5),
         fatigue_at_write: 0.0,
         fact_kind: "experienced".into(),
@@ -143,7 +142,11 @@ fn insert_archived_memory(conn: &Connection, content: &str, id: &str, age_days: 
         relation_id: None,
         expires_at: None,
     };
-    repository::insert(conn, &mem).expect("insert archived failed");
+    let mem = Memory {
+        is_revoked: true,
+        ..mem
+    };
+    repository::insert(conn, &mem).expect("insert revoked failed");
 }
 
 fn count_rows(conn: &Connection, table: &str) -> i64 {
@@ -168,7 +171,7 @@ async fn test_e2e_remember_auto_emotion_and_overrides() {
     assert_eq!(mem1.importance, 0.5);
     assert_eq!(mem1.access_count, 0);
     assert_eq!(mem1.source, "user");
-    assert!(!mem1.is_archived);
+    assert!(!mem1.is_revoked);
     assert!((mem1.stability - (1.0 + mem1.arousal * 2.0)).abs() < 1e-6);
     // 疲劳机制已随节律模块下线：fatigue_at_write 恒落 0
     assert_eq!(mem1.fatigue_at_write, 0.0);
@@ -474,7 +477,6 @@ async fn test_e2e_stats_counts() {
 
     let stats0 = anima_stats(handle.clone()).await.expect("stats failed");
     assert_eq!(stats0.active_count, 0);
-    assert_eq!(stats0.subconscious_count, 0);
     assert_eq!(stats0.dream_insights, 0);
     assert_eq!(stats0.avg_retention, 0.0);
     assert_eq!(stats0.mood.valence, 0.1);
@@ -490,14 +492,12 @@ async fn test_e2e_stats_counts() {
         stats1.avg_retention
     );
 
-    // 构造一条已归档记忆 → subconscious_count 计数
     {
         let guard = conn.lock();
-        insert_archived_memory(&guard, "被遗忘的旧事", "arch-1", 300);
+        insert_revoked_memory(&guard, "被遗忘的旧事", "revoked-1", 300);
     }
     let stats2 = anima_stats(handle.clone()).await.expect("stats failed");
     assert_eq!(stats2.active_count, 2);
-    assert_eq!(stats2.subconscious_count, 1);
     assert_eq!(stats2.dream_insights, 0);
 }
 
@@ -609,7 +609,6 @@ async fn test_e2e_clear_all_resets_everything() {
 
     let stats = anima_stats(handle.clone()).await.expect("stats failed");
     assert_eq!(stats.active_count, 0);
-    assert_eq!(stats.subconscious_count, 0);
     assert_eq!(stats.dream_insights, 0);
 
     // 心境重置回基线
@@ -642,7 +641,6 @@ async fn test_e2e_full_lifecycle() {
     // 初始状态
     let stats0 = anima_stats(handle.clone()).await.expect("stats failed");
     assert_eq!(stats0.active_count, 0);
-    assert_eq!(stats0.subconscious_count, 0);
     assert_eq!(stats0.dream_insights, 0);
     assert_eq!(stats0.avg_retention, 0.0);
 
@@ -687,7 +685,6 @@ async fn test_e2e_full_lifecycle() {
     anima_clear_all(handle.clone()).await.expect("clear failed");
     let stats3 = anima_stats(handle.clone()).await.expect("stats failed");
     assert_eq!(stats3.active_count, 0);
-    assert_eq!(stats3.subconscious_count, 0);
     let mood_reset = anima_get_mood(handle.clone()).await.expect("mood failed");
     assert_eq!(mood_reset.valence, 0.1);
     assert_eq!(mood_reset.arousal, 0.3);
@@ -767,7 +764,6 @@ fn insert_active_mem(conn: &Connection, id: &str, content: &str, age_secs: i64) 
         last_accessed: now,
         source: "test".into(),
         tags: vec![],
-        is_archived: false,
         base_stability: Some(0.5),
         fatigue_at_write: 0.0,
         fact_kind: "experienced".into(),
@@ -826,7 +822,7 @@ async fn test_e2e_reembed_rewrites_all_rows() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let st = handle.state::<AnimaState>();
-        let s = st.embed_status.read().to_response();
+        let s = st.embed_status.read().to_response(dir.path());
         if s.status == "ready" {
             assert_eq!(s.processed, 50, "processed = {}", s.processed);
             assert_eq!(s.pending, 0);
@@ -865,7 +861,7 @@ async fn test_e2e_reembed_rewrites_all_rows() {
     let deadline2 = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let st = handle.state::<AnimaState>();
-        let s = st.embed_status.read().to_response();
+        let s = st.embed_status.read().to_response(dir.path());
         if s.status == "ready" {
             assert_eq!(s.pending, 0, "pending = {}", s.pending);
             break;
@@ -997,7 +993,7 @@ async fn test_e2e_auto_reembed_triggers_on_startup() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let st = handle.state::<AnimaState>();
-        let s = st.embed_status.read().to_response();
+        let s = st.embed_status.read().to_response(dir.path());
         if s.status == "ready" {
             assert_eq!(s.processed, 30, "processed = {}", s.processed);
             assert_eq!(s.pending, 0);
@@ -1030,7 +1026,7 @@ async fn test_e2e_auto_reembed_triggers_on_startup() {
     spawn_auto_reembed_if_stale(handle.clone());
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let st = handle.state::<AnimaState>();
-    let s = st.embed_status.read().to_response();
+    let s = st.embed_status.read().to_response(dir.path());
     assert_eq!(s.status, "ready", "no-stale call must not flip status");
     assert!(!st.reembed_running.load(std::sync::atomic::Ordering::SeqCst));
 }
@@ -1201,7 +1197,6 @@ fn make_seed_mem(id: &str, content: &str, importance: f32, ts: i64) -> Memory {
         last_accessed: ts,
         source: "test".into(),
         tags: vec![],
-        is_archived: false,
         base_stability: Some(1.0),
         fatigue_at_write: 0.0,
         fact_kind: "experienced".into(),
@@ -1335,7 +1330,7 @@ async fn test_cold_memory_beyond_window_is_recallable() {
     let outcome = super::retrieval::retrieve(
         &app,
         ctx,
-        // 走回合自动召回的参数（top_k=3 / 含归档 / 不计疲劳）——正是修复前会沉底的那条路
+        // 走回合自动召回的参数（top_k=3 / 含撤销 / 不计疲劳）——正是修复前会沉底的那条路
         super::retrieval::RecallQuery::for_turn_auto(
             "花生".to_string(),
             "owner".to_string(),
@@ -1351,14 +1346,8 @@ async fn test_cold_memory_beyond_window_is_recallable() {
     );
 }
 
-// ─── 批 3 门禁：归档语义三路统一（2026-09-23）──────────────────────
-
-/// ★ 批 3 契约之一：归档（潜意识）记忆在**三条路径下都可见**。
-///
-/// 修复前只有回合自动召回含归档，界面查询与 memory 工具都把它排除在外——
-/// 直接导致"界面里查不到的记忆，对话里她却可能突然提起"这种预期破坏。
 #[tokio::test]
-async fn test_all_entry_points_see_archived_memory() {
+async fn test_all_entry_points_exclude_revoked_memory() {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let state = build_state(&dir);
     {
@@ -1367,9 +1356,14 @@ async fn test_all_entry_points_see_archived_memory() {
         // 而 query 侧会注入 20 字 BGE 前缀（embedder.rs::test_embed_query_uses_bge_prefix
         // 明文锚定"Hash 也注前缀"），前缀在 n-gram 空间是纯噪声、会稀释余弦，
         // 故只能靠字面重叠越过 recall.rs 的 `relevance > 0.05` 门槛。
-        let mut arch = make_seed_mem("arch-x", "用户喜欢喝美式咖啡", 0.8, CONSISTENCY_NOW);
-        arch.is_archived = true;
-        repository::insert(&guard, &arch).expect("insert archived failed");
+        let mut arch = make_seed_mem("revoked-x", "用户喜欢喝美式咖啡", 0.8, CONSISTENCY_NOW);
+        arch.is_revoked = true;
+        repository::insert(&guard, &arch).expect("insert revoked failed");
+        repository::insert(
+            &guard,
+            &make_seed_mem("live-x", "用户喜欢喝美式咖啡", 0.8, CONSISTENCY_NOW),
+        )
+        .unwrap();
     }
     let app = build_app(state);
 
@@ -1401,8 +1395,8 @@ async fn test_all_entry_points_see_archived_memory() {
         &cfg,
     ));
     assert!(
-        via_ui.contains(&"arch-x".to_string()),
-        "界面查询必须能看到归档记忆: {via_ui:?}"
+        !via_ui.contains(&"revoked-x".to_string()) && via_ui.contains(&"live-x".to_string()),
+        "界面查询只返回未撤销记忆: {via_ui:?}"
     );
 
     let via_auto = seen_by(super::retrieval::RecallQuery::for_turn_auto(
@@ -1411,8 +1405,8 @@ async fn test_all_entry_points_see_archived_memory() {
         &cfg,
     ));
     assert!(
-        via_auto.contains(&"arch-x".to_string()),
-        "回合自动召回必须能看到归档记忆: {via_auto:?}"
+        !via_auto.contains(&"revoked-x".to_string()) && via_auto.contains(&"live-x".to_string()),
+        "自动召回只返回未撤销记忆: {via_auto:?}"
     );
 
     let via_tool = seen_by(super::retrieval::RecallQuery::for_agent_tool(
@@ -1422,46 +1416,30 @@ async fn test_all_entry_points_see_archived_memory() {
         &cfg,
     ));
     assert!(
-        via_tool.contains(&"arch-x".to_string()),
-        "memory 工具必须能看到归档记忆: {via_tool:?}"
+        !via_tool.contains(&"revoked-x".to_string()) && via_tool.contains(&"live-x".to_string()),
+        "memory 工具只返回未撤销记忆: {via_tool:?}"
     );
 }
 
-/// ★ 批 3 契约之二：归档记忆**只参与排序**——降权生效，且召回不产生任何持久副作用。
-///
-/// 归档语义（docs/记忆系统.md §第8步）：坠入潜意识、可被回忆打捞，但**不因被想起而变强**。
-/// 持久化强化 / ann 索引回写 / 联想边 / mood 记录都必须跳过归档行；
-/// 同时活跃行必须照常被强化——否则"没变化"可能只是副作用整体没跑。
-///
-/// 2026-09-23（D1/A-2）：补上**联想边**这一项的计数断言——修复前 Hebbian 建边循环
-/// 是四处副作用里唯一漏掉归档跳过的，本用例名一直在断言一件它没断言的事；
-/// 同时为让该断言非空洞，多插一条活跃记忆（见下方种子说明）。
 #[tokio::test]
-async fn test_archived_recall_is_downweighted_and_side_effect_free() {
+async fn test_revoked_memory_is_not_recalled_or_reinforced() {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let state = build_state(&dir);
     {
         let guard = state.conn.lock();
-        // ⚠️ 三条内容**逐字完全相同**：余弦、心境一致性、近因项因此全部相同 →
-        // 分数差异只能来自归档降权（importance ×0.5 是唯一还能拉开差距的项），
-        // "降权生效"才被真正证明。若内容不同，分数差可能只是语义相关性差，断言会假通过。
-        // （id 不同故互不覆盖；MMR 在候选数 ≤ top_k 时早退，不会剔除重复内容。）
         repository::insert(
             &guard,
             &make_seed_mem("live-1", "用户喜欢喝美式咖啡", 0.8, CONSISTENCY_NOW),
         )
         .expect("insert live failed");
-        // 第二条活跃记忆（内容同样逐字相同）：D1 断言需要"活跃行之间确实建了边"
-        // 才能同时证明建边循环在跑——只有两条命中且其一归档时，正解与"循环根本没跑"
-        // 都得到 0 条边，断言会假绿（本项目因"否定式断言假绿"出过真实事故）。
         repository::insert(
             &guard,
             &make_seed_mem("live-2", "用户喜欢喝美式咖啡", 0.8, CONSISTENCY_NOW),
         )
         .expect("insert live-2 failed");
-        let mut arch = make_seed_mem("arch-1", "用户喜欢喝美式咖啡", 0.8, CONSISTENCY_NOW);
-        arch.is_archived = true;
-        repository::insert(&guard, &arch).expect("insert archived failed");
+        let mut arch = make_seed_mem("revoked-1", "用户喜欢喝美式咖啡", 0.8, CONSISTENCY_NOW);
+        arch.is_revoked = true;
+        repository::insert(&guard, &arch).expect("insert revoked failed");
     }
     let app = build_app(state);
 
@@ -1483,7 +1461,7 @@ async fn test_archived_recall_is_downweighted_and_side_effect_free() {
             .expect("snapshot row")
     };
 
-    let before_arch = snapshot("arch-1");
+    let before_arch = snapshot("revoked-1");
     let before_live = snapshot("live-1");
 
     let st = app.state::<AnimaState>();
@@ -1508,48 +1486,23 @@ async fn test_archived_recall_is_downweighted_and_side_effect_free() {
     .expect("retrieve failed");
 
     let recalled_ids: Vec<&str> = outcome.items.iter().map(|r| r.memory.id.as_str()).collect();
-    let score_of = |id: &str| {
-        outcome
-            .items
-            .iter()
-            .find(|r| r.memory.id == id)
-            .map(|r| r.final_score)
-            .unwrap_or(f32::NAN)
-    };
-    assert!(
-        recalled_ids.contains(&"arch-1"),
-        "归档记忆应参与本次召回: {recalled_ids:?}"
-    );
-    // 候选数（3）≤ top_k（UI_DEFAULT_TOP_K=5）⇒ MMR 早退、relevance 门槛皆过门，
-    // 三条必须全部命中——否则下面的"相邻建边"对数不成立（断言前提，不是结论）。
-    assert_eq!(
-        recalled_ids.len(),
-        3,
-        "本例应恰命中 3 条（live-1 / live-2 / arch-1）: {recalled_ids:?}"
-    );
-    assert!(
-        score_of("live-1") > score_of("arch-1"),
-        "活跃记忆分数必须高于同等条件的归档记忆（降权生效）: live={} arch={}",
-        score_of("live-1"),
-        score_of("arch-1")
-    );
+    assert!(!recalled_ids.contains(&"revoked-1"));
+    assert_eq!(recalled_ids.len(), 2);
+    assert!(recalled_ids.contains(&"live-1"));
+    assert!(recalled_ids.contains(&"live-2"));
 
-    // 副作用对照：归档行**完全不变**，活跃行**被强化**
-    let after_arch = snapshot("arch-1");
+    // 副作用对照：撤销行**完全不变**，活跃行**被强化**
+    let after_arch = snapshot("revoked-1");
     let after_live = snapshot("live-1");
     assert_eq!(
         before_arch, after_arch,
-        "归档行不得因被召回而改变（stability / last_accessed / access_count）"
+        "撤销行不得因被召回而改变（stability / last_accessed / access_count）"
     );
     assert!(
         after_live.2 > before_live.2,
         "活跃行应被强化（access_count 增长）——证明副作用确实在跑，不是整体没生效"
     );
 
-    // ── 联想边豁免（D1/A-2）：建边循环必须整对跳过含归档的一对 ──
-    // 命中序列按分数降序 = [live-1, live-2, arch-1]（三条内容逐字相同，归档行
-    // 经 importance ×0.5 降权后分数严格最低）⇒ 相邻两对是 (live, live) 与 (live, arch)。
-    // 正解：第 1 对建 1 条边、第 2 对整对跳过；修复前（漏跳过）会多出 1 条 touching arch-1。
     let assoc_edges = || -> Vec<(String, String)> {
         let st = app.state::<AnimaState>();
         let guard = st.conn.lock();
@@ -1565,8 +1518,10 @@ async fn test_archived_recall_is_downweighted_and_side_effect_free() {
     };
     let edges = assoc_edges();
     assert!(
-        edges.iter().all(|(a, b)| a != "arch-1" && b != "arch-1"),
-        "归档行不得因被召回而建联想边（含它的那一对必须整对跳过）: {edges:?}"
+        edges
+            .iter()
+            .all(|(a, b)| a != "revoked-1" && b != "revoked-1"),
+        "撤销行不得因被召回而建联想边（含它的那一对必须整对跳过）: {edges:?}"
     );
     assert_eq!(
         edges.len(),

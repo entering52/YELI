@@ -39,7 +39,6 @@ fn mem(id: &str, content: &str, ty: MemoryType, tags: &[&str], created_at: i64) 
         last_accessed: created_at,
         source: "extracted".into(),
         tags: tags.iter().map(|t| t.to_string()).collect(),
-        is_archived: false,
         base_stability: Some(1.0),
         fatigue_at_write: 0.0,
         fact_kind: "experienced".into(),
@@ -277,8 +276,7 @@ fn forget_revokes_whole_chain_removes_from_ann_and_audits() {
     )
     .unwrap();
     for (id, m) in [("v1", "住在上海"), ("v2", "住在杭州")] {
-        ann.write()
-            .add(id, &HashEmbedder.embed(m), 0.5, NOW, NOW, false);
+        ann.write().add(id, &HashEmbedder.embed(m), 0.5, NOW, NOW);
     }
     assert_eq!(ann.read().len(), 2);
 
@@ -360,14 +358,8 @@ fn correct_builds_version_chain_with_max_weight_and_keeps_old_row() {
     let ann = ann();
     put(&conn, "old", "名字：小王", MemoryType::Semantic, NOW - 1000);
     pin(&conn, "old", true, NOW - 900).unwrap();
-    ann.write().add(
-        "old",
-        &HashEmbedder.embed("名字：小王"),
-        0.5,
-        NOW,
-        NOW,
-        false,
-    );
+    ann.write()
+        .add("old", &HashEmbedder.embed("名字：小王"), 0.5, NOW, NOW);
 
     let res = correct(&conn, &emb(), Some(&ann), "old", "  名字：小李  ", NOW).unwrap();
     assert_eq!(res.status, "ok", "{res:?}");

@@ -18,6 +18,7 @@ pub use yeli_protocol;
 
 pub mod acl;
 pub(crate) mod builtin_model;
+mod embedding;
 pub(crate) mod ipc_error_log;
 pub mod logging;
 pub mod rpc;
@@ -502,6 +503,7 @@ pub fn run() {
             crate::anima::commands::anima_clear_all,
             crate::anima::commands::anima_delete_memory,
             crate::anima::commands::anima_get_embedding_status,
+            embedding::anima_open_embedding_dir,
             crate::anima::commands::anima_start_reembed,
             crate::anima::commands::anima_stop_reembed,
             crate::anima::commands::anima_set_embedder,
@@ -944,17 +946,7 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
         .and_then(|c| c.get::<String>("anima.embedding.modelSha256"))
         .unwrap_or_default();
     let kind = crate::anima::embedder::EmbedderKind::parse_kind(&model);
-    let model_dir = match cm
-        .as_ref()
-        .and_then(|c| c.get::<String>("anima.embedding.modelDir"))
-    {
-        Some(dir) if !dir.is_empty() => std::path::PathBuf::from(dir),
-        _ => app
-            .path()
-            .app_data_dir()
-            .map(|p| p.join("models"))
-            .unwrap_or_default(),
-    };
+    let model_dir = crate::anima::commands::resolve_model_dir(app);
     let resolved_embedder = crate::anima::embedder::resolve_embedder(kind, &model_dir, &sha256);
     match crate::anima::commands::AnimaState::new(app, resolved_embedder) {
         Ok(anima_state) => {

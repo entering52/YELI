@@ -470,7 +470,6 @@ mod tests {
                     last_accessed: now,
                     source: "test".into(),
                     tags: vec![],
-                    is_archived: false,
                     base_stability: Some(1.0),
                     fatigue_at_write: 0.0,
                     fact_kind: "experienced".into(),

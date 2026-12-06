@@ -736,11 +736,10 @@ fn test_reminder_fields_serde_compat() {
     );
 }
 
-/// 集成（MockRuntime）：add（刚到期）→ reminder_tick 投递。弹出成功 → 标
-/// reminded_at 并移出节流表；被环境拦下（测试机全屏/锁屏等）→ 不标记、记入
-/// attempts 节流（用户回来补弹）——两种结果都是契约内行为，按实际结果分支收紧。
+/// 环境可能阻止投递：成功须标记已提醒，被拦须保留重试状态。
 #[tokio::test]
 async fn test_reminder_tick_deliver_or_defer() {
+    let _store_lock = crate::config::test_store_lock();
     use crate::ai_chat::tools::tool_sweep::{cleanup, sweep_app};
     let (_app, app) = sweep_app("com.yeli.reminder.tick");
     let store = app.state::<TodoStore>();
@@ -779,4 +778,3 @@ async fn test_reminder_tick_deliver_or_defer() {
     assert!(attempts2.is_empty());
     cleanup(&app);
 }
-

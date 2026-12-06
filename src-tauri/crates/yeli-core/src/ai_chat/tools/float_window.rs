@@ -141,8 +141,7 @@ pub async fn get_pending_float<R: tauri::Runtime>(
     pending.map(|(p, _)| p)
 }
 
-/// 测试辅助：清空频率限制历史（feature_verify 集成测试隔离用；
-/// 本模块单测用的是合成时间戳（远早于真实 now），不会污染真实调用）
+/// 调用方须持 test_store_lock，与所有浮窗测试隔离共享历史。
 #[cfg(test)]
 pub(crate) fn reset_rate_limit_for_test() {
     SHOW_HISTORY
@@ -565,11 +564,6 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
 mod tests {
     use super::*;
 
-    /// 频率限制单测共享 SHOW_HISTORY 全局态，并行执行会互相踩踏
-    /// （2026-08-24：test_rate_limit_window_cap 曾因与 gap 测试交错而 flaky）。
-    /// 此锁将两个频率限制测试串行化。
-    static RATE_LIMIT_TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-
     fn geo() -> ScreenGeo {
         ScreenGeo {
             w: 1920.0,
@@ -579,9 +573,7 @@ mod tests {
 
     #[test]
     fn test_rate_limit_gap() {
-        let _guard = RATE_LIMIT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _store_lock = crate::config::test_store_lock();
         SHOW_HISTORY.lock().unwrap().clear();
         assert!(rate_limit_check(1000).is_ok());
         assert!(rate_limit_check(3000).is_err()); // <5s 间隔
@@ -590,9 +582,7 @@ mod tests {
 
     #[test]
     fn test_rate_limit_window_cap() {
-        let _guard = RATE_LIMIT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _store_lock = crate::config::test_store_lock();
         SHOW_HISTORY.lock().unwrap().clear();
         // 3 次成功后第 4 次被拒（时间间隔均 >5s）
         for t in [1000, 7000, 13000] {

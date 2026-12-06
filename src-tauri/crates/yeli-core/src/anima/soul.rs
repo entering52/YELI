@@ -84,74 +84,6 @@ pub fn reinforce_scaled(mem: &mut Memory, now: i64, growth_scale: f32) {
     mem.last_accessed = now;
 }
 
-/// 判定是否坠入潜意识（归档阈值）。兼容入口：optimism 取默认 0.0（归档阈值退化为 0.05）。
-pub fn should_archive(mem: &Memory, now: i64) -> bool {
-    should_archive_opt(mem, now, 0.0)
-}
-
-/// 归档阈值：非负面记忆固定 0.05；负面记忆随 optimism 在 [0.03, 0.07] 内浮动。
-/// （原在 persona 模块；性格调制下线后 optimism 恒为 0.0，此处只保留公式。）
-fn archive_threshold(valence: f32, optimism: f32) -> f32 {
-    if valence >= 0.0 {
-        0.05
-    } else {
-        (0.05 + 0.02 * optimism).clamp(0.03, 0.07)
-    }
-}
-
-/// 判定是否坠入潜意识，归档阈值见 [`archive_threshold`]。
-pub fn should_archive_opt(mem: &Memory, now: i64, optimism: f32) -> bool {
-    let threshold = archive_threshold(mem.valence, optimism);
-    retention(mem, now) < threshold && mem.importance < 0.8
-}
-
-/// Phase 10: 归档策略（细粒度 + 可配置）。
-/// - Semantic 记忆（事实性）用更低的 importance 上限——事实比情节更难坠入潜意识
-/// - 高频回忆豁免：access_count 达到阈值的记忆不再归档（间隔重复强化的记忆宽限）
-#[derive(Debug, Clone, Copy)]
-pub struct ArchivePolicy {
-    pub enabled: bool,
-    /// Semantic 记忆的 importance 归档上限（低于该值才可归档；默认 0.6）
-    pub semantic_importance_threshold: f32,
-    /// 其他类型记忆的 importance 归档上限（默认 0.8，旧行为）
-    pub base_importance_threshold: f32,
-    /// 高频回忆豁免阈值：access_count ≥ 此值不归档（默认 3；0 = 关闭）
-    pub access_exemption_count: u32,
-}
-
-impl Default for ArchivePolicy {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            semantic_importance_threshold: 0.6,
-            base_importance_threshold: 0.8,
-            access_exemption_count: 3,
-        }
-    }
-}
-
-/// Phase 10: 策略化归档判定（dreamer Phase 1 调用）。
-pub fn should_archive_policy(
-    mem: &Memory,
-    now: i64,
-    optimism: f32,
-    policy: &ArchivePolicy,
-) -> bool {
-    if !policy.enabled {
-        return false;
-    }
-    if policy.access_exemption_count > 0 && mem.access_count >= policy.access_exemption_count as i64
-    {
-        return false;
-    }
-    let importance_threshold = match mem.memory_type {
-        crate::anima::model::MemoryType::Semantic => policy.semantic_importance_threshold,
-        _ => policy.base_importance_threshold,
-    };
-    let threshold = archive_threshold(mem.valence, optimism);
-    retention(mem, now) < threshold && mem.importance < importance_threshold
-}
-
 /// 情感词典粗估 valence/arousal。
 /// 2026-08-16 修反讽/否定误判：正词带否定前缀（不喜欢/没成功/别兴奋）反转为负贡献；
 /// 补充「呵呵/无语/服了/烦死」等反讽冷词为负词——此前「呵呵真是太好笑了」被计为
@@ -316,7 +248,6 @@ mod tests {
             last_accessed: now - age_secs,
             source: "test".into(),
             tags: vec![],
-            is_archived: false,
             base_stability: Some(stability),
             fatigue_at_write: 0.0,
             fact_kind: "experienced".into(),
@@ -421,60 +352,5 @@ mod tests {
         // 对照：无否定时仍为正
         let (v2, _) = estimate_emotion("我喜欢这样");
         assert!(v2 > 0.0, "正常正词仍为正: {v2}");
-    }
-
-    /// Phase 10: 策略化归档——Semantic 记忆更难归档（阈值 0.6 < 0.8）。
-    #[test]
-    fn test_archive_policy_semantic_stricter() {
-        let now = crate::runtime::history::now_secs();
-        let policy = ArchivePolicy::default();
-        // importance 0.7 衰减记忆: Episodic 可归档（< 0.8），Semantic 不可（≥ 0.6）
-        let mut episodic = make_mem(0.0, 0.3, 1.0, 0.7, 30 * 86400);
-        episodic.memory_type = crate::anima::model::MemoryType::Episodic;
-        assert!(should_archive_policy(&episodic, now, 0.0, &policy));
-        let mut semantic = make_mem(0.0, 0.3, 1.0, 0.7, 30 * 86400);
-        semantic.memory_type = crate::anima::model::MemoryType::Semantic;
-        assert!(!should_archive_policy(&semantic, now, 0.0, &policy));
-        // importance 0.5 的 Semantic 仍可归档
-        let mut low_semantic = make_mem(0.0, 0.3, 1.0, 0.5, 30 * 86400);
-        low_semantic.memory_type = crate::anima::model::MemoryType::Semantic;
-        assert!(should_archive_policy(&low_semantic, now, 0.0, &policy));
-    }
-
-    /// Phase 10: 高频回忆豁免——access_count 达阈值的记忆不归档。
-    #[test]
-    fn test_archive_policy_access_exemption() {
-        let now = crate::runtime::history::now_secs();
-        let policy = ArchivePolicy::default();
-        let mut mem = make_mem(0.0, 0.3, 1.0, 0.5, 30 * 86400);
-        mem.access_count = 3;
-        assert!(
-            !should_archive_policy(&mem, now, 0.0, &policy),
-            "高频回忆豁免"
-        );
-        mem.access_count = 2;
-        assert!(
-            should_archive_policy(&mem, now, 0.0, &policy),
-            "未达豁免阈值照常归档"
-        );
-        // access_exemption_count = 0 → 关闭豁免（旧行为）
-        let off = ArchivePolicy {
-            access_exemption_count: 0,
-            ..Default::default()
-        };
-        mem.access_count = 10;
-        assert!(should_archive_policy(&mem, now, 0.0, &off));
-    }
-
-    /// Phase 10: 策略总开关关闭 → 永不归档。
-    #[test]
-    fn test_archive_policy_disabled() {
-        let now = crate::runtime::history::now_secs();
-        let policy = ArchivePolicy {
-            enabled: false,
-            ..Default::default()
-        };
-        let mem = make_mem(0.0, 0.3, 1.0, 0.1, 30 * 86400);
-        assert!(!should_archive_policy(&mem, now, 0.0, &policy));
     }
 }

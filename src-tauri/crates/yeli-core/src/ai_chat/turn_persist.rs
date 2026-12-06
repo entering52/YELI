@@ -495,7 +495,6 @@ pub async fn persist_successful_turn<R: Runtime>(
                                 // 内容类型（situation/fact/preference）入 tags——world_state
                                 // 据 tags='situation' 把进行中的近况钉进「用户近况」
                                 tags: vec![fact.kind.clone()],
-                                is_archived: false,
                                 // R63 抽取的事实标记为 inferred（与 v8 语义回填一致）
                                 base_stability: Some(1.0 + arousal * 2.0),
                                 fatigue_at_write: 0.0,
@@ -525,7 +524,6 @@ pub async fn persist_successful_turn<R: Runtime>(
                                     mem.importance,
                                     mem.created_at,
                                     mem.last_accessed,
-                                    mem.is_archived,
                                 );
                                 // ── v1.6 L1 矛盾检测（同步、零 LLM、只标记不落库）──
                                 // 该行已落库才做检测 → 命中只是"这条新记忆可能与某条旧记忆冲突"，
@@ -784,8 +782,6 @@ pub async fn run_conflict_revision<R: Runtime>(
     let now = crate::runtime::history::now_secs();
     let new_revision = old_revision + 1;
     let conn2 = std::sync::Arc::clone(&conn);
-    // 2026-12-02：归档命中时需要同步 ann 索引（见 immune::apply_revision 文档）；
-    // best-effort 获取——测试/mock 场景未 manage AnimaState 时为 None，DB 侧归档照常生效。
     let ann = app
         .try_state::<crate::anima::commands::AnimaState>()
         .map(|s| s.ann.clone());

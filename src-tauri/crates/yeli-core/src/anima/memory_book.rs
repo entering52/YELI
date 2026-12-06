@@ -520,7 +520,6 @@ pub fn correct(
         last_accessed: now,
         source: "user".into(),
         tags,
-        is_archived: false,
         fact_kind: "reported".into(),
         confidence: 1.0,
         supersedes_id: None, // 由 apply_revision 统一写 supersedes_id / revision
@@ -565,7 +564,6 @@ pub fn correct(
             new_mem.importance,
             new_mem.created_at,
             new_mem.last_accessed,
-            false,
         );
     }
     let revision: i64 = conn

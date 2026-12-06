@@ -2183,18 +2183,6 @@ pub async fn run_chat_stream<R: tauri::Runtime>(
     }
 }
 
-/// 回合级上下文注入（2026-09-17 A2 切缝 / 1b-0：从 `run_chat_stream_inner`（今 `runtime::agent_loop::run_turn_body`） 原地抽出，逐字搬运）。
-///
-/// 覆盖两类「每回合只应发生一次」的注入：
-/// ① **Anima 记忆**：生物节律活动计数（fire-and-forget，不阻塞流）→ 召回 top-3（含归档记忆
-///    降权、v2.0 主体分区 scope fail-closed）→ 回忆即强化（写回 stability + mood log）→
-///    幻觉隔离/痕量过滤（`immune::memory_injectable`）→ 拼入 `system_prompt` → 星图激活扩散事件；
-/// ② **对话压缩段**：`Compactor::build_injection` 拼入 `system_prompt`。
-///
-/// **调用点与顺序完全不变**（仍在 `run_chat_stream_inner`（今 `runtime::agent_loop::run_turn_body`） 内、`send_chat_request` 之前），
-/// 故注入位置、prompt cache 前缀关系、错误传播点都与抽出前一致。
-/// ⚠️ ConfigManager 缺失时仍返回 `Err`（即原地的 early return），调用方以 `?` 传播——
-/// 这是本函数唯一的分支出口；其余路径恒 `Ok(())`。
 pub(crate) async fn prepare_turn_context<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     request: &mut ChatRequest,

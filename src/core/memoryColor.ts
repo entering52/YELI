@@ -73,24 +73,8 @@ export function memoryOrbColor(input: MemoryColorInput): MemoryOrbColor {
   return { hue, sat, light, alpha }
 }
 
-/**
- * 列表 `MemoryOrb` 的左侧边框样式。**归档（潜意识）记忆用虚线**——
- * 用「形状」维度承载归档语义：实线 = 实存的记忆，虚线 = 潜意识里的记忆。
- *
- * 为什么不动 `opacity`：opacity 已被 `retention` 占用为「鲜活度」语义（见 `memoryOrbColor`）。
- * 再叠一层归档系数会让两个语义混在一起——用户无法分辨"这条变淡了"是因为快忘了还是因为已归档。
- * 形状 + 徽章（模板里的 🌙 潜意识）+ 底色三处共同表达，互不干扰（沿用本模块"不丢信息"的多重编码思路）。
- *
- * 为什么放在本模块：`hue/sat/light` 的唯一来源在这里，边框串必须由**同一份** `MemoryOrbColor`
- * 拼出；否则又会出现「颜色来自 A、边框来自 B」的手抄漂移——本模块头注释记的正是这类历史教训
- * （列表与星图曾各抄一份 hue/sat 公式，lightness 差 5 个点，肉眼可辨）。
- *
- * ⚠️ 本函数**不修改** hue/sat/alpha 任何公式，只决定 line-style。规格 v1.3:333
- * 「`render.hue/alpha/sat` 是常量公式，不进配置」的禁改范围不受影响。
- */
-export function memoryOrbBorder(color: MemoryOrbColor, isArchived: boolean): string {
-  const lineStyle = isArchived ? 'dashed' : 'solid'
-  return `4px ${lineStyle} hsl(${color.hue}, ${color.sat}%, ${color.light}%)`
+export function memoryOrbBorder(color: MemoryOrbColor): string {
+  return `4px solid hsl(${color.hue}, ${color.sat}%, ${color.light}%)`
 }
 
 /// 供渲染/命中/涟漪共用的色相锚点（`useStarMap` 涟漪描边按 valence 极性取色，不逐节点算）

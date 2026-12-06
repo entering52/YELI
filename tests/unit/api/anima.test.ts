@@ -15,6 +15,10 @@ import {
   animaRemember,
   animaRecall,
   animaExport,
+  animaOpenEmbeddingDir,
+  animaGetEmbeddingStatus,
+  animaStartReembed,
+  animaSetEmbedder,
   onMemoryRevised,
 } from '@/api/anima'
 import type { MemoryRevisedPayload } from '@/api/anima'
@@ -54,6 +58,34 @@ describe('API: anima', () => {
     const [cmd, args] = mockInvoke.mock.calls[0] as any[]
     expect(cmd).toBe('anima_export')
     expect(args.path).toBe('/tmp/memories.jsonl')
+  })
+
+  it('opens the embedding directory with a no-argument invoke', async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    await expect(animaOpenEmbeddingDir()).resolves.toBeUndefined()
+    expect(mockInvoke.mock.calls).toEqual([['anima_open_embedding_dir']])
+  })
+
+  it('propagates directory opening errors to the caller', async () => {
+    const error = new Error('目录无法打开')
+    mockInvoke.mockRejectedValue(error)
+    await expect(animaOpenEmbeddingDir()).rejects.toBe(error)
+    expect(mockInvoke.mock.calls).toEqual([['anima_open_embedding_dir']])
+  })
+
+  it.each([
+    ['status', animaGetEmbeddingStatus, ['anima_get_embedding_status']],
+    ['start', animaStartReembed, ['anima_start_reembed']],
+    ['set', () => animaSetEmbedder('bge-small-zh', 'abc123'), ['anima_set_embedder', { input: { model: 'bge-small-zh', sha256: 'abc123' } }]],
+  ] as const)('%s preserves the directory and missing-file response fields', async (_name, call, invocation) => {
+    const response = {
+      kind: 'hash', dim: 512, status: 'degraded', degraded: true, reason: '缺少模型文件',
+      pending: 2, processed: 0, model_dir: 'D:/Yeli/models/bge-small-zh',
+      missing_files: ['tokenizer.json', 'model.safetensors'],
+    }
+    mockInvoke.mockResolvedValue(response)
+    await expect(call()).resolves.toBe(response)
+    expect(mockInvoke.mock.calls).toEqual([invocation])
   })
 
   // ── 记忆修订事件（v1.6 四点齐全的第三、四点）────────────────────

@@ -119,9 +119,11 @@ const REGISTERED = {
     offWhy: 'lib.rs:34 明写这条构建是为了隔离 0xC0000139（wiki/12:53、docs/CUA电脑操作接入设计.md 的门禁段都在教人跑它）；但没有任何自动化跑 ⇒ §7.49 实测它今天能编译（`--all-targets` 46s），要不要挂进 CI 属 CI 时长决策。',
   },
   'yeli-core/semantic-embed': {
-    default: false, sites: 4, neg: 1, files: ['src-tauri/crates/yeli-core/src/anima/embedder.rs'],
-    opens: [UNCOVERED],
-    why: 'BgeEmbedder（candle + tokenizers，约 120 行）只在打开这条时才编译，而 CI/本地跑的都是默认特性 ⇒ on 侧没有任何自动化门禁。§7.49 实测了这条今天能编译；要不要在 CI 加 `cargo check --features semantic-embed` 要付 candle 全量编译的时长，属 CI 时长决策，未擅自加。',
+    default: false, sites: 5, neg: 1, files: ['src-tauri/crates/yeli-core/src/anima/commands/tests.rs', 'src-tauri/crates/yeli-core/src/anima/embedder.rs'],
+    opens: [
+      { file: 'src-tauri/Cargo.toml', needle: 'default = ["semantic-embed"]' },
+      { file: 'src-tauri/Cargo.toml', needle: 'semantic-embed = ["yeli-core/semantic-embed"]' },
+    ],
   },
   'yeli-core/test-helpers': {
     // 实测 6 处 `cfg(any(test, feature = "test-helpers"))`；`test_support.rs` 里只提到名字、
@@ -138,9 +140,9 @@ const REGISTERED = {
     ],
   },
   'yeli/semantic-embed': {
-    default: false, sites: 0, neg: 0, files: [],
-    opens: [UNCOVERED],
-    why: '本 crate 一个 cfg 站点都没有，只往 yeli-core 转发 ⇒ 它是"给使用者开的开关"，没人从 app 壳这一侧打开过。',
+    default: true, sites: 0, neg: 0, files: [],
+    opens: [{ file: 'src-tauri/Cargo.toml', needle: 'default = ["semantic-embed"]' }],
+    offWhy: '应用默认编译本地语义嵌入；关闭特性仅供显式轻量构建，仍保留 Hash 降级路径。',
   },
 }
 

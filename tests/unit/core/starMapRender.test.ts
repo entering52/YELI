@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  drawNode,
   drawEdges,
   filterEdgesForLOD,
   createEdgeLodFilter,
@@ -19,9 +20,17 @@ function mockCtx() {
   const strokes: Array<{ style: string; alpha: number; lineWidth: number; count: number }> = []
   let sinceStroke = 0
   const ctx = {
+    fillStyle: '',
     strokeStyle: '',
     globalAlpha: 1,
     lineWidth: 1,
+    arc: vi.fn(),
+    rect: vi.fn(),
+    closePath: vi.fn(),
+    fill: vi.fn(),
+    fillRect: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
     beginPath: vi.fn(() => {
       pending = null
       sinceStroke = 0
@@ -51,7 +60,11 @@ function makeGraph(count: number, strength = 0.7) {
   const edges: GraphEdge[] = []
   const positions = new Float32Array(count * 2)
   for (let i = 0; i < count; i++) {
-    nodes.push({ id: `n${i}` } as GraphNode)
+    nodes.push({
+      id: `n${i}`, content: '记忆', memoryType: 'Episodic',
+      valence: 0.5, arousal: 0.2, importance: 0.5, retention: 0.5,
+      accessCount: 1, createdAt: i, degree: 0, tags: [],
+    } as GraphNode)
     positions[i * 2] = 10 + i * 5
     positions[i * 2 + 1] = 20 + i * 3
   }
@@ -73,6 +86,54 @@ const baseOpts = {
   highlighted: new Set<string>(),
   highlightAlpha: 1,
 }
+
+describe('drawNode 普通节点', () => {
+  it('零留存节点仍按最小半径、原透明度绘制', () => {
+    const { nodes } = makeGraph(1)
+    const { ctx, raw } = mockCtx()
+    nodes[0].retention = 0
+    drawNode(ctx, nodes[0], 10, 20, { colorBlind: false, screenScale: 1 })
+    expect(raw.arc).toHaveBeenCalledWith(10, 20, RADIUS_MIN, 0, Math.PI * 2)
+    expect(raw.fill).toHaveBeenCalledTimes(1)
+    expect(raw.fillStyle).toBe('hsla(50, 42%, 60%, 0.35)')
+    expect(raw.globalAlpha).toBe(1)
+  })
+
+  it.each(['Semantic', 'Procedural', 'Dream'] as const)('%s 保留类型形状', (memoryType) => {
+    const { nodes } = makeGraph(1)
+    const { ctx, raw } = mockCtx()
+    nodes[0].memoryType = memoryType
+    const r = nodeRadius(nodes[0])
+    drawNode(ctx, nodes[0], 10, 20, { colorBlind: false, screenScale: 1 })
+    expect(raw.fill).toHaveBeenCalledTimes(1)
+    expect(raw.arc).not.toHaveBeenCalled()
+    if (memoryType === 'Procedural') {
+      expect(raw.rect).toHaveBeenCalledWith(10 - r * 0.85, 20 - r * 0.85, r * 1.7, r * 1.7)
+    } else {
+      expect(raw.moveTo).toHaveBeenCalledWith(10, 20 - r)
+      expect(raw.lineTo).toHaveBeenCalledTimes(memoryType === 'Semantic' ? 3 : 2)
+      expect(raw.closePath).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('中档 LOD 缩小后画简单圆', () => {
+    const { nodes } = makeGraph(1)
+    const { ctx, raw } = mockCtx()
+    drawNode(ctx, nodes[0], 10, 20, { colorBlind: false, screenScale: 0.5, lod: 1 })
+    expect(raw.arc).toHaveBeenCalledWith(10, 20, nodeRadius(nodes[0]) * 0.5, 0, Math.PI * 2)
+    expect(raw.fill).toHaveBeenCalledTimes(1)
+    expect(raw.fillRect).not.toHaveBeenCalled()
+  })
+
+  it('高档 LOD 缩小后画像素点，色盲配色不丢失', () => {
+    const { nodes } = makeGraph(1)
+    const { ctx, raw } = mockCtx()
+    drawNode(ctx, nodes[0], 10, 20, { colorBlind: true, screenScale: 0.5, lod: 2 })
+    expect(raw.fillRect).toHaveBeenCalledWith(10, 20, 1, 1)
+    expect(raw.beginPath).not.toHaveBeenCalled()
+    expect(raw.fillStyle).toBe('hsla(210, 60%, 80%, 0.675)')
+  })
+})
 
 describe('drawEdges 批量提交', () => {
   it('同强度边合并为单次 stroke（而非每边一次）', () => {
@@ -172,11 +233,57 @@ describe('LOD 裁剪（规格 v1.3）', () => {
 
   it('createEdgeLodFilter：同引用直接命中缓存（结果同一对象）', () => {
     const filter = createEdgeLodFilter()
-    const nodes = Array.from({ length: 10 }, (_, i) => ({ id: `n${i}`, isArchived: false }) as GraphNode)
-    const edges = [{ fromId: 'n0', toId: 'n1', strength: 0.7 } as GraphEdge]
+    const { nodes, edges } = makeGraph(10)
     const r1 = filter(nodes, edges)
     const r2 = filter(nodes, edges)
+    expect(r1).toEqual(edges)
     expect(r2).toBe(r1)
+  })
+
+  it('普通节点的弱边保留并随平移缩放绘制，页外端点仍剔除', () => {
+    const { nodes, edges, positions, index } = makeGraph(3, 0.1)
+    nodes[1].retention = 0
+    const outside = { fromId: 'n2', toId: 'outside', strength: 1 } as GraphEdge
+    const kept = createEdgeLodFilter()(nodes, [...edges, outside])
+    expect(kept).toEqual(edges)
+    const { ctx, segments, strokes } = mockCtx()
+    drawEdges(ctx, kept, index, positions, { ...baseOpts, scale: 2, offsetX: 5, offsetY: 7 })
+    expect(segments).toEqual([[25, 47, 35, 53], [35, 53, 45, 59]])
+    expect(strokes).toHaveLength(1)
+    expect(strokes[0].count).toBe(2)
+  })
+
+  it('节点集合变化时重算，仅保留两端仍可见的边', () => {
+    const { nodes, edges } = makeGraph(3)
+    const filter = createEdgeLodFilter()
+    expect(filter(nodes, edges)).toEqual(edges)
+    expect(filter(nodes.slice(1), edges)).toEqual([edges[1]])
+    expect(filter([], edges)).toEqual([])
+    expect(filter(nodes, edges)).toEqual(edges)
+  })
+
+  it('边集合和 LOD 阈值变化时缓存失效', () => {
+    const { nodes, edges } = makeGraph(3, 0.5)
+    const filter = createEdgeLodFilter()
+    expect(filter(nodes, edges, [10, 20])).toEqual(edges)
+    expect(filter(nodes, edges, [1, 2])).toEqual([])
+    const stronger = edges.map((edge) => ({ ...edge, strength: 0.6 }))
+    expect(filter(nodes, stronger, [1, 2])).toEqual(stronger)
+    expect(filter(nodes, edges, [10, 20])).toEqual(edges)
+  })
+
+  it('中档 LOD 仍按强度保留每节点 top-8', () => {
+    const { nodes } = makeGraph(801)
+    const edges = Array.from({ length: 10 }, (_, i) => ({
+      fromId: 'n0', toId: `n${i + 1}`, strength: 0.45 + i * 0.05,
+    } as GraphEdge))
+    expect(createEdgeLodFilter()(nodes, edges)).toEqual(edges.slice(2).reverse())
+  })
+
+  it('中档 LOD 保留强度下限，剔除更弱边', () => {
+    const { nodes, edges } = makeGraph(3, 0.45)
+    const weak = { fromId: 'n0', toId: 'n2', strength: 0.44 } as GraphEdge
+    expect(createEdgeLodFilter()(nodes, [...edges, weak], [2, 4])).toEqual(edges)
   })
 })
 

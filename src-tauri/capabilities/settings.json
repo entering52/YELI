@@ -65,6 +65,7 @@
     "allow-anima-clear-all",
     "allow-anima-export",
     "allow-anima-get-embedding-status",
+    "allow-anima-open-embedding-dir",
     "allow-anima-start-reembed",
     "allow-anima-stop-reembed",
     "allow-anima-set-embedder",

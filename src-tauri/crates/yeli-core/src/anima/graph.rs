@@ -1,7 +1,7 @@
 //! L3 Agent 核心层 — Anima 记忆星图只读查询（v1.3）
 //! 职责: 联想网络可见化查询（keyset 分页 / focal BFS / 页内边 / 双向度 / 统计）
 //!        + 激活扩散/图变更事件发射
-//! 规则: R4.1.1（禁 embedding 过 IPC，显式 12 列查询）、R4.2.3（serde+ts camelCase 成对）、
+//! 规则: R4.1.1（禁 embedding 过 IPC，显式 14 列查询）、R4.2.3（serde+ts camelCase 成对）、
 //!       R2.5.4（DB 访问 spawn_blocking）、R2.2.3（错误不泄漏，to_payload 复用）、R8.6.4
 
 use serde::{Deserialize, Serialize};
@@ -30,8 +30,6 @@ pub struct GraphQueryRequest {
     pub limit: usize,
     /// 边强度下限（0..=1，默认 0.3）
     pub min_strength: f32,
-    /// 是否包含已归档记忆（默认 false）
-    pub include_archived: bool,
     /// 每节点最多出边数（默认 12）
     pub max_edges_per_node: usize,
 }
@@ -44,14 +42,13 @@ impl Default for GraphQueryRequest {
             cursor: None,
             limit: 500,
             min_strength: 0.3,
-            include_archived: false,
             max_edges_per_node: 12,
         }
     }
 }
 
 /// 星图查询配置 — 读取 `anima.starmap.*`（缺失时用下方默认值，与改造前硬编码值一致）。
-/// 注: `enabled` / `colorBlindSafe` / `showArchived` 是纯前端展示参数，后端无消费点，
+/// 注: `enabled` / `colorBlindSafe` 是纯前端展示参数，后端无消费点，
 /// 故此处不读取（避免硬造读取点）。仅接有后端语义的三个数值键。
 #[derive(Debug, Clone, PartialEq)]
 pub struct StarMapConfig {
@@ -128,7 +125,6 @@ pub struct GraphNode {
     pub access_count: i64,
     #[ts(type = "number")]
     pub created_at: i64,
-    pub is_archived: bool,
     /// 双向度（入+出）
     pub degree: usize,
     pub tags: Vec<String>,
@@ -198,7 +194,7 @@ pub struct GraphChangedPayload {
 /// v1.1 起并入 embedding_model = 当前模型（跨模型比较视为未定义行为）；
 /// v1.6 并入 is_revoked = 0（被遗忘权软撤销记忆不得出现在星图）；
 /// v2.0 将再并入 subject。
-pub fn scope_where(embedding_model: &str, include_archived: bool) -> String {
+pub fn scope_where(embedding_model: &str) -> String {
     // 防御性清洗：model 名以字符串字面量内插进 SQL（当前调用方是封闭枚举
     // EmbedderKind::as_str()，合法值恒安全）；清洗确保未来任何调用方传入用户可控
     // 字符串时也无法用引号/分号/空格逃出字面量（纵深防御）
@@ -206,8 +202,7 @@ pub fn scope_where(embedding_model: &str, include_archived: bool) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
         .collect();
-    let archived = if include_archived { "1" } else { "0" };
-    format!("is_archived = {archived} AND is_revoked = 0 AND embedding_model = '{model}'")
+    format!("is_revoked = 0 AND embedding_model = '{model}'")
 }
 
 // ─────────────────────────── 事件发射辅助 ───────────────────────────
@@ -239,26 +234,25 @@ pub fn emit_graph_changed<R: tauri::Runtime>(app: &AppHandle<R>) {
 
 // ─────────────────────────── 查询实现（同步，供 spawn_blocking） ───────────────────────────
 
-/// SQL-A 列（显式 15 列，⚠️ 不含 embedding — R4.1.1）
+/// SQL-A 列（显式 14 列，不含 embedding — R4.1.1）
 /// 列序：0 id, 1 content, 2 memory_type, 3 valence, 4 arousal, 5 importance,
 ///       6 stability, 7 access_count, 8 created_at, 9 last_accessed,
-///       10 is_archived, 11 tags, 12 fact_kind, 13 confidence, 14 base_stability
-/// ⚠️ `base_stability`（14）是 `soul::retention` 的衰减基准，**必须查**——它可空（v1.5 之前的行），
+///       10 tags, 11 fact_kind, 12 confidence, 13 base_stability
+/// `base_stability`（13）是 `soul::retention` 的衰减基准，必须查——它可空（v1.5 之前的行），
 /// 回退逻辑在 `soul::effective_stability` 内统一处理。
 const NODE_COLS: &str = "id, content, memory_type, valence, arousal, importance, stability,
-    access_count, created_at, last_accessed, is_archived, tags, fact_kind, confidence,
-    base_stability";
+    access_count, created_at, last_accessed, tags, fact_kind, confidence, base_stability";
 
 /// 构造 GraphNode（degree 稍后经 SQL-E 回填；fact_kind/confidence 供详情卡免疫状态展示）
 fn node_from_row(row: &rusqlite::Row, now: i64) -> rusqlite::Result<GraphNode> {
     let stability: f32 = row.get(6)?;
     let importance: f32 = row.get(5)?;
     let last_accessed: i64 = row.get(9)?;
-    let tags_str: String = row.get(11)?;
+    let tags_str: String = row.get(10)?;
     let content: String = row.get(1)?;
     let valence: f32 = row.get(3)?;
     let arousal: f32 = row.get(4)?;
-    let base_stability: Option<f32> = row.get(14)?;
+    let base_stability: Option<f32> = row.get(13)?;
     Ok(GraphNode {
         id: row.get(0)?,
         content: crate::runtime::history::truncate_str(&content, 60),
@@ -277,11 +271,10 @@ fn node_from_row(row: &rusqlite::Row, now: i64) -> rusqlite::Result<GraphNode> {
         ),
         access_count: row.get(7)?,
         created_at: row.get(8)?,
-        is_archived: row.get::<_, i64>(10)? != 0,
         degree: 0,
         tags: serde_json::from_str(&tags_str).unwrap_or_default(),
-        fact_kind: Some(row.get(12)?),
-        confidence: Some(row.get(13)?),
+        fact_kind: Some(row.get(11)?),
+        confidence: Some(row.get(12)?),
     })
 }
 
@@ -324,7 +317,7 @@ fn run_query(
 ) -> Result<GraphPage, rusqlite::Error> {
     let now = crate::runtime::history::now_secs();
     let model = embedder.kind().as_str();
-    let scope = scope_where(model, req.include_archived);
+    let scope = scope_where(model);
     let limit = req.limit.clamp(1, cfg.max_nodes);
     let min_strength = req.min_strength.clamp(0.0, 1.0);
     let max_edges = req.max_edges_per_node.max(1);
@@ -587,10 +580,9 @@ fn run_detail(
 ) -> Result<GraphNode, rusqlite::Error> {
     let now = crate::runtime::history::now_secs();
     let model = embedder.kind().as_str();
-    // 详情需可查任意归档状态（悬停归档节点也应出卡），但软撤销（is_revoked）记忆
-    // 不得出卡（被遗忘权，与 scope_where 语义对齐）
+    let scope = scope_where(model);
     let mut stmt = conn.prepare(&format!(
-        "SELECT {NODE_COLS} FROM anima_memories WHERE id = ?1 AND is_revoked = 0 AND embedding_model = '{model}'"
+        "SELECT {NODE_COLS} FROM anima_memories WHERE id = ?1 AND {scope}"
     ))?;
     let mut rows = stmt.query_map(rusqlite::params![id], |r| node_from_row(r, now))?;
     match rows.next() {
@@ -655,7 +647,7 @@ pub async fn anima_graph_detail<R: tauri::Runtime>(
 mod tests {
     use super::*;
     use crate::anima::db;
-    use crate::anima::embedder::{to_blob, HashEmbedder};
+    use crate::anima::embedder::HashEmbedder;
     use crate::anima::model::{Memory, MemoryType};
 
     fn test_conn() -> rusqlite::Connection {
@@ -670,7 +662,7 @@ mod tests {
         content: &str,
         importance: f32,
         created_at: i64,
-        archived: bool,
+        revoked: bool,
     ) -> Memory {
         Memory {
             id: id.to_string(),
@@ -688,7 +680,6 @@ mod tests {
             last_accessed: created_at,
             source: "test".to_string(),
             tags: Vec::new(),
-            is_archived: archived,
             base_stability: Some(1.0),
             fatigue_at_write: 0.0,
             fact_kind: "experienced".to_string(),
@@ -696,7 +687,7 @@ mod tests {
             provenance: "[]".to_string(),
             supersedes_id: None,
             revision: 1,
-            is_revoked: false,
+            is_revoked: revoked,
             subject: "owner".to_string(),
             relation_id: None,
             expires_at: None,
@@ -704,34 +695,7 @@ mod tests {
     }
 
     fn insert_mem(conn: &rusqlite::Connection, m: &Memory) {
-        // `base_stability` 与 `repository::insert` 同口径落列（缺省回退 `stability`）——
-        // 它是 `soul::retention` 的衰减基准，星图侧的收敛锚必须能覆盖"两者不相等"的行。
-        conn.execute(
-            "INSERT INTO anima_memories (id, content, memory_type, embedding, valence, arousal,
-                stability, importance, access_count, created_at, last_accessed, source,
-                embedding_dim, embedding_model, tags, is_archived, base_stability)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-            rusqlite::params![
-                m.id,
-                m.content,
-                m.memory_type.as_str(),
-                to_blob(&m.embedding),
-                m.valence,
-                m.arousal,
-                m.stability,
-                m.importance,
-                m.access_count,
-                m.created_at,
-                m.last_accessed,
-                m.source,
-                m.embedding_dim as i64,
-                m.embedding_model,
-                serde_json::to_string(&m.tags).unwrap_or_default(),
-                m.is_archived as i64,
-                m.base_stability.unwrap_or(m.stability)
-            ],
-        )
-        .unwrap();
+        crate::anima::repository::insert(conn, m).unwrap();
     }
 
     /// ⭐ **收敛锚（2026-09-23）**：星图保留度与召回保留度必须是**同一个数**。
@@ -850,12 +814,12 @@ mod tests {
     #[test]
     fn test_scope_where_single_source() {
         assert_eq!(
-            scope_where("hash", false),
-            "is_archived = 0 AND is_revoked = 0 AND embedding_model = 'hash'"
+            scope_where("hash"),
+            "is_revoked = 0 AND embedding_model = 'hash'"
         );
         assert_eq!(
-            scope_where("bge-small-zh", true),
-            "is_archived = 1 AND is_revoked = 0 AND embedding_model = 'bge-small-zh'"
+            scope_where("bge-small-zh"),
+            "is_revoked = 0 AND embedding_model = 'bge-small-zh'"
         );
     }
 
@@ -864,7 +828,7 @@ mod tests {
     /// 此测试防未来回归）
     #[test]
     fn test_scope_where_sanitizes_injection_characters() {
-        let s = scope_where("a'b; --", false);
+        let s = scope_where("a'b; --");
         // 引号/分号/空格剥除，连字符保留
         assert!(
             s.ends_with("embedding_model = 'ab--'"),
@@ -1080,52 +1044,56 @@ mod tests {
     }
 
     #[test]
-    fn test_revoked_memory_excluded_from_scope_and_detail() {
+    fn test_graph_only_contains_current_model_unrevoked_rows() {
         let conn = test_conn();
-        let mut revoked = make_mem("r1", "已撤销", 0.9, 1000, false);
-        revoked.is_revoked = true;
-        conn.execute(
-            "INSERT INTO anima_memories (id, content, memory_type, embedding, valence, arousal,
-                stability, importance, access_count, created_at, last_accessed, source,
-                embedding_dim, embedding_model, tags, is_archived, fact_kind, confidence,
-                provenance, supersedes_id, revision, is_revoked, subject, relation_id)
-             VALUES (?1, ?2, 'episodic', ?3, 0.1, 0.3, 1.0, 0.9, 0, 1000, 1000, 'test',
-                 ?4, 'hash', '[]', 0, 'experienced', 0.5, '[]', NULL, 1, 1, 'owner', NULL)",
-            rusqlite::params![
-                revoked.id,
-                revoked.content,
-                crate::anima::embedder::to_blob(&revoked.embedding),
-                revoked.embedding_dim as i64
-            ],
-        )
-        .unwrap();
+        insert_mem(&conn, &make_mem("r1", "已撤销", 0.9, 1000, true));
         insert_mem(&conn, &make_mem("a1", "活跃", 0.8, 2000, false));
+        insert_mem(&conn, &make_mem("a2", "邻居", 0.7, 3000, false));
+        let other = Memory {
+            embedding_model: "bge-small-zh".into(),
+            embedding_dim: 512,
+            embedding: vec![0.5; 512],
+            ..make_mem("b1", "异模型", 1.0, 4000, false)
+        };
+        insert_mem(&conn, &other);
+        for id in ["r1", "a2", "b1"] {
+            insert_edge(&conn, "a1", id, 0.8);
+        }
         let emb = hash_embedder();
-        let page = run_query(
-            &conn,
-            &emb,
-            &GraphQueryRequest::default(),
-            &StarMapConfig::default(),
-        )
-        .unwrap();
-        assert_eq!(page.nodes.len(), 1, "撤销记忆必须被 scope_where 排除");
-        assert_eq!(page.nodes[0].id, "a1");
-        assert!(
-            run_detail(&conn, &emb, "r1").is_err(),
-            "撤销记忆详情必须不可查"
-        );
-    }
-
-    #[test]
-    fn test_archived_excluded_by_default() {
-        let conn = test_conn();
-        insert_mem(&conn, &make_mem("a1", "活跃", 0.8, 1000, false));
-        insert_mem(&conn, &make_mem("a2", "归档", 0.9, 2000, true));
-        let emb = hash_embedder();
-        let req = GraphQueryRequest::default();
-        let p = run_query(&conn, &emb, &req, &StarMapConfig::default()).unwrap();
-        assert_eq!(p.nodes.len(), 1);
-        assert_eq!(p.nodes[0].id, "a1");
-        assert_eq!(p.total_active, 1);
+        let cfg = StarMapConfig::default();
+        for focal_id in [None, Some("a1".into())] {
+            let req = GraphQueryRequest {
+                focal_id,
+                ..Default::default()
+            };
+            let page = run_query(&conn, &emb, &req, &cfg).unwrap();
+            let ids: std::collections::HashSet<_> =
+                page.nodes.iter().map(|n| n.id.as_str()).collect();
+            assert_eq!(page.nodes.len(), 2);
+            assert_eq!(ids, ["a1", "a2"].into_iter().collect());
+            assert_eq!(page.total_active, 2);
+            assert_eq!((page.earliest_created, page.latest_created), (2000, 3000));
+            assert_eq!(page.edges.len(), 1);
+            assert_eq!(
+                (&*page.edges[0].from_id, &*page.edges[0].to_id),
+                ("a1", "a2")
+            );
+        }
+        assert_eq!(run_detail(&conn, &emb, "a1").unwrap().id, "a1");
+        for id in ["r1", "b1"] {
+            assert!(matches!(
+                run_detail(&conn, &emb, id),
+                Err(rusqlite::Error::QueryReturnedNoRows)
+            ));
+            let req = GraphQueryRequest {
+                focal_id: Some(id.into()),
+                ..Default::default()
+            };
+            let page = run_query(&conn, &emb, &req, &cfg).unwrap();
+            assert!(
+                page.nodes.is_empty() && page.edges.is_empty(),
+                "非法焦点不得进入 BFS"
+            );
+        }
     }
 }

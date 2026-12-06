@@ -79,12 +79,12 @@ fn render_line(content: &str, max_chars: usize) -> String {
 
 /// 从库里选出应常驻的置顶条目并渲染（纯读，确定性）。
 ///
-/// 只收：置顶、未撤销、未归档、owner 主体、未过期。读取失败视为「没有」（降级为不注入，绝不阻塞对话）。
+/// 只收：置顶、未撤销、owner 主体、未过期。读取失败视为「没有」（降级为不注入，绝不阻塞对话）。
 pub fn select(conn: &Connection, now: i64) -> Selection {
     let rows: Vec<(String, String)> = (|| -> rusqlite::Result<Vec<(String, String)>> {
         let mut stmt = conn.prepare(
             "SELECT id, content FROM anima_memories
-              WHERE is_pinned = 1 AND is_revoked = 0 AND is_archived = 0
+              WHERE is_pinned = 1 AND is_revoked = 0
                 AND subject = 'owner' AND (expires_at IS NULL OR expires_at > ?1)
               ORDER BY importance DESC, created_at DESC, id ASC",
         )?;
@@ -195,7 +195,6 @@ mod tests {
             last_accessed: created_at,
             source: "test".into(),
             tags: vec![],
-            is_archived: false,
             base_stability: Some(1.0),
             fatigue_at_write: 0.0,
             fact_kind: "experienced".into(),
@@ -240,20 +239,14 @@ mod tests {
     }
 
     #[test]
-    fn excludes_revoked_archived_expired_and_other_subjects() {
+    fn excludes_revoked_expired_and_other_subjects() {
         let conn = test_conn();
         put(&conn, "ok", "名字：小李", 0.9, 100, true);
         put(&conn, "revoked", "已撤销", 0.9, 100, true);
-        put(&conn, "archived", "已归档", 0.9, 100, true);
         put(&conn, "expired", "已过期", 0.9, 100, true);
         put(&conn, "other", "别人的事", 0.9, 100, true);
         conn.execute(
             "UPDATE anima_memories SET is_revoked=1 WHERE id='revoked'",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE anima_memories SET is_archived=1 WHERE id='archived'",
             [],
         )
         .unwrap();

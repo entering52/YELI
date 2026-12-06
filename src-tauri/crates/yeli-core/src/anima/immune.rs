@@ -111,7 +111,7 @@ pub struct ConflictCandidate {
 const CONFIRM_WEIGHT: f32 = 0.3;
 const DISCONFIRM_WEIGHT: f32 = 0.5;
 const SUPERSEDED_DECAY: f32 = 0.3;
-/// 单簇活跃版本上限（超出则归档最旧版）。
+/// 单簇活跃版本上限（超出则撤销最旧版）。
 ///
 /// ⚠️ `docs/记忆系统.md` §16.6 把它写进了参数行（`MAX_ACTIVE_VERSIONS=3`），
 /// 但**附录 C「配置键全表」里没有 `anima.confidence.maxActiveVersions`** —— 文档内部不一致
@@ -368,7 +368,7 @@ pub fn parse_conflict_verdict(raw: &str) -> Option<ConflictVerdict> {
 ///
 /// 三条设计约束（都能在规格里找到出处）：
 /// - **上限 [`MAX_CONFLICT_CANDIDATES`]（200）**：`扩展规格` perf_budget 第 4 条禁止全表扫描；
-///   走 [`crate::anima::repository::load_recent_active_model`]（`is_archived=0 AND is_revoked=0
+///   走 [`crate::anima::repository::load_recent_active_model`]（`is_revoked=0
 ///   AND embedding_model=? ORDER BY last_accessed DESC LIMIT ?`），与既有去重同族谓词。
 /// - **`min_cosine` 由调用点解析**（[`resolve_min_cosine`]）——本函数**不读 ConfigManager**，
 ///   与 `ConfidenceConfig` 的既有约定一致（`immune.rs` 全是纯函数 + 显式配置入参）。
@@ -543,9 +543,6 @@ pub fn is_latest(conn: &Connection, id: &str) -> Result<bool, rusqlite::Error> {
 /// 在 `Ok` 之后发 `EVENT_ANIMA_MEMORY_REVISED`。这是刻意与文档 `:2557` 的
 /// `insert + audit + emit` 描述**不同**的落地方式（见 §16.4 代码段），已在审计文件登记。
 ///
-/// `ann`：归档发生时需要同步的向量索引（见下方 2026-12-02 修复说明）。调用点若没有
-/// `AnimaState.ann`（测试 / mock 场景）传 `None` 即可——DB 侧归档照常生效，只是索引侧
-/// 的候选生成粗过滤会暂时陈旧；权威判定始终在调用侧回查后的 hard filter，不会泄漏。
 pub fn apply_revision(
     conn: &Connection,
     new_id: &str,
@@ -569,63 +566,36 @@ pub fn apply_revision(
         "INSERT INTO anima_audit_log (op, memory_id, detail, ts) VALUES ('revise', ?1, ?2, ?3)",
         rusqlite::params![new_id, format!("supersedes {}", old_id), now],
     )?;
-    // 超出活跃版本上限→归档最旧（⚠️ COUNT 的 `?1` 须复用同一实参，传三个会 `InvalidParameterCount`）
-    // ✅ 2026-12-02 修复「单簇活跃版本上限不可达」（2026-09-22 登记的缺口）：
-    // 旧谓词只覆盖「自己 + 直接父节点 + 与父节点同父的兄弟」，线性版本链上恒等于 2，
-    // `active > 3` 永假。本次把"一簇"的语义定为**整条修订链**——从 `new_id` 顺着
-    // `supersedes_id` 回溯到根（递归 CTE），统计链上仍活跃（未撤销、未归档）的版本数。
-    // 选这个语义而不是"同 subject + 同语义簇"：`supersedes_id` 本身就是一条显式的
-    // 线性链，是数据模型里唯一无歧义的"簇"边界；语义簇需要额外的相似度阈值判定，
-    // 属另一个决策，不在本次修复范围内。
-    let active: i64 = tx.query_row(
-        "WITH RECURSIVE chain(id) AS (
-            SELECT ?1
-            UNION
-            SELECT m.supersedes_id FROM anima_memories m
-            JOIN chain c ON m.id = c.id
-            WHERE m.supersedes_id IS NOT NULL
-         )
-         SELECT COUNT(*) FROM anima_memories
-         WHERE id IN (SELECT id FROM chain) AND is_revoked = 0 AND is_archived = 0",
-        rusqlite::params![new_id],
-        |r| r.get(0),
-    )?;
-    let mut archived_id: Option<String> = None;
-    if active > MAX_ACTIVE_VERSIONS as i64 {
-        // 归档候选同样**限定在同一条链内**（原 SELECT 没有 chain 过滤，是在全表范围
-        // 按 revision 升序找最旧的"任意链上的任意版本"——会误伤与本次修订完全无关的
-        // 其它记忆簇，是与上面"恒为 2"同一处代码里的第二个语义坑，一并修）。
-        let candidate: Option<String> = tx
-            .query_row(
-                "WITH RECURSIVE chain(id) AS (
-                    SELECT ?1
-                    UNION
-                    SELECT m.supersedes_id FROM anima_memories m
-                    JOIN chain c ON m.id = c.id
-                    WHERE m.supersedes_id IS NOT NULL
-                 )
-                 SELECT id FROM anima_memories
-                 WHERE id IN (SELECT id FROM chain) AND is_revoked = 0 AND is_archived = 0
-                 ORDER BY revision ASC LIMIT 1",
-                rusqlite::params![new_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(id) = candidate {
-            tx.execute(
-                "UPDATE anima_memories SET is_archived = 1 WHERE id = ?1",
-                rusqlite::params![id],
-            )?;
-            archived_id = Some(id);
-        }
+    let revoked_ids = {
+        let mut stmt = tx.prepare(
+            "WITH RECURSIVE chain(id) AS (
+                SELECT ?1
+                UNION
+                SELECT m.supersedes_id FROM anima_memories m
+                JOIN chain c ON m.id = c.id
+                WHERE m.supersedes_id IS NOT NULL
+             )
+             SELECT id FROM anima_memories
+             WHERE id IN (SELECT id FROM chain) AND is_revoked = 0
+             ORDER BY revision DESC, created_at DESC, id ASC LIMIT -1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![new_id, MAX_ACTIVE_VERSIONS as i64], |r| {
+            r.get::<_, String>(0)
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for id in &revoked_ids {
+        tx.execute(
+            "UPDATE anima_memories SET is_revoked = 1 WHERE id = ?1",
+            rusqlite::params![id],
+        )?;
     }
     tx.commit()?;
-    // ann 索引同步必须在 commit **之后**：commit 前若 audit 写入失败，整笔事务（含
-    // 上面的归档 UPDATE）都会回滚，提前同步 ann 会导致索引说"已归档"而 DB 说"没有"。
-    // 参照 dreamer 归档路径：DB 已落地后再 `ann.set_archived(id, true)`。
-    if let Some(id) = &archived_id {
-        if let Some(a) = ann {
-            a.write().set_archived(id, true);
+    // 提交后再改索引，避免事务回滚时数据库与候选集分叉。
+    if let Some(ann) = ann {
+        let mut index = ann.write();
+        for id in &revoked_ids {
+            index.remove(id);
         }
     }
     Ok(())
@@ -989,7 +959,7 @@ mod tests {
                 stability REAL NOT NULL DEFAULT 1.0, importance REAL NOT NULL DEFAULT 0.5,
                 access_count INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
                 last_accessed INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'user',
-                tags TEXT NOT NULL DEFAULT '[]', is_archived INTEGER NOT NULL DEFAULT 0,
+                tags TEXT NOT NULL DEFAULT '[]',
                 embedding_dim INTEGER NOT NULL DEFAULT 256, embedding_model TEXT NOT NULL DEFAULT 'hash',
                 base_stability REAL, fatigue_at_write REAL NOT NULL DEFAULT 0.0,
                 fact_kind TEXT NOT NULL DEFAULT 'experienced', confidence REAL NOT NULL DEFAULT 0.5,
@@ -1016,8 +986,8 @@ mod tests {
             conn.execute(
                 "INSERT INTO anima_memories
                     (id, content, memory_type, embedding, valence, arousal, stability, importance,
-                     access_count, created_at, last_accessed, source, tags, is_archived, subject)
-                 VALUES (?1, 'content', 'episodic', x'0000', 0.1, 0.3, 1.0, 0.5, 0, ?2, ?2, 'user', ?3, 0, ?4)",
+                     access_count, created_at, last_accessed, source, tags, subject)
+                 VALUES (?1, 'content', 'episodic', x'0000', 0.1, 0.3, 1.0, 0.5, 0, ?2, ?2, 'user', ?3, ?4)",
                 rusqlite::params![id, created_at, tags, subject],
             )
             .unwrap();
@@ -1204,7 +1174,6 @@ mod tests {
             last_accessed,
             source: "test".into(),
             tags: vec![],
-            is_archived: false,
             base_stability: Some(1.0),
             fatigue_at_write: 0.0,
             fact_kind: "inferred".into(),
@@ -1451,17 +1420,6 @@ mod tests {
         );
     }
 
-    /// **长版本链上 `apply_revision` 不得出错，且必须正确归档最旧版**（覆盖第 3/4 条语句的执行面）。
-    ///
-    /// 为什么加这条：`apply_revision` 的第 3 条语句（COUNT）此前**从未被执行过**
-    /// （零调用方零测试），而它恰恰藏着一个真 bug：`?1` 出现三次、实参传了三个，
-    /// rusqlite 直接报 `InvalidParameterCount(2, 1)`（详见该处注释）。也就是说
-    /// "从未执行的代码"里躺着"一跑就炸"。本用例把 5 代链走通，保证这两条语句
-    /// 在后续改动中仍处于**有测试覆盖**的执行面上。
-    ///
-    /// 2026-12-02 按"一簇=整条修订链"定义语义并修好归档不可达的缺陷后，本用例从
-    /// "只断言不出错"升级为**断言归档结果**：5 代链超过 `MAX_ACTIVE_VERSIONS(3)`，
-    /// 应归档链上 revision 最低的 v1，v2–v5 仍用活跃（不把缺陷重新钉成契约）。
     #[test]
     fn test_apply_revision_long_chain_does_not_error() {
         let conn = setup_conflict_db();
@@ -1502,26 +1460,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(audit, 1);
-        // 链上 5 代 > MAX_ACTIVE_VERSIONS(3)：v1（revision 最低）必须被归档，其余四代仍活跃。
         for i in 1..=5i64 {
-            let archived: i64 = conn
+            let revoked: i64 = conn
                 .query_row(
-                    "SELECT is_archived FROM anima_memories WHERE id = ?1",
+                    "SELECT is_revoked FROM anima_memories WHERE id = ?1",
                     rusqlite::params![format!("v{i}")],
                     |r| r.get(0),
                 )
                 .unwrap();
             assert_eq!(
-                archived,
-                if i == 1 { 1 } else { 0 },
-                "v{i} 的 is_archived 与预期不符"
+                revoked,
+                if i <= 2 { 1 } else { 0 },
+                "v{i} 的撤销状态与预期不符"
             );
         }
     }
 
-    /// **边界：链长正好等于 `MAX_ACTIVE_VERSIONS` 时不归档**（`active > cap`，不是 `>=`）。
+    /// **边界：链长正好等于 `MAX_ACTIVE_VERSIONS` 时不撤销**（`active > cap`，不是 `>=`）。
     #[test]
-    fn test_apply_revision_chain_at_cap_does_not_archive() {
+    fn test_apply_revision_chain_at_cap_does_not_revoke() {
         let conn = setup_conflict_db();
         // v1 ← v2 ← v3（revision 1..3，正好等于 MAX_ACTIVE_VERSIONS）
         for i in 1..=3i64 {
@@ -1544,27 +1501,27 @@ mod tests {
         apply_revision(&conn, "v3", "v2", 2, 999, None).unwrap();
 
         for i in 1..=3i64 {
-            let archived: i64 = conn
+            let revoked: i64 = conn
                 .query_row(
-                    "SELECT is_archived FROM anima_memories WHERE id = ?1",
+                    "SELECT is_revoked FROM anima_memories WHERE id = ?1",
                     rusqlite::params![format!("v{i}")],
                     |r| r.get(0),
                 )
                 .unwrap();
             assert_eq!(
-                archived, 0,
-                "链长={MAX_ACTIVE_VERSIONS} 时不该归档任何版本，v{i} 却被归档了"
+                revoked, 0,
+                "链长={MAX_ACTIVE_VERSIONS} 时不该撤销任何版本，v{i} 却被撤销了"
             );
         }
     }
 
-    /// **归档候选必须限定在同一条修订链内，不得波及其它记忆的版本链**。
+    /// **撤销候选必须限定在同一条修订链内，不得波及其它记忆的版本链**。
     ///
     /// 修复前的 SELECT 没有 chain 过滤，是在全表范围按 revision 升序挑"最旧的任意一行"——
     /// 本用例特意让无关链 B 的首个版本 revision 比链 A 还低，钩住"全表最旧"这条旧语义：
-    /// 若归档仍按全表选，会把 b1 錯 archived 而不是链 A 自己该归档的 a1。
+    /// 若撤销仍按全表选，会把 b1 錯 revoked 而不是链 A 自己该撤销的 a1。
     #[test]
-    fn test_apply_revision_archive_scoped_to_own_chain() {
+    fn test_apply_revision_revoke_scoped_to_own_chain() {
         let conn = setup_conflict_db();
         // 链 A：a1(rev=1) ← a2(rev=2) ← a3(rev=3) ← a4(rev=4)，共 4 代 > cap(3)
         for i in 1..=4i64 {
@@ -1595,31 +1552,31 @@ mod tests {
 
         apply_revision(&conn, "a4", "a3", 3, 999, None).unwrap();
 
-        let archived = |id: &str| -> i64 {
+        let revoked = |id: &str| -> i64 {
             conn.query_row(
-                "SELECT is_archived FROM anima_memories WHERE id = ?1",
+                "SELECT is_revoked FROM anima_memories WHERE id = ?1",
                 rusqlite::params![id],
                 |r| r.get(0),
             )
             .unwrap()
         };
         assert_eq!(
-            archived("a1"),
+            revoked("a1"),
             1,
-            "链 A 四代超过上限，revision 最低的 a1 必须被归档"
+            "链 A 四代超过上限，revision 最低的 a1 必须被撤销"
         );
-        assert_eq!(archived("a2"), 0);
-        assert_eq!(archived("a3"), 0);
-        assert_eq!(archived("a4"), 0);
+        assert_eq!(revoked("a2"), 0);
+        assert_eq!(revoked("a3"), 0);
+        assert_eq!(revoked("a4"), 0);
         assert_eq!(
-            archived("b1"),
+            revoked("b1"),
             0,
-            "b1 revision 全表最低，但不在链 A 内，绝不能被链 A 的修订误归档"
+            "b1 revision 全表最低，但不在链 A 内，绝不能被链 A 的修订误撤销"
         );
-        assert_eq!(archived("b2"), 0);
+        assert_eq!(revoked("b2"), 0);
     }
 
-    /// **链内已撤销（`is_revoked=1`）的版本不计入活跃数，也不会被重复选中归档**。
+    /// **链内已撤销（`is_revoked=1`）的版本不计入活跃数，也不会被重复选中撤销**。
     #[test]
     fn test_apply_revision_excludes_revoked_from_active_count() {
         let conn = setup_conflict_db();
@@ -1644,26 +1601,25 @@ mod tests {
 
         apply_revision(&conn, "v4", "v3", 3, 999, None).unwrap();
 
-        // 活跃只有 v2/v3/v4 三条（v1 已撤销不算），未超过 cap(3)，不触发归档。
+        // 活跃只有 v2/v3/v4 三条（v1 已撤销不算），未超过 cap(3)，不触发撤销。
         for i in 1..=4i64 {
-            let archived: i64 = conn
+            let revoked: i64 = conn
                 .query_row(
-                    "SELECT is_archived FROM anima_memories WHERE id = ?1",
+                    "SELECT is_revoked FROM anima_memories WHERE id = ?1",
                     rusqlite::params![format!("v{i}")],
                     |r| r.get(0),
                 )
                 .unwrap();
             assert_eq!(
-                archived, 0,
-                "已撤销的 v1 不应被计入活跃数，不该触发对 v{i} 的归档"
+                revoked,
+                i64::from(i == 1),
+                "已撤销的 v1 不应被计入活跃数，不该再次撤销 v{i}"
             );
         }
     }
 
-    /// **归档发生时必须同步 ann 索引**：DB 侧 `is_archived=1` 的同一条，
-    /// ann 候选生成（`include_archived=false`）必须跟着排除；未归档的其余版本不受影响。
     #[test]
-    fn test_apply_revision_syncs_ann_index_on_archive() {
+    fn test_apply_revision_syncs_ann_index_on_revoke() {
         let conn = setup_conflict_db();
         let mut mems = Vec::new();
         for i in 1..=4i64 {
@@ -1692,41 +1648,31 @@ mod tests {
                 m.importance,
                 m.created_at,
                 m.last_accessed,
-                false,
             );
         }
         let ann: Arc<RwLock<crate::anima::ann::AnnIndex>> = Arc::new(RwLock::new(idx));
 
         apply_revision(&conn, "v4", "v3", 3, 999, Some(&ann)).unwrap();
 
-        // DB 侧：v1 被归档。
-        let db_archived: i64 = conn
+        // DB 侧：v1 被撤销。
+        let db_revoked: i64 = conn
             .query_row(
-                "SELECT is_archived FROM anima_memories WHERE id = 'v1'",
+                "SELECT is_revoked FROM anima_memories WHERE id = 'v1'",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(db_archived, 1);
+        assert_eq!(db_revoked, 1);
 
         // ann 侧：用 v1 自己的 embedding 查（cosine=1.0，若未被过滤必排第一）。
         let v1_emb = &mems[0].embedding;
         let guard = ann.read();
-        let without_archived = guard.candidate_ids(v1_emb, 4, false);
-        assert!(
-            !without_archived.contains(&"v1".to_string()),
-            "v1 已被 DB 归档，ann 的 include_archived=false 候选里不该再出现它：{without_archived:?}"
-        );
-        let with_archived = guard.candidate_ids(v1_emb, 4, true);
-        assert!(
-            with_archived.contains(&"v1".to_string()),
-            "ann 索引本身仍保留 v1 这一行（归档不移出索引），include_archived=true 应能看到：{with_archived:?}"
-        );
-        // 未归档的 v2 不受影响：两种模式下都能查到。
-        let v2_emb = &mems[1].embedding;
-        assert!(guard
-            .candidate_ids(v2_emb, 4, false)
-            .contains(&"v2".to_string()));
+        let candidates = guard.candidate_ids(v1_emb, 4);
+        assert_eq!(guard.len(), MAX_ACTIVE_VERSIONS as usize);
+        assert!(!candidates.contains(&"v1".to_string()));
+        for id in ["v2", "v3", "v4"] {
+            assert!(candidates.contains(&id.to_string()));
+        }
     }
 
     /// **事务原子性（验收 #7）**：audit 写入失败 → `supersedes_id`/`revision` 必须**未被修改**。

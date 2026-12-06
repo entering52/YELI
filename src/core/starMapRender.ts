@@ -335,7 +335,7 @@ export function createEdgeLodFilter(): (
     }
     const activeSet = new Set<string>()
     for (const n of list) {
-      if (!n.isArchived) activeSet.add(n.id)
+      activeSet.add(n.id)
     }
     const result = filterEdgesForLOD(allEdges, activeSet, lod)
     cache = { src: allEdges, activeRef: list, lod0: lo, lod1: hi, result }

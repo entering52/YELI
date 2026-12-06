@@ -44,9 +44,9 @@ export function useAppInit() {
     } else {
       currentMood.value = (await useRustConfig().get<string>('yeli_current_mood')) ?? '开心'
     }
-    // 记忆计数：Anima 记忆总条数（活跃 + 潜意识），Anima 未就绪时回退聊条数
+    // 记忆计数：Anima 记忆总条数，Anima 未就绪时回退聊条数
     if (anima) {
-      memoryCount.value = anima.active_count + anima.subconscious_count
+      memoryCount.value = anima.active_count
     } else {
       const stats = await getDatabaseStats()
       memoryCount.value = stats.total

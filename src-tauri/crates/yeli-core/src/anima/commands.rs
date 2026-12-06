@@ -199,7 +199,6 @@ pub async fn anima_remember<R: tauri::Runtime>(
             // 三个 `None` 都落到**既有取值**，故存量调用方行为零变化。
             source: input.source.clone().unwrap_or_else(|| "user".into()),
             tags: input.tags.unwrap_or_default(),
-            is_archived: false,
             base_stability: Some(1.0 + arousal * 2.0),
             fatigue_at_write: 0.0,
             fact_kind: input
@@ -284,7 +283,6 @@ pub async fn anima_remember<R: tauri::Runtime>(
                 mem.importance,
                 mem.created_at,
                 mem.last_accessed,
-                mem.is_archived,
             );
 
             // 2026-09-22：联想边阈值走配置覆盖（anima.embedding.threshold_association 由此生效；
@@ -558,7 +556,6 @@ pub async fn anima_stats<R: tauri::Runtime>(app: AppHandle<R>) -> Result<AnimaSt
     let result = tokio::task::spawn_blocking(move || -> Result<AnimaStats, AppError> {
         let guard = conn.lock();
         let active = repository::load_all_active(&guard).map_err(AppError::Db)?;
-        let archived = repository::load_archived(&guard).map_err(AppError::Db)?;
 
         let now = crate::runtime::history::now_secs();
         let avg_retention = if active.is_empty() {
@@ -569,7 +566,6 @@ pub async fn anima_stats<R: tauri::Runtime>(app: AppHandle<R>) -> Result<AnimaSt
 
         Ok(AnimaStats {
             active_count: active.len(),
-            subconscious_count: archived.len(),
             dream_insights: active
                 .iter()
                 .filter(|m| matches!(m.memory_type, MemoryType::Dream))
@@ -669,14 +665,13 @@ pub async fn anima_memory_restore<R: tauri::Runtime>(
         crate::anima::immune::restore_memory(&guard, &id, now)?;
         // v1.7 向量索引同步：恢复（is_revoked=0）的记忆若属于当前模型 → 回填索引
         if let Ok(Some(m)) = repository::load_memory_by_id(&guard, &id) {
-            if !m.is_archived && !m.is_revoked {
+            if !m.is_revoked {
                 ann.write().add(
                     &m.id,
                     &m.embedding,
                     m.importance,
                     m.created_at,
                     m.last_accessed,
-                    m.is_archived,
                 );
             }
         }
@@ -728,7 +723,10 @@ pub fn anima_get_embedding_status<R: tauri::Runtime>(
     app: AppHandle<R>,
 ) -> Result<EmbeddingStatusResponse, ErrorPayload> {
     let state = anima_state(&app)?;
-    let resp = state.embed_status.read().to_response();
+    let resp = state
+        .embed_status
+        .read()
+        .to_response(&resolve_model_dir(&app));
     Ok(resp)
 }
 
@@ -737,6 +735,9 @@ pub async fn anima_start_reembed<R: tauri::Runtime>(
     app: AppHandle<R>,
 ) -> Result<EmbeddingStatusResponse, ErrorPayload> {
     let state = anima_state(&app)?;
+    if state.embed_status.read().degraded {
+        return anima_get_embedding_status(app.clone());
+    }
     let conn = state.conn.clone();
     let embedder = state.embedder.clone();
     let embed_status = state.embed_status.clone();
@@ -748,7 +749,7 @@ pub async fn anima_start_reembed<R: tauri::Runtime>(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed)
         .is_err()
     {
-        return Ok(embed_status.read().to_response());
+        return Ok(embed_status.read().to_response(&resolve_model_dir(&app)));
     }
     reembed_cancel.store(false, Ordering::SeqCst);
     let target = embedder.read().kind().as_str().to_string();
@@ -773,11 +774,11 @@ pub async fn anima_start_reembed<R: tauri::Runtime>(
         embedder,
         embed_status.clone(),
         reembed_running,
-        app,
+        app.clone(),
         reembed_cancel,
         ann,
     );
-    let resp = embed_status.read().to_response();
+    let resp = embed_status.read().to_response(&resolve_model_dir(&app));
     Ok(resp)
 }
 
@@ -805,7 +806,7 @@ pub fn spawn_auto_reembed_if_stale<R: tauri::Runtime>(app: AppHandle<R>) {
             .try_state::<crate::config::ConfigManager<R>>()
             .and_then(|cm| cm.get::<bool>("anima.embedding.autoReembed"))
             .unwrap_or(true);
-        if !auto {
+        if !auto || state.embed_status.read().degraded {
             return;
         }
         let conn = state.conn.clone();
@@ -860,15 +861,7 @@ pub fn spawn_auto_reembed_if_stale<R: tauri::Runtime>(app: AppHandle<R>) {
     });
 }
 
-/// 解析嵌入模型目录 —— **与启动路径同源同缺省**的唯一实现意图。
-///
-/// 来源与缺省都照抄 `lib.rs` setup 的启动解析：读 `anima.embedding.modelDir`；
-/// 空串/缺失 → `<appData>/models`。启动路径与运行时切换**必须**用同一个来源，
-/// 否则「切模型时解析用的目录」与「重启后用的目录」会分叉。
-///
-/// 2026-09-23 D21/A-13：此前 `anima_set_embedder` 硬传 `Path::new("")` 解析、并把该键
-/// **持久化成 `""`**（清空用户已配的值）——本函数就是那次修复的落点。
-fn resolve_model_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> std::path::PathBuf {
+pub fn resolve_model_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> std::path::PathBuf {
     let configured = app
         .try_state::<crate::config::ConfigManager<R>>()
         .and_then(|cm| cm.get::<String>("anima.embedding.modelDir"));
@@ -877,7 +870,7 @@ fn resolve_model_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> std::path::PathBu
         _ => app
             .path()
             .app_data_dir()
-            .map(|p| p.join("models"))
+            .map(|p| p.join("embeddings").join("bge-small-zh"))
             .unwrap_or_default(),
     }
 }
@@ -888,12 +881,13 @@ pub async fn anima_set_embedder<R: tauri::Runtime>(
     input: SetEmbedderInput,
 ) -> Result<EmbeddingStatusResponse, ErrorPayload> {
     let state = anima_state(&app)?;
+    if state.reembed_running.load(Ordering::SeqCst) {
+        return Err(to_payload(AppError::Internal(
+            "请先停止重嵌入再切换模型".into(),
+        )));
+    }
     let kind = EmbedderKind::parse_kind(&input.model);
     let sha256 = input.sha256.clone();
-    // A-13（2026-09-23）：目录**与启动路径同源**解析（`anima.embedding.modelDir`，
-    // 缺省 `<appData>/models`），**同一个值**既用于 resolve_embedder 又用于持久化 ——
-    // 修复前此处硬传空串并把该键写成 `""`（清空用户已配的非空值）。
-    // 今天行为中性：`semantic-embed` feature 全仓未启用 ⇒ 传什么目录都降级 Hash。
     let model_dir = resolve_model_dir(&app);
     let model_dir_str = model_dir.to_string_lossy().to_string();
     // R2.5.4: resolve_embedder 做文件 I/O（sha256 校验 + 模型加载），必须离 IPC 线程（R1 P2-4）
@@ -941,7 +935,15 @@ pub async fn anima_set_embedder<R: tauri::Runtime>(
             .write()
             .mark_model_changed(emb.kind().as_str(), emb.dimension());
     }
-    let resp = state.embed_status.read().to_response();
+    let payload = state.embed_status.read().to_payload();
+    let _ = app.emit(EVENT_ANIMA_EMBEDDER_STATUS, payload);
+    if !state.embed_status.read().degraded {
+        return anima_start_reembed(app.clone()).await;
+    }
+    let resp = state
+        .embed_status
+        .read()
+        .to_response(&resolve_model_dir(&app));
     Ok(resp)
 }
 
@@ -1053,7 +1055,10 @@ pub fn spawn_reembed<R: tauri::Runtime>(
                     repository::update_embedding(&guard, &id_owned, &new_emb, dim, &model)
                         .map_err(|e| e.to_string())?;
                     // v1.7 向量索引同步：重嵌入完成的行回填当前模型索引（模型不符由 upsert 内部跳过）
-                    if let Ok(Some(m)) = repository::load_memory_by_id(&guard, &id_owned) {
+                    if let Some(m) = repository::load_memory_by_id(&guard, &id_owned)
+                        .map_err(|e| e.to_string())?
+                        .filter(|m| !m.is_revoked)
+                    {
                         ann.write().upsert(crate::anima::ann::UpsertRow {
                             id: &id_owned,
                             emb: &m.embedding,
@@ -1062,7 +1067,6 @@ pub fn spawn_reembed<R: tauri::Runtime>(
                             importance: m.importance,
                             created_at: m.created_at,
                             last_accessed: m.last_accessed,
-                            is_archived: m.is_archived,
                         });
                     }
                     Ok(())
@@ -1100,404 +1104,21 @@ pub fn spawn_reembed<R: tauri::Runtime>(
             let _ = app.emit(EVENT_ANIMA_REEMBED_PROGRESS, progress);
             tokio::time::sleep(std::time::Duration::from_millis(re_cfg.interval_ms)).await;
         }
+        if cancel.load(Ordering::SeqCst) {
+            let payload = {
+                let mut st = embed_status.write();
+                st.status = if st.degraded {
+                    EmbedderStatusKind::Degraded
+                } else {
+                    EmbedderStatusKind::Ready
+                };
+                st.to_payload()
+            };
+            let _ = app.emit(EVENT_ANIMA_EMBEDDER_STATUS, payload);
+        }
         reembed_running.store(false, Ordering::SeqCst);
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::anima::embedder::HashEmbedder;
-    // 生产代码的召回已收敛到 retrieval 入口，但本模块测试仍直接调 recall::recall 做排序断言
-    use crate::anima::recall;
-    use rusqlite::Connection;
-
-    type MockRuntime = tauri::test::MockRuntime;
-
-    /// 可测命令函数的 mock app：store 插件 + `ConfigManager` + `AnimaState`。
-    /// 与 `tts.rs::mock_app` 同构（唯一 identifier 隔离 = 各测试独占 app_data 目录；
-    /// store 文件访问用 `config::test_store_lock()` 串行化——Windows 上有瞬时锁）。
-    fn mock_app() -> (
-        tauri::App<MockRuntime>,
-        AppHandle<MockRuntime>,
-        crate::config::TestStoreGuard,
-    ) {
-        let _store_lock = crate::config::test_store_lock();
-        let app = tauri::test::mock_builder()
-            .plugin(tauri_plugin_store::Builder::new().build())
-            .build(crate::test_support::isolated_mock_context())
-            .expect("mock app build failed");
-        let handle = app.handle().clone();
-        handle.manage(
-            crate::config::ConfigManager::from_app(&handle)
-                .expect("ConfigManager::from_app under mock runtime"),
-        );
-        handle.manage(build_test_state());
-        (app, handle, _store_lock)
-    }
-
-    #[test]
-    fn test_reembed_config_default_equals_legacy_const() {
-        // 回归锚：默认值必须与改造前硬编码常量逐位相等（64 / 50）
-        let c = ReembedConfig::default();
-        assert_eq!(c.batch, 64);
-        assert_eq!(c.interval_ms, 50);
-    }
-
-    fn build_test_state() -> AnimaState {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;",
-        )
-        .unwrap();
-        crate::anima::db::init_tables(&conn).unwrap();
-        let resolved = ResolvedEmbedder {
-            kind: EmbedderKind::Hash,
-            inner: Arc::new(HashEmbedder),
-            degraded: false,
-            reason: None,
-        };
-        AnimaState {
-            conn: Arc::new(Mutex::new(conn)),
-            embedder: Arc::new(RwLock::new(resolved.clone())),
-            mood: Arc::new(MoodState::new()),
-            anima_running: Arc::new(AtomicBool::new(false)),
-            mood_loop_active: Arc::new(AtomicBool::new(false)),
-            reembed_running: Arc::new(AtomicBool::new(false)),
-            reembed_cancel: Arc::new(AtomicBool::new(false)),
-            embed_status: Arc::new(RwLock::new(embedding_status_from(&resolved))),
-            ann: Arc::new(RwLock::new(ann::AnnIndex::new("hash", 256))),
-        }
-    }
-
-    fn embed_and_insert(
-        conn: &Mutex<Connection>,
-        embedder: &dyn Embedder,
-        mood: &MoodState,
-        content: &str,
-        importance: f32,
-        tags: Vec<String>,
-    ) -> Memory {
-        let now = crate::runtime::history::now_secs();
-        let (auto_v, auto_a) = soul::estimate_emotion(content);
-        let embedding = embedder.embed(content);
-
-        let mem = Memory {
-            id: uuid::Uuid::new_v4().to_string(),
-            embedding,
-            content: content.to_string(),
-            memory_type: MemoryType::Episodic,
-            embedding_dim: embedder.dimension(),
-            embedding_model: embedder.kind().as_str().into(),
-            valence: auto_v,
-            arousal: auto_a,
-            stability: 1.0 + auto_a * 2.0,
-            importance,
-            access_count: 0,
-            created_at: now,
-            last_accessed: now,
-            source: "user".into(),
-            tags,
-            is_archived: false,
-            base_stability: Some(1.0 + auto_a * 2.0),
-            fatigue_at_write: 0.0,
-            fact_kind: "experienced".into(),
-            confidence: 0.5,
-            provenance: "[]".into(),
-            supersedes_id: None,
-            revision: 1,
-            is_revoked: false,
-            subject: "owner".into(),
-            relation_id: None,
-            expires_at: None,
-        };
-
-        let guard = conn.lock();
-        repository::insert(&guard, &mem).unwrap();
-        if let Ok(all) = repository::load_all_active_model(&guard, &mem.embedding_model) {
-            repository::create_associations(
-                &guard,
-                &mem.id,
-                &mem.embedding,
-                &mem.embedding_model,
-                &all,
-                &crate::anima::embedder::ThresholdOverrides::default(),
-            );
-        }
-        let log_entry = mood.perturb(mem.valence, mem.arousal);
-        if let Err(e) = repository::insert_mood_log(&guard, &log_entry) {
-            tracing::warn!("insert_mood_log 没落库（心情日志缺失）：{e}");
-        }
-        drop(guard);
-
-        mem
-    }
-
-    fn recall_from(
-        conn: &Mutex<Connection>,
-        embedder: &dyn Embedder,
-        mood: &MoodState,
-        query: &str,
-        top_k: usize,
-    ) -> Vec<RecalledMemory> {
-        let q_emb = embedder.embed(query);
-        let current_mood = mood.current();
-        let guard = conn.lock();
-        let mut memories = repository::load_all_active(&guard).unwrap();
-        recall::scope_to_subject(&mut memories, "owner");
-        // 本测试回放的是既有的五维排序语义：传 1.0（=关断旧版降权）以保持
-        // 与改动前逐位等价——`superseded_decay` 的行为见 `recall.rs` 的单测。
-        let results = recall::recall(
-            &mut memories,
-            &q_emb,
-            current_mood,
-            top_k,
-            "owner",
-            1.0,
-            1.0,
-        );
-        for r in &results {
-            if let Err(e) = repository::update_after_recall(&guard, &r.memory) {
-                tracing::warn!("update_after_recall 没落库（召回后的降权丢失）：{e}");
-            }
-            let log_entry = mood.perturb(r.memory.valence * 0.5, r.memory.arousal * 0.3);
-            if let Err(e) = repository::insert_mood_log(&guard, &log_entry) {
-                tracing::warn!("insert_mood_log 没落库（召回时的心情日志缺失）：{e}");
-            }
-        }
-        results
-    }
-
-    fn get_stats(conn: &Mutex<Connection>, mood: &MoodState) -> AnimaStats {
-        let guard = conn.lock();
-        let active = repository::load_all_active(&guard).unwrap();
-        let archived = repository::load_archived(&guard).unwrap();
-        AnimaStats {
-            active_count: active.len(),
-            subconscious_count: archived.len(),
-            dream_insights: active
-                .iter()
-                .filter(|m| matches!(m.memory_type, MemoryType::Dream))
-                .count(),
-            avg_retention: 0.0,
-            mood: mood.current(),
-        }
-    }
-
-    // ── Tests ────────────────────────────────────────────────────
-
-    #[test]
-    fn test_remember_and_recall_roundtrip() {
-        let state = build_test_state();
-
-        let memory = embed_and_insert(
-            &state.conn,
-            &*state.embedder.read(),
-            &state.mood,
-            "用户最喜欢的编程语言是 Rust",
-            0.9,
-            vec!["编程".to_string(), "偏好".to_string()],
-        );
-
-        assert_eq!(memory.content, "用户最喜欢的编程语言是 Rust");
-        assert!(!memory.id.is_empty());
-        assert_eq!(memory.tags, vec!["编程", "偏好"]);
-        assert!((memory.importance - 0.9).abs() < f32::EPSILON);
-
-        let results = recall_from(
-            &state.conn,
-            &*state.embedder.read(),
-            &state.mood,
-            "编程语言",
-            5,
-        );
-
-        assert!(!results.is_empty());
-        assert_eq!(results[0].memory.content, "用户最喜欢的编程语言是 Rust");
-    }
-
-    #[test]
-    fn test_stats_reflects_new_memory() {
-        let state = build_test_state();
-
-        let stats0 = get_stats(&state.conn, &state.mood);
-        assert_eq!(stats0.active_count, 0);
-
-        embed_and_insert(
-            &state.conn,
-            &*state.embedder.read(),
-            &state.mood,
-            "测试记忆",
-            0.5,
-            vec![],
-        );
-
-        let stats1 = get_stats(&state.conn, &state.mood);
-        assert_eq!(stats1.active_count, 1);
-    }
-
-    #[test]
-    fn test_delete_memory_removes_it() {
-        let state = build_test_state();
-
-        let mem = embed_and_insert(
-            &state.conn,
-            &*state.embedder.read(),
-            &state.mood,
-            "待删除的记忆",
-            0.5,
-            vec![],
-        );
-
-        let recall1 = recall_from(
-            &state.conn,
-            &*state.embedder.read(),
-            &state.mood,
-            "待删除",
-            5,
-        );
-        assert_eq!(recall1.len(), 1);
-
-        let guard = state.conn.lock();
-        repository::delete_memory(&guard, &mem.id).unwrap();
-        drop(guard);
-
-        let recall2 = recall_from(
-            &state.conn,
-            &*state.embedder.read(),
-            &state.mood,
-            "待删除",
-            5,
-        );
-        assert_eq!(recall2.len(), 0);
-    }
-
-    #[test]
-    fn test_clear_all_removes_everything() {
-        let state = build_test_state();
-
-        for i in 0..3 {
-            embed_and_insert(
-                &state.conn,
-                &*state.embedder.read(),
-                &state.mood,
-                &format!("记忆{}", i + 1),
-                0.5,
-                vec![],
-            );
-        }
-
-        let stats = get_stats(&state.conn, &state.mood);
-        assert_eq!(stats.active_count, 3);
-
-        let guard = state.conn.lock();
-        repository::clear_all(&guard).unwrap();
-        drop(guard);
-
-        let stats_after = get_stats(&state.conn, &state.mood);
-        assert_eq!(stats_after.active_count, 0);
-    }
-
-    #[test]
-    fn test_reflect_on_empty_db() {
-        let state = build_test_state();
-
-        let guard = state.conn.lock();
-        let all = repository::load_all_active(&guard).unwrap();
-        assert!(all.is_empty());
-        // Same condition as anima_reflect: empty DB → "白纸" message
-        let message = "我还没有任何记忆，我是一张白纸。";
-        assert!(message.contains("白纸") || message.contains("没有"));
-        drop(guard);
-    }
-
-    #[test]
-    fn test_get_mood_returns_valid_state() {
-        let state = build_test_state();
-
-        let m = state.mood.current();
-        assert!(m.valence >= -1.0 && m.valence <= 1.0);
-        assert!(m.arousal >= -1.0 && m.arousal <= 1.0);
-        assert!(!m.describe().is_empty());
-    }
-
-    // ── D21/A-13：anima_set_embedder 的配置破坏（modelDir 被清空）──
-
-    /// **回归锚（D21/A-13）**：切换嵌入器**不得**把用户已配的
-    /// `anima.embedding.modelDir` 清成空串。
-    ///
-    /// 修复前：`resolve_embedder(kind, Path::new(""), ..)` + `cm.set("anima.embedding.modelDir", "")`
-    /// ⇒ 一次切换就抹掉用户配置，且"切换时解析用的目录"与"重启后启动路径用的目录"分叉。
-    ///
-    /// 注意本锚断言的是**配置值**而不是嵌入结果：`semantic-embed` feature 全仓未启用
-    /// ⇒ 无论目录传什么 `resolve_embedder` 都降级 Hash，目录**在今天是不可观测的**
-    /// （这也是该破坏能长期潜伏的原因）。配置不被清空 = 唯一可断言的契约面。
-    ///
-    /// 变异验证：把 `resolve_model_dir` 的读配置分支去掉（即回到硬传 `Path::new("")`
-    /// 并 `set(modelDir, "")`）→ 本测试必红。
-    #[tokio::test]
-    async fn test_set_embedder_does_not_clear_model_dir() {
-        let (_app, handle, _store_lock) = mock_app();
-        const PRESET: &str = "D:/preset/embedding-models";
-        {
-            let cm = handle.state::<crate::config::ConfigManager<MockRuntime>>();
-            cm.set("anima.embedding.modelDir", PRESET)
-                .expect("preset modelDir");
-        }
-
-        anima_set_embedder::<MockRuntime>(
-            handle.clone(),
-            SetEmbedderInput {
-                model: "hash".into(),
-                sha256: String::new(),
-            },
-        )
-        .await
-        .expect("anima_set_embedder 应成功（Hash 分支无文件 I/O）");
-
-        let cm = handle.state::<crate::config::ConfigManager<MockRuntime>>();
-        let after: Option<String> = cm.get("anima.embedding.modelDir");
-        assert_eq!(
-            after.as_deref(),
-            Some(PRESET),
-            "切换嵌入器后 modelDir 必须**原样保留**（修复前被持久化成 \"\" 清空用户配置）"
-        );
-        // 解析侧与持久化侧同源：写回的值 == 读到的值
-        assert_eq!(
-            resolve_model_dir(&handle),
-            std::path::PathBuf::from(PRESET),
-            "解析用的目录必须与持久化的值同源（都来自 anima.embedding.modelDir）"
-        );
-    }
-
-    /// **缺省来源锚（D21/A-13）**：`modelDir` 未配置（或为空串）时，解析结果必须与
-    /// 启动路径（`lib.rs` setup）的缺省一致 = `<appData>/models`，并把它写回配置——
-    /// 这样"运行时切换"与"重启后启动"永远落在同一个目录。
-    #[tokio::test]
-    async fn test_set_embedder_defaults_model_dir_like_startup() {
-        let (_app, handle, _store_lock) = mock_app();
-        let expected = handle
-            .path()
-            .app_data_dir()
-            .expect("mock app_data_dir")
-            .join("models");
-
-        anima_set_embedder::<MockRuntime>(
-            handle.clone(),
-            SetEmbedderInput {
-                model: "hash".into(),
-                sha256: String::new(),
-            },
-        )
-        .await
-        .expect("anima_set_embedder 应成功");
-
-        let cm = handle.state::<crate::config::ConfigManager<MockRuntime>>();
-        let after: Option<String> = cm.get("anima.embedding.modelDir");
-        assert_eq!(
-            after.as_deref(),
-            expected.to_str(),
-            "未配置时解析/写回的都必须是启动路径的缺省 <appData>/models"
-        );
-    }
-}
+mod tests;

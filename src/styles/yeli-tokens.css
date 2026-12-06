@@ -374,7 +374,6 @@
   --starmap-node-pos: #ffb4ab;
   --starmap-node-neg: #aac7ff;
   --starmap-edge: rgba(200, 198, 199, 0.18);
-  --starmap-archived: rgba(200, 198, 199, 0.28);
   --starmap-ripple: rgba(255, 180, 171, 0.85);
   --starmap-focus: rgba(240, 241, 241, 0.90);
 
@@ -650,7 +649,6 @@
   --starmap-node-pos: #ba1a1a;
   --starmap-node-neg: #0061a4;
   --starmap-edge: rgba(26, 28, 28, 0.18);
-  --starmap-archived: rgba(26, 28, 28, 0.28);
   --starmap-ripple: rgba(186, 26, 26, 0.85);
   --starmap-focus: rgba(26, 28, 28, 0.90);
 

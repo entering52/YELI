@@ -11,17 +11,10 @@
 //! 本模块把这段收敛为唯一入口（不变式 R-1 / R-2 / R-3）：
 //! - **R-1** 调用方只能传参数，不得自行拼候选集或补副作用；
 //! - **R-2** 顺序固定：候选（求覆盖）→ 硬过滤 → 类型收窄 → 打分+MMR，不随调用方变化；
-//! - **R-3** 副作用由入口统一执行，需差异时必须是**显式参数**（如 `include_archived`）。
+//! - **R-3** 副作用由入口统一执行，不随调用方变化。
 //!
-//! 批次进度（详见 docs/记忆召回路径统一设计.md §0.1）：
-//! - **批 1（已完成）结构重构**：三条调用方的候选集/硬过滤/副作用全部收敛到本模块，
-//!   参数化后行为与修复前逐位等价。
-//! - **批 2（已完成）候选来源统一**：三路都走 `AnnIndex` 的四路并集
-//!   （余弦 / 重要性 / 近因 / 新近），删除"按 `last_accessed` 窗口取候选"的过渡策略——
-//!   修复冷记忆沉底（rich-get-richer）。同时让 ann 索引覆盖归档行。
-//! - **批 3（已完成）归档语义统一**：三路 `include_archived = true`——归档（潜意识）记忆
-//!   对所有入口可见，唯一差异是打分阶段的**降权**（stability ×0.3 / importance ×0.5）
-//!   与**不产生副作用**（不强化持久化、不回写索引、不建联想边、不记 mood）。
+//! 三路都走 `AnnIndex` 的四路并集（余弦 / 重要性 / 近因 / 新近），
+//! 避免只按 `last_accessed` 窗口取候选导致冷记忆沉底（rich-get-richer）。
 
 use std::sync::Arc;
 
@@ -73,8 +66,6 @@ pub struct RecallQuery {
     /// 记忆主体作用域。空串按 `"owner"`（本地 UI 缺省）。
     pub subject: String,
     pub top_k: usize,
-    /// 归档（潜意识）记忆是否参与召回；参与时施加降权惩罚（见 `apply_archive_penalty`）。
-    pub include_archived: bool,
     /// 可选类型收窄（"episodic"/"semantic"/"procedural"/"dream"）；`None`/空串 = 不过滤。
     pub memory_type: Option<String>,
     pub source: RecallSource,
@@ -120,7 +111,7 @@ pub const TURN_AUTO_TIMEOUT_MS: u64 = 3000;
 
 /// 召回配置 —— 读取 `anima.recall.*` 键（缺失时用下方默认值，与 `RhythmConfig` 同模式）。
 ///
-/// **只覆盖「调用方参数」**：top_k / 归档开关 / 时间预算。
+/// **只覆盖「调用方参数」**：top_k / 时间预算。
 /// 召回算法常量（五维权重、MMR λ、候选池倍数、`relevance > 0.05` 门槛）**刻意不进配置**——
 /// 它们是排序语义的一部分，改它们等于改算法，应走设计评审而不是运行时配置。
 ///
@@ -136,8 +127,6 @@ pub struct RecallConfig {
     /// `anima.recall.toolMaxTopK` —— **三路统一**的单次召回条数上限
     /// （UI / 回合自动 / `memory` 工具；A-11 起不再只作用于工具路）
     pub tool_max_top_k: usize,
-    /// `anima.recall.includeArchived` —— 归档（潜意识）记忆是否参与召回
-    pub include_archived: bool,
     /// `anima.recall.turnTimeoutMs` —— 回合自动召回的时间预算（毫秒）
     pub turn_timeout_ms: u64,
 }
@@ -148,8 +137,6 @@ impl Default for RecallConfig {
             ui_top_k: UI_DEFAULT_TOP_K,
             turn_top_k: TURN_AUTO_TOP_K,
             tool_max_top_k: TOOL_MAX_TOP_K,
-            // 2026-09-23 批 3 拍板：归档三路统一参与（潜意识可被打捞）
-            include_archived: true,
             turn_timeout_ms: TURN_AUTO_TIMEOUT_MS,
         }
     }
@@ -174,9 +161,6 @@ impl RecallConfig {
                 .get::<usize>("anima.recall.turnTopK")
                 .unwrap_or(d.turn_top_k),
             tool_max_top_k: raw_tool_max_top_k.clamp(1, TOOL_MAX_TOP_K_HARD_LIMIT),
-            include_archived: cm
-                .get::<bool>("anima.recall.includeArchived")
-                .unwrap_or(d.include_archived),
             turn_timeout_ms: cm
                 .get::<u64>("anima.recall.turnTimeoutMs")
                 .unwrap_or(d.turn_timeout_ms),
@@ -230,11 +214,6 @@ impl RecallQuery {
     // `test_query_constructors_keep_differences_explicit` 会拦住任何未声明的偏差。
 
     /// 界面主动查询（`anima_recall` 命令）。
-    ///
-    /// ⚠️ 消费方提示（2026-09-23 批 3 起 `include_archived = true`）：本命令被三处前端调用——
-    /// `SettingsView` 记忆搜索、`useAnima`、以及 `core/character/drift.ts` 的「近义经历」
-    /// 检索（性格漂移种子）。归档参与意味着**潜意识记忆可能出现在搜索结果与漂移种子里**，
-    /// 这是"归档可被打捞"语义的自然延伸（潜意识本就该影响人格），但属显式行为变化。
     pub fn for_ui_command(
         text: String,
         subject: String,
@@ -263,13 +242,12 @@ impl RecallQuery {
             // `.min(cfg.top_k_ceiling())` —— 配置值本身再被**不可配置的硬上限**
             // （`TOOL_MAX_TOP_K_HARD_LIMIT`）截断，否则把该键写成极大值即可让统一上限失效。
             top_k: top_k.unwrap_or(cfg.ui_top_k).min(cfg.top_k_ceiling()),
-            include_archived: cfg.include_archived,
             memory_type,
             source: RecallSource::UiCommand,
         }
     }
 
-    /// 回合启动自动召回：top_k=3、含归档（潜意识可被打捞）。
+    /// 回合启动自动召回：缺省 top_k=3。
     ///
     /// `cfg.turn_top_k`（`anima.recall.turnTopK`）同样来自配置文件 ⇒ 同样夹取。
     /// 三路共用同一上限是刻意的：有了统一上限后，「某条路径能返回多少条」不再
@@ -280,13 +258,12 @@ impl RecallQuery {
             text,
             subject,
             top_k: cfg.turn_top_k.min(cfg.top_k_ceiling()),
-            include_archived: cfg.include_archived,
             memory_type: None,
             source: RecallSource::TurnAuto,
         }
     }
 
-    /// `memory` 工具（LLM 主动回忆）：归档语义与 UI / 回合路径一致（三路均参与）。
+    /// `memory` 工具（LLM 主动回忆）。
     pub fn for_agent_tool(
         text: String,
         subject: String,
@@ -300,7 +277,6 @@ impl RecallQuery {
             // （同一条上限自 2026-09-23 D-A11 起也作用于 UI / 回合自动两路——见
             // `for_ui_command` 的注释；这是本模块**唯一**的条数上限，刻意不新增键）
             top_k: limit.unwrap_or(TOOL_DEFAULT_TOP_K).min(cfg.top_k_ceiling()),
-            include_archived: cfg.include_archived,
             memory_type: None,
             source: RecallSource::AgentTool,
         }
@@ -341,37 +317,22 @@ pub struct RecallCtx {
     pub ann: Arc<RwLock<ann::AnnIndex>>,
 }
 
-/// 归档（潜意识）记忆的内存降权。
-///
-/// ⚠️ 必须同时压低 `base_stability`：`soul::retention` 以 `base_stability` 为基准计算
-/// （`unwrap_or(stability)`），只改 `stability` 对排序**不生效**——`stream.rs` 曾踩过这个坑。
-fn apply_archive_penalty(m: &mut Memory) {
-    let base = m.base_stability.unwrap_or(m.stability);
-    m.stability *= 0.3;
-    m.base_stability = Some(base * 0.3);
-    m.importance *= 0.5;
-}
-
 /// ann 不可用时的回退装载（重建失败 / 候选回查失败）。
-///
-/// 加载当前模型的**全部未撤销行（含归档）**——与 ann 索引的范围保持一致，
-/// 归档是否放行交给紧随其后的 hard filter（`q.include_archived`）决定。
-/// 若此处只加载活跃行，`include_archived = true` 的调用方会在降级时静默丢失归档召回。
+/// 加载当前模型的全部未撤销行，与 ann 索引的范围保持一致。
 fn load_fallback(conn: &Connection, model: &str) -> Result<Vec<Memory>, String> {
-    repository::load_all_model_unrevoked(conn, model).map_err(|e| e.to_string())
+    repository::load_all_active_model(conn, model).map_err(|e| e.to_string())
 }
 
 /// **唯一召回升堂**。调用方负责并发包装（`spawn_blocking` / 超时），本函数是同步的。
 ///
 /// 内部顺序（R-2，固定）：
 /// 1. 查询侧嵌入（`embed_query`，BGE 指令前缀由 trait 默认方法注入）
-/// 2. 候选集生成（按 `candidate_policy`）
-/// 3. 硬过滤：revoked / 模型 / 维度 / 归档
-/// 4. 归档降权（`include_archived` 时）
-/// 5. 主体分区 scope（fail-closed）
-/// 6. 类型收窄
-/// 7. 五维打分 + MMR（`recall::recall`，算法不动）
-/// 8. 副作用：reinforce 持久化 → ann 回写 → mood 批量落一条 → 联想边
+/// 2. 候选集生成（ann 四路并集，失败回退全量加载）
+/// 3. 硬过滤：revoked / 模型 / 维度 / TTL
+/// 4. 主体分区 scope（fail-closed）
+/// 5. 类型收窄
+/// 6. 五维打分 + MMR（`recall::recall`，算法不动）
+/// 7. 副作用：reinforce 持久化 → ann 回写 → mood 批量落一条 → 联想边
 pub fn retrieve<R: tauri::Runtime>(
     app: &AppHandle<R>,
     ctx: RecallCtx,
@@ -405,8 +366,7 @@ pub fn retrieve<R: tauri::Runtime>(
         let mut ann_guard = ctx.ann.write();
         match ann_guard.ensure_ready(&guard, &model, dim) {
             Ok(_) => {
-                // include_archived 传入：归档行现在也在索引内，是否放行由本次查询决定
-                let candidates = ann_guard.candidate_ids(&q_emb, q.top_k, q.include_archived);
+                let candidates = ann_guard.candidate_ids(&q_emb, q.top_k);
                 drop(ann_guard);
                 match repository::load_memories_by_ids(&guard, &candidates) {
                     Ok(rows) => (rows, CandidateSource::AnnIndex),
@@ -435,25 +395,15 @@ pub fn retrieve<R: tauri::Runtime>(
         !m.is_revoked
             && m.embedding_model == model
             && m.embedding_dim == dim
-            && (q.include_archived || !m.is_archived)
             // v1.7 时间语义：过期的 situation 等瞬时记忆不再进入主召回，
             // 与 world_state 旁路的过期过滤二道共同堆绝「十天前的现在」
             && m.expires_at.map_or(true, |exp| exp > now)
     });
 
-    // ── 4. 归档降权（只作用于归档行，且只在本次允许归档参与时）──
-    // 批 2 起候选集只有一条来源（ann 四路并集，范围含归档），惩罚在此处**单次**施加，
-    // 不再需要按候选策略分支隔离重复降权（0.3²）。
-    if q.include_archived {
-        for m in memories.iter_mut().filter(|m| m.is_archived) {
-            apply_archive_penalty(m);
-        }
-    }
-
-    // ── 5. 主体分区 scope（纯内存精确匹配，无 DB 访问、无失败路径）──
+    // ── 4. 主体分区 scope（纯内存精确匹配，无 DB 访问、无失败路径）──
     recall::scope_to_subject(&mut memories, &subject);
 
-    // ── 6. 类型收窄（只收窄候选集，不改打分与排序语义）──
+    // ── 5. 类型收窄（只收窄候选集，不改打分与排序语义）──
     if let Some(ref want) = q.memory_type {
         let want = want.trim();
         if !want.is_empty() {
@@ -461,7 +411,7 @@ pub fn retrieve<R: tauri::Runtime>(
         }
     }
 
-    // ── 7. 五维打分 + MMR（算法不动）──
+    // ── 6. 五维打分 + MMR（算法不动）──
     //
     // ★ `superseded_decay`（2026-09-23 第二轮 · 登记项 ③）：被 supersede 的旧版在
     // **排序与 MMR 之前**按 `anima.confidence.supersededDecay`（默认 0.3）降权——
@@ -483,17 +433,12 @@ pub fn retrieve<R: tauri::Runtime>(
         1.0,
     );
 
-    // ── 8. 副作用（统一执行；差异只能来自显式参数）──
+    // ── 7. 副作用（统一执行）──
     // 批次式心境日志（2026-09-21 修复）：逐条 perturb 立即生效，整批只落**一条**末态记录。
     // 毫秒墙钟是 anima_mood_log 主键（INSERT OR REPLACE），逐条 INSERT 会在同一毫秒内
     // 互撞 → 静默丢弃（实测 09-18 丢 16.7%）。详见 docs/mood_log主键冲突排查_20260921.md。
     let mut mood_log_entry: Option<MoodLogEntry> = None;
     for r in &items {
-        // 归档（潜意识）记忆仅参与排序，惩罚只作用于内存副本：不持久化强化，
-        // 避免降稳后的 stability 被写回 DB。
-        if r.memory.is_archived {
-            continue;
-        }
         if let Err(e) = repository::update_after_recall(&guard, &r.memory) {
             crate::emit_log(app, "warn", "Anima", &format!("回忆强化持久化失败: {e}"));
         }
@@ -504,7 +449,6 @@ pub fn retrieve<R: tauri::Runtime>(
             r.memory.importance,
             r.memory.created_at,
             r.memory.last_accessed,
-            r.memory.is_archived,
         );
         mood_log_entry = Some(
             ctx.mood
@@ -521,17 +465,7 @@ pub fn retrieve<R: tauri::Runtime>(
     // ⚠️ 只在**这一处**用此增量：`commands.rs` 写入时的 top-k 建边权重是 `sim*0.5`
     //   （相似度，不是"被想起"），语义不同。
     let assoc_delta = 0.1;
-    //
-    // ★ 归档跳过（2026-09-23 修复 D1/A-2）：**任一** pair 命中归档即整对跳过。
-    // 这是本文件头部「批 3」契约（「唯一差异是打分阶段的降权与**不产生副作用**：
-    // 不强化持久化、不回写索引、**不建联想边**、不记 mood」）与上方副作用循环里逐条
-    // `is_archived { continue }` 的同一条契约——修复前本循环是唯一漏掉它的一处，
-    // 后果是归档（潜意识）记忆**因被想起而积累联想边**，等于"不因被想起而变强"
-    // 只兑现了三项。锚：`e2e::test_archived_recall_is_downweighted_and_side_effect_free`。
     for pair in items.windows(2) {
-        if pair[0].memory.is_archived || pair[1].memory.is_archived {
-            continue;
-        }
         if let Err(e) = repository::upsert_association(
             &guard,
             &pair[0].memory.id,
@@ -572,48 +506,6 @@ pub fn retrieve<R: tauri::Runtime>(
 mod tests {
     use super::*;
 
-    /// 归档降权必须同时作用于 base_stability —— 只改 stability 时
-    /// `soul::retention`（以 base 为基准）对排序不生效，是既有踩坑点。
-    #[test]
-    fn test_archive_penalty_touches_base_stability() {
-        let mut m = crate::anima::model::Memory {
-            id: "m1".into(),
-            content: "潜意识".into(),
-            memory_type: crate::anima::model::MemoryType::Episodic,
-            embedding: vec![0.5f32; 256],
-            embedding_dim: 256,
-            embedding_model: "hash".into(),
-            valence: 0.0,
-            arousal: 0.3,
-            stability: 2.0,
-            importance: 0.8,
-            access_count: 0,
-            created_at: 0,
-            last_accessed: 0,
-            source: "test".into(),
-            tags: vec![],
-            is_archived: true,
-            base_stability: Some(2.0),
-            fatigue_at_write: 0.0,
-            fact_kind: "experienced".into(),
-            confidence: 0.5,
-            provenance: "[]".into(),
-            supersedes_id: None,
-            revision: 1,
-            is_revoked: false,
-            subject: "owner".into(),
-            relation_id: None,
-            expires_at: None,
-        };
-        apply_archive_penalty(&mut m);
-        assert!((m.stability - 0.6).abs() < 1e-6, "stability ×0.3");
-        assert!(
-            (m.base_stability.unwrap() - 0.6).abs() < 1e-6,
-            "base_stability 必须同步降权，否则 retention 不受影响"
-        );
-        assert!((m.importance - 0.4).abs() < 1e-6, "importance ×0.5");
-    }
-
     /// RecallSource 只用于日志归属；其字符串表示是日志契约，改动需同步文档。
     #[test]
     fn test_recall_source_labels() {
@@ -623,7 +515,6 @@ mod tests {
     }
 
     /// ★ 参数表契约（防再次分叉）：三条调用方的差异必须是**显式且有限**的。
-    /// 任何人给某条路径悄悄加差异（例如让回合自动召回悄悄改 `include_archived`），此测试即红。
     #[test]
     fn test_query_constructors_keep_differences_explicit() {
         let cfg = RecallConfig::default();
@@ -637,12 +528,6 @@ mod tests {
         let tool =
             RecallQuery::for_agent_tool("q".into(), "owner".into(), Some(UI_DEFAULT_TOP_K), &cfg);
         let auto = RecallQuery::for_turn_auto("q".into(), "owner".into(), &cfg);
-
-        // 归档语义：三路统一为"参与"（2026-09-23 批 3，用户拍板）——
-        // 归档（潜意识）记忆对所有召回入口可见，差异只体现在**打分阶段的降权**。
-        assert!(ui.include_archived, "界面查询须含归档");
-        assert!(auto.include_archived, "回合自动召回须含归档");
-        assert!(tool.include_archived, "memory 工具须含归档");
 
         // top_k：回合最少（对话注入预算紧）
         assert_eq!(auto.top_k, TURN_AUTO_TOP_K);
@@ -674,30 +559,7 @@ mod tests {
         let tool =
             RecallQuery::for_agent_tool("q".into(), "owner".into(), Some(UI_DEFAULT_TOP_K), &cfg);
         assert_eq!(ui.top_k, tool.top_k, "同 top_k 下 UI 与工具应完全等价");
-        assert_eq!(ui.include_archived, tool.include_archived);
         assert!(ui.memory_type.is_none() && tool.memory_type.is_none());
-    }
-
-    /// 批 3 契约：归档语义三路统一为"参与"。
-    /// 与上一个测试的分工——那个锚定"三路参数等价"，这个锚定"归档语义不再分叉"。
-    #[test]
-    fn test_archived_semantics_uniform_across_entry_points() {
-        let cfg = RecallConfig::default();
-        let ui = RecallQuery::for_ui_command(
-            "q".into(),
-            "owner".into(),
-            Some(UI_DEFAULT_TOP_K),
-            None,
-            &cfg,
-        );
-        let auto = RecallQuery::for_turn_auto("q".into(), "owner".into(), &cfg);
-        let tool =
-            RecallQuery::for_agent_tool("q".into(), "owner".into(), Some(UI_DEFAULT_TOP_K), &cfg);
-        assert!(
-            ui.include_archived && auto.include_archived && tool.include_archived,
-            "三路必须统一参与归档（潜意识可被打捞）"
-        );
-        // 降权是唯一允许的归档差异——由 retrieve() 内部单次施加，不体现在参数表里
     }
 
     /// 批 4：`RecallConfig` 默认值必须与常量逐一对应。
@@ -710,7 +572,6 @@ mod tests {
         assert_eq!(d.turn_top_k, TURN_AUTO_TOP_K);
         assert_eq!(d.tool_max_top_k, TOOL_MAX_TOP_K);
         assert_eq!(d.turn_timeout_ms, TURN_AUTO_TIMEOUT_MS);
-        assert!(d.include_archived, "批 3 拍板：归档默认参与");
         // 工具缺省必须 ≤ 上限，否则构造器的夹取会让缺省值失效
         assert!(
             TOOL_DEFAULT_TOP_K <= d.tool_max_top_k,
@@ -731,12 +592,10 @@ mod tests {
             ui_top_k: 11,
             turn_top_k: 7,
             tool_max_top_k: 50,
-            include_archived: false,
             turn_timeout_ms: 1234,
         };
         let ui = RecallQuery::for_ui_command("q".into(), "o".into(), None, None, &cfg);
         assert_eq!(ui.top_k, 11, "未显式传 top_k → 必须取 cfg.ui_top_k");
-        assert!(!ui.include_archived, "归档开关必须来自 cfg");
 
         let auto = RecallQuery::for_turn_auto("q".into(), "o".into(), &cfg);
         assert_eq!(auto.top_k, 7, "回合 top_k 必须来自 cfg.turn_top_k");
@@ -746,7 +605,6 @@ mod tests {
             ui_top_k: 11,
             turn_top_k: 7,
             tool_max_top_k: 3,
-            include_archived: false,
             turn_timeout_ms: 1234,
         };
         let tool_big = RecallQuery::for_agent_tool("q".into(), "o".into(), Some(999), &tight);

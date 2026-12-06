@@ -31,7 +31,6 @@ fn conflict_mem(id: &str, content: &str, valence: f32, last_accessed: i64) -> Me
         last_accessed,
         source: "test".into(),
         tags: vec![],
-        is_archived: false,
         base_stability: Some(1.0),
         fatigue_at_write: 0.0,
         fact_kind: "inferred".into(),
@@ -78,6 +77,63 @@ fn test_apply_revision_rejects_missing_or_changed_old_version() {
     assert_eq!(audit, 0, "失败修订不得留下审计行");
     // 对照：revision 匹配时成功
     apply_revision(&conn, "new-1", "old-1", 3, 999, None).unwrap();
+}
+
+#[test]
+fn failed_revocation_rolls_back_the_chain_and_preserves_ann() {
+    use parking_lot::RwLock;
+    use std::sync::Arc;
+    let conn = setup_conflict_db();
+    let mut index = crate::anima::ann::AnnIndex::new("hash", 256);
+    for i in 1..=5 {
+        let mut memory = conflict_mem(&format!("v{i}"), "版本链回滚测试", 0.5, i);
+        if i < 5 {
+            memory.revision = i;
+            memory.supersedes_id = (i > 1).then(|| format!("v{}", i - 1));
+        }
+        crate::anima::repository::insert(&conn, &memory).unwrap();
+        index.add(
+            &memory.id,
+            &memory.embedding,
+            memory.importance,
+            memory.created_at,
+            memory.last_accessed,
+        );
+    }
+    let ann = Arc::new(RwLock::new(index));
+    conn.execute_batch(
+        "CREATE TRIGGER reject_oldest_revoke BEFORE UPDATE OF is_revoked ON anima_memories
+         WHEN OLD.id='v1' BEGIN SELECT RAISE(ABORT, 'revoke denied'); END;",
+    )
+    .unwrap();
+    assert!(apply_revision(&conn, "v5", "v4", 4, 999, Some(&ann)).is_err());
+    let revoked: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM anima_memories WHERE is_revoked=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(revoked, 0);
+    let audit: i64 = conn
+        .query_row("SELECT COUNT(*) FROM anima_audit_log", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(audit, 0);
+    let new = crate::anima::repository::load_memory_by_id(&conn, "v5")
+        .unwrap()
+        .unwrap();
+    assert_eq!(new.revision, 1);
+    assert!(new.supersedes_id.is_none());
+    assert_eq!(ann.read().len(), 5);
+    assert_eq!(ann.read().candidate_ids(&new.embedding, 5).len(), 5);
+    conn.execute_batch("DROP TRIGGER reject_oldest_revoke;")
+        .unwrap();
+    apply_revision(&conn, "v5", "v4", 4, 999, Some(&ann)).unwrap();
+    assert_eq!(ann.read().len(), 3);
+    let candidates = ann.read().candidate_ids(&new.embedding, 5);
+    assert!(!candidates.contains(&"v1".to_string()));
+    assert!(!candidates.contains(&"v2".to_string()));
+    assert!(candidates.contains(&"v5".to_string()));
 }
 
 /// 2026-12-03：版本链出现环（脏数据）时递归查询必须终止（UNION 去重），不得死循环。

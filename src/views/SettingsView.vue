@@ -28,6 +28,7 @@ import ImSettings from './settings/ImSettings.vue'
 import A2aSettings from './settings/A2aSettings.vue'
 import EmotionLinkSettings from './settings/EmotionLinkSettings.vue'
 import MemoryBookCard from './settings/MemoryBookCard.vue'
+import EmbeddingSettings from './settings/EmbeddingSettings.vue'
 import PerceptionCareSettings from './settings/PerceptionCareSettings.vue'
 import PerceptionCarePanel from './settings/PerceptionCarePanel.vue'
 import PluginManagerView from './settings/PluginManagerView.vue'
@@ -115,57 +116,6 @@ const exporting = ref(false)
  *  竞态安全——卸载先于 listen resolve 时迟到的监听器立即释放 */
 const listeners = createUnlistenRegistry()
 
-// ── 语义嵌入状态 ──
-const showEmbedderModal = ref(false)
-const embedderModel = ref('hash')
-const embedderSha256 = ref('')
-
-const embedPillLabel = computed(() => {
-  const s = anima.embedStatus.value
-  if (!s) return '未知'
-  switch (s.status) {
-    case 'hash': return '哈希嵌入'
-    case 'ready': return s.degraded ? '已降级' : '就绪'
-    case 'reembedding': return '重嵌入中'
-    case 'degraded': return '已降级'
-    case 'error': return '错误'
-    default: return s.status
-  }
-})
-const embedPillTone = computed(() => {
-  const s = anima.embedStatus.value
-  if (!s) return 'neutral'
-  switch (s.status) {
-    case 'ready': return s.degraded ? 'warn' : 'ok'
-    case 'reembedding': return 'busy'
-    case 'hash': return 'neutral'
-    default: return 'warn'
-  }
-})
-
-async function doStartReembed() {
-  try { await anima.startReembed() } catch (e) { console.error('启动重嵌入失败:', e) }
-}
-async function doStopReembed() {
-  try { await anima.stopReembed() } catch (e) { console.error('停止重嵌入失败:', e) }
-}
-function openEmbedderModal() {
-  embedderModel.value = anima.embedStatus.value?.kind ?? 'hash'
-  showEmbedderModal.value = true
-}
-async function doSetEmbedder() {
-  try {
-    const resp = await anima.setEmbedder(embedderModel.value, embedderSha256.value.trim())
-    showEmbedderModal.value = false
-    if (embedderModel.value !== 'hash' && resp.degraded) {
-      await notifyDialog({
-        title: '嵌入模型不可用',
-        message: `${embedderModel.value} 不可用（${resp.reason || '模型文件缺失'}），已降级为哈希嵌入。请放置模型文件后重试。`,
-      })
-    }
-  } catch (e) { console.error('切换模型失败:', e) }
-}
-
 /// 列表 orb 配色：**必须**走 core/memoryColor.ts 的同一函数（2026-09-22，裁决 Q6(f)）——
 /// 此处原先逐字手抄星图的 hue/sat 公式，且 lightness 与星图不同（60 vs 55），
 /// 而文档 §13.6 把「星图和列表里同一条记忆是同一个颜色」称为视觉一致性的底线。
@@ -178,9 +128,7 @@ function memoryOrbStyle(m: RecalledMemory) {
     colorBlind: starmapColorBlindSafe.value,
   })
   return {
-    // 归档（潜意识）走虚线边框：形状维度承载归档语义。
-    // **不动 opacity** —— 它已被 retention 占用为「鲜活度」，再叠归档系数会让两个语义混淆。
-    borderLeft: memoryOrbBorder(c, m.is_archived),
+    borderLeft: memoryOrbBorder(c),
     opacity: c.alpha,
   }
 }
@@ -937,7 +885,6 @@ onUnmounted(() => {
               <div class="about-card" style="margin-bottom:12px">
                 <p style="margin:0">
                   活跃记忆: {{ anima.stats.value.active_count }} ·
-                  潜意识: {{ anima.stats.value.subconscious_count }} ·
                   梦境感悟: {{ anima.stats.value.dream_insights }} ·
                   平均鲜活度: {{ (anima.stats.value.avg_retention * 100).toFixed(0) }}%
                 </p>
@@ -962,7 +909,6 @@ onUnmounted(() => {
                   v-for="m in animaResults"
                   :key="m.id"
                   class="memory-orb"
-                  :class="{ 'is-archived': m.is_archived }"
                   :style="memoryOrbStyle(m)"
                 >
                   <div class="orb-content">
@@ -973,13 +919,6 @@ onUnmounted(() => {
                     <span>鲜活度 {{ (m.retention * 100).toFixed(0) }}%</span>
                     <span>回忆 {{ m.access_count }} 次</span>
                     <span>相关度 {{ (m.relevance * 100).toFixed(0) }}%</span>
-                    <!-- 归档（潜意识）标识：与虚线边框、退后底色共同构成三重视觉编码。
-                         title 说明「可被打捞但不因被想起而增强」——这是归档的核心语义 -->
-                    <span
-                      v-if="m.is_archived"
-                      class="orb-archived-badge"
-                      title="已沉入潜意识，仍可被回忆打捞（不因被想起而增强）"
-                    >🌙 潜意识</span>
                     <span v-if="m.memory_type === 'Dream'" style="color:var(--accent)">✨ 梦中感悟</span>
                   </div>
                   <button class="action-pill-btn" style="position:absolute;top:8px;right:8px;font-size:10px" @click="deleteAnimaMemory(m.id)" title="删除此记忆">🗑</button>
@@ -988,60 +927,7 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <!-- ── 分区3：语义引擎 ── -->
-          <section class="memory-section">
-            <h4 class="section-title">语义引擎</h4>
-            <div class="settings-section">
-              <div class="section-divider" />
-              <div class="section-label">🧠 语义嵌入</div>
-              <div class="embed-card">
-                <div class="embed-head">
-                  <span class="embed-pill" :class="`pill-${embedPillTone}`">{{ embedPillLabel }}</span>
-                  <span v-if="anima.embedStatus.value" class="embed-meta">
-                    {{ anima.embedStatus.value.kind }} · {{ anima.embedStatus.value.dim }} 维
-                  </span>
-                </div>
-                <div v-if="anima.embedStatus.value?.degraded" class="embed-banner">
-                  ⚠️ 语义模型不可用（{{ anima.embedStatus.value.reason || '未知原因' }}），已降级为哈希嵌入。请放置模型文件后重试。
-                </div>
-                <div v-if="anima.reembedProgress.value && anima.embedStatus.value?.status === 'reembedding'" class="embed-progress">
-                  <div class="progress-track">
-                    <div class="progress-fill" :style="{ width: `${anima.reembedProgress.value.percent}%` }" />
-                  </div>
-                  <span class="progress-text">
-                    重嵌入中 {{ anima.reembedProgress.value.processed }}/{{ anima.reembedProgress.value.total }}（{{ anima.reembedProgress.value.percent.toFixed(0) }}%）
-                  </span>
-                </div>
-                <div class="embed-actions">
-                  <button class="primary-btn outline" :disabled="anima.embedderLoading.value || anima.embedStatus.value?.status === 'reembedding'" @click="doStartReembed()">
-                    {{ anima.embedStatus.value?.status === 'reembedding' ? '重嵌入中...' : '🔄 重嵌入记忆' }}
-                  </button>
-                  <button class="primary-btn outline" :disabled="anima.embedStatus.value?.status !== 'reembedding'" @click="doStopReembed()">⏹ 停止</button>
-                  <button class="primary-btn outline" @click="openEmbedderModal()">⚙️ 切换模型</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 切模型确认弹窗 -->
-            <div v-if="showEmbedderModal" class="modal-overlay" @click.self="showEmbedderModal = false">
-              <div class="modal-box">
-                <div class="modal-title">切换语义嵌入模型</div>
-                <p class="modal-desc">切换后需要重新嵌入全部记忆（后台执行，可随时停止）。</p>
-                <label class="modal-label">模型</label>
-                <select class="setting-input" v-model="embedderModel">
-                  <option value="hash">hash（内置，无需模型文件）</option>
-                  <option value="bge-small-zh">bge-small-zh-v1.5（512 维，需模型文件）</option>
-                  <option value="gte-small-zh">gte-small-zh（需模型文件）</option>
-                </select>
-                <label class="modal-label">模型 sha256（可选，留空不校验）</label>
-                <input class="setting-input" v-model="embedderSha256" placeholder="hex sha256 校验和" />
-                <div class="modal-actions">
-                  <button class="primary-btn outline" @click="showEmbedderModal = false">取消</button>
-                  <button class="primary-btn" :disabled="anima.embedderLoading.value" @click="doSetEmbedder()">确定切换</button>
-                </div>
-              </div>
-            </div>
-          </section>
+          <EmbeddingSettings :anima="anima" />
 
           <!-- ── 分区4：记忆册（含被遗忘权 / 已撤销恢复）── -->
           <section class="memory-section">
@@ -2734,14 +2620,6 @@ select.setting-input {
   transition: opacity 0.6s ease;
   margin-bottom: 6px;
 }
-/* 归档（潜意识）记忆：底色退后一档 —— 与虚线左边框、🌙 徽章共同构成三重视觉编码。
-   底色走 token 而非硬编码，自动适配 light / dark 双主题（token 语义即「低一档的容器面」）。 */
-.memory-orb.is-archived {
-  background: var(--clr-surface-container-low);
-}
-.orb-archived-badge {
-  color: var(--text-secondary);
-}
 .orb-content {
   display: flex; flex-direction: column; gap: 2px;
 }
@@ -2773,52 +2651,6 @@ select.setting-input {
   margin-bottom: 8px; line-height: 1.4;
 }
 
-/* ── 语义嵌入卡片 ── */
-.embed-card {
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 12px 16px; border-radius: 10px;
-  background: var(--clr-surface-container-high);
-}
-.embed-head {
-  display: flex; align-items: center; gap: 10px; justify-content: space-between;
-}
-.embed-pill {
-  font-size: 11px; font-weight: 600;
-  padding: 3px 10px; border-radius: 999px;
-}
-.pill-ok { background: rgba(76, 175, 80, 0.18); color: #4caf50; }
-.pill-warn { background: rgba(255, 167, 38, 0.18); color: #ffa726; }
-.pill-busy { background: rgba(33, 150, 243, 0.18); color: #2196f3; }
-.pill-neutral { background: var(--clr-surface-container); color: var(--text-tertiary); }
-.embed-meta {
-  font-size: 11px; color: var(--text-tertiary);
-}
-.embed-banner {
-  font-size: 12px; color: #ffa726;
-  padding: 8px 10px; border-radius: 8px;
-  background: rgba(255, 167, 38, 0.12);
-  line-height: 1.4;
-}
-.embed-progress {
-  display: flex; flex-direction: column; gap: 6px;
-}
-.progress-track {
-  height: 6px; border-radius: 3px;
-  background: var(--clr-surface-container);
-  overflow: hidden;
-}
-.progress-fill {
-  height: 100%; border-radius: 3px;
-  background: var(--accent);
-  transition: width 0.3s ease;
-}
-.progress-text {
-  font-size: 11px; color: var(--text-tertiary);
-}
-.embed-actions {
-  display: flex; gap: 8px; flex-wrap: wrap;
-}
-
 /* ── 记忆管理分区 ── */
 .memory-section {
   margin-bottom: 20px;
@@ -2848,20 +2680,5 @@ select.setting-input {
   background: var(--yeli-accent-soft);
   color: var(--yeli-text-accent);
 }
-.modal-overlay {
-  position: fixed; inset: 0; z-index: var(--z-overlay);
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-}
-.modal-box {
-  width: 340px; padding: 20px;
-  border-radius: 14px;
-  background: var(--clr-surface-container-high);
-  display: flex; flex-direction: column; gap: 10px;
-}
-.modal-title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
-.modal-desc { font-size: 12px; color: var(--text-secondary); margin: 0; line-height: 1.5; }
-.modal-label { font-size: 12px; color: var(--text-secondary); }
-.modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
 
 </style>

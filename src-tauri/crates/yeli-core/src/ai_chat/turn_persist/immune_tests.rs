@@ -48,7 +48,6 @@ fn test_mem(
         last_accessed,
         source: "test".into(),
         tags: vec![],
-        is_archived: false,
         base_stability: Some(1.0),
         fatigue_at_write: 0.0,
         fact_kind: "inferred".into(),
@@ -242,15 +241,14 @@ async fn test_l2_full_chain_revises_and_emits_event() {
     // 旧行**不删不 revoke**（修正不覆盖 —— 文档 §16.2 第 3 条）
     {
         let guard = h.conn.lock();
-        let (revoked, archived): (i64, i64) = guard
+        let revoked: i64 = guard
             .query_row(
-                "SELECT is_revoked, is_archived FROM anima_memories WHERE id = 'old-1'",
+                "SELECT is_revoked FROM anima_memories WHERE id = 'old-1'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .unwrap();
         assert_eq!(revoked, 0, "旧版不得被 revoke");
-        assert_eq!(archived, 0, "旧版不得被归档（单簇活跃版本未超上限）");
     }
 
     // 旧版降权 ×0.3 —— 这正是"修正不覆盖"的可观测后果

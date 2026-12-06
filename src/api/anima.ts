@@ -79,9 +79,14 @@ export function animaExport(path: string): Promise<number> {
   return invoke<number>('anima_export', { path })
 }
 
-/** 查询语义嵌入当前状态（kind/dim/status/degraded/pending/processed） */
+/** 查询语义嵌入状态及目标目录、缺失模型文件 */
 export function animaGetEmbeddingStatus(): Promise<EmbeddingStatusResponse> {
   return invoke<EmbeddingStatusResponse>('anima_get_embedding_status')
+}
+
+/** 由后端创建并打开模型目标目录，前端不传路径、不调用 shell */
+export function animaOpenEmbeddingDir(): Promise<void> {
+  return invoke<void>('anima_open_embedding_dir')
 }
 
 /** 启动后台重嵌入任务（单飞：已运行返回当前状态） */

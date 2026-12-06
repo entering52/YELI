@@ -498,6 +498,8 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
   const TEST_ONLY = [
     'src-tauri/crates/yeli-core/src/ai_chat/anthropic_body/tests.rs',
     'src-tauri/crates/yeli-core/src/ai_chat/harness_prompt/tests.rs',
+    'src-tauri/crates/yeli-core/src/ai_chat/tools/merged_tests.rs',
+    'src-tauri/crates/yeli-core/src/ai_chat/tools/task_tools/action_tests.rs',
     'src-tauri/crates/yeli-core/src/ai_chat/tools/task_tools/tests.rs',
     'src-tauri/crates/yeli-core/src/ai_chat/tools/tests.rs',
     'src-tauri/crates/yeli-core/src/ai_chat/tools/tool_sweep.rs',
@@ -505,6 +507,8 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
     'src-tauri/crates/yeli-core/src/ai_chat/tools/recall_tool/tests.rs',
     'src-tauri/crates/yeli-core/src/ai_chat/turn_persist/immune_tests.rs',
     'src-tauri/crates/yeli-core/src/ai_chat/turn_persist/tests.rs',
+    'src-tauri/crates/yeli-core/src/anima/commands/tests.rs',
+    'src-tauri/crates/yeli-core/src/anima/db/late/archive_migration_tests.rs',
     'src-tauri/crates/yeli-core/src/anima/e2e.rs',
     'src-tauri/crates/yeli-core/src/anima/memory_book/tests.rs',
     'src-tauri/crates/yeli-core/src/chat_history/tests.rs',

@@ -7,8 +7,7 @@ license = "GPL-3.0-only"
 
 [features]
 default = ["native-audio"]
-# 语义嵌入（bge-small-zh）：依赖 candle 系（纯 Rust，无 ORT 冲突）。默认关闭以保证
-# 轻量构建与零额外依赖；开启后 resolve_embedder 才能加载真实语义模型，否则降级 Hash。
+# 应用默认启用；独立 core 构建可省略 candle/tokenizers 依赖。
 semantic-embed = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers"]
 # 测试辅助项跨 crate 暴露（app 壳 rpc.rs 的 ImageAdmit 集成测试需要
 # image_store 的 TEST_LOCK/mem_clear/test_png_bytes；仅 dev-dependencies 启用）

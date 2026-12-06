@@ -25,7 +25,7 @@ codegen-units = 1
 strip = true
 
 [features]
-default = []
+default = ["semantic-embed"]
 # 语义嵌入透传到 yeli-core（candle 系依赖在 core 声明）
 semantic-embed = ["yeli-core/semantic-embed"]
 
