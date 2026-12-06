@@ -203,7 +203,7 @@ const QUERIES: &[Query] = &[
     },
     Query {
         text: "配置多 key 写入时遗漏关联 key",
-        tool: "config_set",
+        tool: "config",
         expects: "配置多 key 写入",
     },
     Query {
@@ -238,7 +238,7 @@ const QUERIES: &[Query] = &[
     },
     Query {
         text: "配置降级 + 逻辑默认共用一个 unwrap_or —— 安全门静默消失（fail-open）",
-        tool: "config_set",
+        tool: "config",
         expects: "安全门静默消失",
     },
     Query {
@@ -294,7 +294,7 @@ const QUERIES: &[Query] = &[
     },
     Query {
         text: "重启应用以后当前选中的 AI 配置丢了，报 AI config not found",
-        tool: "config_get",
+        tool: "config",
         expects: "配置多 key 写入",
     },
     Query {
@@ -329,7 +329,7 @@ const QUERIES: &[Query] = &[
     },
     Query {
         text: "设置里写确认开关明明是开着的，但写文件工具还是直接就执行了",
-        tool: "config_get",
+        tool: "config",
         expects: "安全门静默消失",
     },
     Query {
@@ -341,7 +341,7 @@ const QUERIES: &[Query] = &[
     // 也是「配置」但机制是漂移不是降级；正确解应是 config-key-drift
     Query {
         text: "配置文件里的技能列表改了但是设置页看不到",
-        tool: "config_get",
+        tool: "config",
         expects: "配置多 key 写入",
     },
     // 也是「白屏/黑屏」但机制不同；正确解是 webgl-context-lifecycle

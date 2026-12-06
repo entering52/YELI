@@ -102,7 +102,7 @@
 
 **验证结论**:
 - ✅ 200k 默认值 + 动态压缩比率（0.65/0.75/0.85 → 130k/150k/170k 阈值）逻辑正确，context.rs 11 个测试覆盖
-- ✅ 压缩触发点正确：pre-sampling（turn.rs）+ mid-turn auto-compact（compact.rs）+ new_context_window 显式请求
+- ✅ 压缩触发点正确：pre-sampling（turn.rs）+ mid-turn auto-compact（compact.rs）+ context_fold 显式请求
 - ⚠️ **发现缺口并修复**: `with_context_window` 生产代码零调用——模型窗口从不流入 ContextManager。128k 模型（gpt-4o）/64k（deepseek）用户阈值仍是 130k~170k，超限时 provider 直接拒绝请求而非触发压缩
 
 **已实施**:

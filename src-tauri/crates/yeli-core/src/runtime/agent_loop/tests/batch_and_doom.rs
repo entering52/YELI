@@ -194,8 +194,6 @@ fn test_canonical_targets_mapping() {
         ("read", r#"{"offset":0,"path":"src/a.rs"}"#, &["src/a.rs"]), // 键序无关
         ("write", r#"{"path":"a.txt","content":"x"}"#, &["a.txt"]),
         ("edit", r#"{"path":"a.txt"}"#, &["a.txt"]),
-        ("delete_file", r#"{"path":"src/a.rs"}"#, &["src/a.rs"]),
-        ("list_files", r#"{"path":"src"}"#, &["src"]),
         ("glob", r#"{"pattern":"**/*.rs","path":"src"}"#, &["src"]),
         ("grep", r#"{"pattern":"x","path":"src"}"#, &["src"]),
         ("bash", r#"{"command":"cargo test --lib"}"#, &["cargo"]),
@@ -219,23 +217,19 @@ fn test_canonical_targets_mapping() {
             &["https://a.com/x"],
         ),
         ("websearch", r#"{"query":"rust"}"#, &["rust"]),
-        ("task_get", r#"{"task_id":"t-1"}"#, &["t-1"]),
-        ("task_stop", r#"{"task_id":"t-1"}"#, &["t-1"]),
-        // 多目标：**展开为集合**（不拼复合串 → 无分隔符碰撞/长度问题）；
-        // `source ∪ target`（D2 裁定 R2-2：`move=true` 时被销毁的是 source）
+        // `task`（合并工具）：目标随 action 而定
+        ("task", r#"{"action":"get","task_id":"t-1"}"#, &["t-1"]),
+        ("task", r#"{"action":"output","task_id":"t-1"}"#, &["t-1"]),
         (
-            "copy_files",
-            r#"{"items":[{"source":"a","target":"b"},{"source":"c","target":"d"}]}"#,
-            &["a", "b", "c", "d"],
+            "task",
+            r#"{"action":"update","task_id":"t-1","status":"failed"}"#,
+            &["t-1"],
         ),
+        ("task", r#"{"action":"stop","task_id":"t-1"}"#, &["t-1"]),
+        // 多目标：**展开为集合**（不拼复合串 → 无分隔符碰撞/长度问题），顺序无关、去重
         (
-            "copy_files",
-            r#"{"items":[{"source":"c","target":"d"},{"source":"a","target":"b"}]}"#,
-            &["a", "b", "c", "d"], // 顺序无关（集合天然有序化）
-        ),
-        (
-            "task_wait",
-            r#"{"task_ids":["t2","t1","t2"]}"#,
+            "task",
+            r#"{"action":"wait","task_ids":["t2","t1","t2"]}"#,
             &["t1", "t2"],
         ),
         // ── 认不出 → 空（不 fallback 到原始串）──
@@ -255,11 +249,12 @@ fn test_canonical_targets_mapping() {
         ("bash", r#"{"command":"\"\""}"#, &[]),
         // 未纳入映射 / 有意不映射
         ("memory", r#"{"query":"x"}"#, &[]),
-        ("apply_patch", r#"{"patch":"x"}"#, &[]),
-        ("task_create", r#"{"title":"x"}"#, &[]),
-        ("task_list", r#"{}"#, &[]),
-        ("copy_files", r#"{"items":[]}"#, &[]),
-        ("task_wait", r#"{"task_ids":[]}"#, &[]),
+        ("task", r#"{"action":"create","title":"x"}"#, &[]),
+        ("task", r#"{"action":"list"}"#, &[]),
+        ("task", r#"{"action":"view","task_id":"t-1"}"#, &[]),
+        ("task", r#"{"task_id":"t-1"}"#, &[]), // 缺省 action：不猜目标
+        ("task", r#"{"action":"wait","task_ids":[]}"#, &[]),
+        ("vision", r#"{"action":"read","file_path":"a.png"}"#, &[]),
     ];
     for (tool, args, want) in cases {
         assert_eq!(

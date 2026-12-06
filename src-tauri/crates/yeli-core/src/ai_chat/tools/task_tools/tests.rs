@@ -2,7 +2,7 @@ use super::*;
 use crate::events::EVENT_TODO_CHANGED;
 use tauri::Listener;
 
-fn mock_app_with_todo() -> (
+pub(super) fn mock_app_with_todo() -> (
     tauri::App<tauri::test::MockRuntime>,
     tauri::AppHandle<tauri::test::MockRuntime>,
     crate::config::TestStoreGuard,
@@ -17,14 +17,14 @@ fn mock_app_with_todo() -> (
     (app, handle, _store_lock)
 }
 
-/// 创建 task_create(exec=false) 的 TodoItem，返回其 task_id
+/// 创建 task action=create(exec=false) 的 TodoItem，返回其 task_id
 async fn create_pending_task(
     handle: &tauri::AppHandle<tauri::test::MockRuntime>,
     title: &str,
 ) -> String {
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         handle,
-        "task_create",
+        "create",
         &format!(r#"{{"title":"{}","exec":false}}"#, title),
         "s-1",
         "",
@@ -39,7 +39,7 @@ async fn create_pending_task(
 fn task_schema_only_advertises_available_local_agents() {
     let mut def = crate::ai_chat::tools::builtin_tool_definitions()
         .into_iter()
-        .find(|d| d.name == "task_create")
+        .find(|d| d.name == "task")
         .unwrap();
     let agents = [
         crate::orchestrator::process_manager::AgentDescriptor {
@@ -116,9 +116,9 @@ async fn task_get_reads_the_same_transcript_as_agent_space() {
         input: None,
         output: None,
     });
-    let out = execute_task_tool(
+    let out = execute_task_action(
         &handle,
-        "task_get",
+        "get",
         &serde_json::json!({"task_id": id}).to_string(),
         "s-1",
         "",
@@ -139,9 +139,9 @@ async fn task_get_reads_the_same_transcript_as_agent_space() {
 #[tokio::test]
 async fn test_task_create_missing_title() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
-    let err = execute_task_tool::<tauri::test::MockRuntime>(
+    let err = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_create",
+        "create",
         r#"{"exec":false}"#,
         "s-1",
         "",
@@ -154,7 +154,7 @@ async fn test_task_create_missing_title() {
 #[tokio::test]
 async fn test_task_get_missing_task_id() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
-    let err = execute_task_tool::<tauri::test::MockRuntime>(&handle, "task_get", "{}", "s-1", "")
+    let err = execute_task_action::<tauri::test::MockRuntime>(&handle, "get", "{}", "s-1", "")
         .await
         .unwrap_err();
     assert!(err.contains("task_id"), "err={err}");
@@ -163,9 +163,9 @@ async fn test_task_get_missing_task_id() {
 #[tokio::test]
 async fn test_task_get_nonexistent() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
-    let err = execute_task_tool::<tauri::test::MockRuntime>(
+    let err = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_get",
+        "get",
         r#"{"task_id":"nope"}"#,
         "s-1",
         "",
@@ -175,7 +175,7 @@ async fn test_task_get_nonexistent() {
     assert!(err.contains("任务不存在"), "err={err}");
 }
 
-// ---------- task_create(exec=false) 全链路 ----------
+// ---------- task action=create(exec=false) 全链路 ----------
 
 #[tokio::test]
 async fn test_task_create_no_exec_creates_and_emits_changed() {
@@ -186,15 +186,15 @@ async fn test_task_create_no_exec_creates_and_emits_changed() {
         let _ = tx2.try_send(ev.payload().to_string());
     });
 
-    let res = execute_task_tool::<tauri::test::MockRuntime>(
+    let res = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_create",
+        "create",
         r#"{"title":"写代码","exec":false}"#,
         "s-1",
         "",
     )
     .await;
-    assert!(res.is_ok(), "task_create 应成功: {:?}", res.err());
+    assert!(res.is_ok(), "task action=create 应成功: {:?}", res.err());
     let out = res.unwrap();
     assert!(out.contains("task_id"), "out={out}");
     assert!(out.contains("pending"), "out={out}");
@@ -211,13 +211,13 @@ async fn test_task_create_no_exec_creates_and_emits_changed() {
     assert!(payload.contains("写代码"), "payload={payload}");
 }
 
-// ---------- task_list / task_update / task_stop ----------
+// ---------- task action=list/update/stop ----------
 
 #[tokio::test]
 async fn test_task_list_contains_items() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     create_pending_task(&handle, "列表测试").await;
-    let out = execute_task_tool::<tauri::test::MockRuntime>(&handle, "task_list", "{}", "s-1", "")
+    let out = execute_task_action::<tauri::test::MockRuntime>(&handle, "list", "{}", "s-1", "")
         .await
         .unwrap();
     assert!(out.contains("列表测试"), "out={out}");
@@ -228,9 +228,9 @@ async fn test_task_update_changes_status_and_title() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "更新测试").await;
 
-    let res = execute_task_tool::<tauri::test::MockRuntime>(
+    let res = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_update",
+        "update",
         &format!(
             r#"{{"task_id":"{}","title":"更新后","status":"completed"}}"#,
             id
@@ -239,7 +239,7 @@ async fn test_task_update_changes_status_and_title() {
         "",
     )
     .await;
-    assert!(res.is_ok(), "task_update 应成功: {:?}", res.err());
+    assert!(res.is_ok(), "task action=update 应成功: {:?}", res.err());
 
     let snap = handle.state::<TodoStore>().snapshot().await;
     assert_eq!(snap.todos[0].title, "更新后");
@@ -250,9 +250,9 @@ async fn test_task_update_changes_status_and_title() {
 async fn test_task_update_invalid_status_rejected() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "更新测试").await;
-    let err = execute_task_tool::<tauri::test::MockRuntime>(
+    let err = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_update",
+        "update",
         &format!(r#"{{"task_id":"{}","status":"bogus"}}"#, id),
         "s-1",
         "",
@@ -265,8 +265,8 @@ async fn test_task_update_invalid_status_rejected() {
     assert_eq!(snap.todos[0].status, "pending");
 }
 
-/// P0-1 ①：task_update 查找范围扩展 todos + steps——GoalStep 回合内 agent 用
-/// task_update 标记计划步骤 completed/failed（引擎判定步骤成败的反向信号通道）。
+/// P0-1 ①：task action=update 查找范围扩展 todos + steps——GoalStep 回合内 agent 用
+/// task action=update 标记计划步骤 completed/failed（引擎判定步骤成败的反向信号通道）。
 #[tokio::test]
 async fn test_task_update_updates_plan_step() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
@@ -283,9 +283,9 @@ async fn test_task_update_updates_plan_step() {
             })
             .await;
     }
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_update",
+        "update",
         r#"{"task_id":"step-1","status":"failed"}"#,
         "s-1",
         "",
@@ -296,7 +296,7 @@ async fn test_task_update_updates_plan_step() {
     let snap = handle.state::<TodoStore>().snapshot().await;
     assert_eq!(
         snap.steps[0].status, "failed",
-        "计划步骤应可被 task_update 更新"
+        "计划步骤应可被 task action=update 更新"
     );
 }
 
@@ -318,7 +318,7 @@ fn test_status_from_result_mapping() {
 ///
 /// 此前的 `status_str` 把 `Timeout` 显示成 `"timeout"`，而该词不在
 /// `todo::TODO_STATUSES` 里 —— 模型读到自己刚被报告的"timeout"状态、再照抄去
-/// `task_update`，会得到一句由我们自己制造的「无效状态」。超时信息不该丢，
+/// `task action=update`，会得到一句由我们自己制造的「无效状态」。超时信息不该丢，
 /// 所以它挪到「原因:」行（原因不受状态白名单约束）。
 #[test]
 fn test_output_status_word_is_always_a_legal_todo_status() {
@@ -411,14 +411,14 @@ fn test_apply_backfilled_result_maps_terminal_state() {
     );
 }
 
-/// task_create spawn 失败：exec=true + adapter 不在白名单 → acp_validate 拦截
+/// task action=create spawn 失败：exec=true + adapter 不在白名单 → acp_validate 拦截
 /// （不起真实进程），TodoItem.status=failed + output 回填错误文案 + 返回 JSON 带 failed
 #[tokio::test]
 async fn test_task_create_spawn_failure_marks_failed() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_create",
+        "create",
         r#"{"title":"坏代理","adapter":"not-a-real-agent"}"#,
         "s-1",
         "",
@@ -448,9 +448,9 @@ async fn test_task_create_prebinds_exec_id_before_spawn_and_clears_on_rejection(
         let _ = tx.try_send(ev.payload().to_string());
     });
 
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_create",
+        "create",
         r#"{"title":"预绑定回归","adapter":"not-a-real-agent","exec":true}"#,
         "s-1",
         "",
@@ -510,9 +510,9 @@ async fn test_task_create_prebinds_exec_id_before_spawn_and_clears_on_rejection(
 async fn test_task_update_failed_status_allowed() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "failed 更新").await;
-    let res = execute_task_tool::<tauri::test::MockRuntime>(
+    let res = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_update",
+        "update",
         &format!(r#"{{"task_id":"{}","status":"failed"}}"#, id),
         "s-1",
         "",
@@ -538,9 +538,9 @@ async fn test_task_output_nonexistent_exec_id_keeps_status() {
             }
         })
         .await;
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_output",
+        "output",
         &format!(r#"{{"task_id":"{}"}}"#, id),
         "s-1",
         "",
@@ -558,15 +558,15 @@ async fn test_task_stop_marks_cancelled() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "停止测试").await;
 
-    let res = execute_task_tool::<tauri::test::MockRuntime>(
+    let res = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_stop",
+        "stop",
         &format!(r#"{{"task_id":"{}"}}"#, id),
         "s-1",
         "",
     )
     .await;
-    assert!(res.is_ok(), "task_stop 应成功: {:?}", res.err());
+    assert!(res.is_ok(), "task action=stop 应成功: {:?}", res.err());
 
     let snap = handle.state::<TodoStore>().snapshot().await;
     assert_eq!(snap.todos[0].status, "cancelled");
@@ -576,9 +576,9 @@ async fn test_task_stop_marks_cancelled() {
 async fn test_task_get_returns_summary() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "查询测试").await;
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_get",
+        "get",
         &format!(r#"{{"task_id":"{}"}}"#, id),
         "s-1",
         "",
@@ -589,16 +589,16 @@ async fn test_task_get_returns_summary() {
     assert!(out.contains("pending"), "out={out}");
 }
 
-// ---------- task_wait ----------
+// ---------- task action=wait ----------
 
 #[tokio::test]
 async fn test_task_wait_pending_returns_immediately() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "等待测试").await;
     let started = std::time::Instant::now();
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_wait",
+        "wait",
         &format!(r#"{{"task_ids":["{}"]}}"#, id),
         "s-1",
         "",
@@ -608,7 +608,7 @@ async fn test_task_wait_pending_returns_immediately() {
     assert!(out.contains("pending"), "out={out}");
     assert!(out.contains(id.as_str()), "out={out}");
     // exec=false 无 exec_task_id → 立即终态，不走轮询，不阻塞
-    assert!(started.elapsed().as_secs() < 5, "task_wait 不应阻塞");
+    assert!(started.elapsed().as_secs() < 5, "task action=wait 不应阻塞");
 }
 
 #[tokio::test]
@@ -618,9 +618,9 @@ async fn test_task_wait_mode_any_all_fast() {
     let id2 = create_pending_task(&handle, "等待B").await;
     for mode in ["any", "all"] {
         let started = std::time::Instant::now();
-        let out = execute_task_tool::<tauri::test::MockRuntime>(
+        let out = execute_task_action::<tauri::test::MockRuntime>(
             &handle,
-            "task_wait",
+            "wait",
             &format!(r#"{{"task_ids":["{}","{}"],"mode":"{}"}}"#, id1, id2, mode),
             "s-1",
             "",
@@ -648,9 +648,9 @@ async fn test_task_wait_timeout_999_no_panic() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "钳制测试").await;
     let started = std::time::Instant::now();
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_wait",
+        "wait",
         &format!(r#"{{"task_ids":["{}"],"timeout_secs":999}}"#, id),
         "s-1",
         "",
@@ -662,7 +662,7 @@ async fn test_task_wait_timeout_999_no_panic() {
     assert!(started.elapsed().as_secs() < 5, "999 应被钳制且不阻塞");
 }
 
-/// 双 lane 抢占（2026-08-25）：回合取消令牌已取消 → task_wait 立即中止（Err），
+/// 双 lane 抢占（2026-08-25）：回合取消令牌已取消 → task action=wait 立即中止（Err），
 /// 不等满 240s；回合计时器 pause_for_session 必须已恢复（无暂停泄漏）。
 #[tokio::test]
 async fn test_task_wait_aborts_on_turn_cancel() {
@@ -703,9 +703,9 @@ async fn test_task_wait_aborts_on_turn_cancel() {
         .await;
 
     let started = std::time::Instant::now();
-    let err = execute_task_tool::<tauri::test::MockRuntime>(
+    let err = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_wait",
+        "wait",
         &format!(r#"{{"task_ids":["{}"],"timeout_secs":240}}"#, id),
         "s-1",
         "",
@@ -728,14 +728,14 @@ async fn test_task_wait_aborts_on_turn_cancel() {
 async fn test_task_wait_missing_args() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     // 缺 task_ids
-    let err = execute_task_tool::<tauri::test::MockRuntime>(&handle, "task_wait", "{}", "s-1", "")
+    let err = execute_task_action::<tauri::test::MockRuntime>(&handle, "wait", "{}", "s-1", "")
         .await
         .unwrap_err();
     assert!(err.contains("task_ids"), "err={err}");
     // task_ids 空数组
-    let err = execute_task_tool::<tauri::test::MockRuntime>(
+    let err = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_wait",
+        "wait",
         r#"{"task_ids":[]}"#,
         "s-1",
         "",
@@ -744,9 +744,9 @@ async fn test_task_wait_missing_args() {
     .unwrap_err();
     assert!(err.contains("task_ids"), "err={err}");
     // mode 非法
-    let err = execute_task_tool::<tauri::test::MockRuntime>(
+    let err = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_wait",
+        "wait",
         r#"{"task_ids":["x"],"mode":"bogus"}"#,
         "s-1",
         "",
@@ -760,9 +760,9 @@ async fn test_task_wait_missing_args() {
 async fn test_task_wait_nonexistent_continues() {
     let (_app, handle, _store_lock) = mock_app_with_todo();
     let id = create_pending_task(&handle, "存在任务").await;
-    let out = execute_task_tool::<tauri::test::MockRuntime>(
+    let out = execute_task_action::<tauri::test::MockRuntime>(
         &handle,
-        "task_wait",
+        "wait",
         &format!(r#"{{"task_ids":["{}","nope"]}}"#, id),
         "s-1",
         "",

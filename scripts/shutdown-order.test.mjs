@@ -44,7 +44,7 @@ const PHASES = [
   { name: '① 放行关闭 + 存窗口位置', marks: [/\*guard = true/, /save_all_positions\(app\)/] },
   { name: '② 停写者（含两处无界等待）', marks: [/startup\.cancelled\.store\(true/, /worker_finished\.load/, /\brunning\.store\(false/, /handle\.join\(\)/, /\.shutdown_all\(app\)/, /anima_running\.store\(false/, /reembed_cancel\.store\(true/, /env_cache\.stop\(\)/] },
   { name: '③ 数据库收口', marks: [/wal_checkpoint\(TRUNCATE\)/] },
-  { name: '④ 尽力而为的回收与退出', marks: [/shell_mgr\.kill_all\(\)/, /pm\.shutdown_all\(\)/, /shell_svc\.shutdown\(\)/, /pty\.kill_all\(\)/, /a2a_svc\.stop\(\)/, /pm\.shutdown\(\)/, /from_millis\(200\)/, /EVENT_APP_SHUTDOWN/, /app\.exit\(0\)/] },
+  { name: '④ 尽力而为的回收与退出', marks: [/shell_mgr\.kill_all\(\)/, /pm\.shutdown_all\(\)/, /exec_rt\.shutdown\(\)/, /pty\.kill_all\(\)/, /a2a_svc\.stop\(\)/, /pm\.shutdown\(\)/, /from_millis\(200\)/, /EVENT_APP_SHUTDOWN/, /app\.exit\(0\)/] },
 ]
 
 const at = (body, re) => body.search(re)

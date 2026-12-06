@@ -144,7 +144,7 @@ onMounted(async () => {
   await load()
 })
 
-// Agent 经对话改 MCP（mcp_manage 工具）→ config://changed → 此处热刷新
+// Agent 经对话改 MCP（mcp 工具）→ config://changed → 此处热刷新
 // （订阅生命周期经 useTauriEvents 收口，卸载必释放）
 useTauriEvents(() => [
   listen<{ key: string }>(EVENT.CONFIG_CHANGED, (event) => {

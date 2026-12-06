@@ -57,7 +57,7 @@ fn allowed_windows(cmd: &FrontendCmd) -> &'static [&'static str] {
         | FrontendCmd::TtsSynthesize { .. } => &["hub", "chat-room", "deskpet"],
 
         // OrchestratorListActive：agent-space 委托执行卡只读拉取活跃子代理
-        //（2026-08-14 打通 todo ↔ 委托栏：LLM task_create 与前端 delegateTask 同源 ProcessManager）
+        //（2026-08-14 打通 todo ↔ 委托栏：LLM task action=create 与前端 delegateTask 同源 ProcessManager）
         FrontendCmd::OrchestratorListActive => &["hub", "chat-room", "deskpet", "agent-space"],
 
         // SubmitToolConfirmation：确认弹窗 UI（2026-08-11 复活）——hub/chat-room/deskpet 均可批准

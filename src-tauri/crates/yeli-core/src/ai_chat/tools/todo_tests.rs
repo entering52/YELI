@@ -1,6 +1,6 @@
 /// 展示层（缺陷 G 展示层，realtest4）：cua-bc89-1 / cua-bc89-2 的 8 位截断都是
 /// "cua-bc89"——AI 连续两轮把列表误读成「步骤共用 id」→ step complete 报
-/// 「找不到唯一目标」。task_list 必须能区分步骤：完整 id 展示。
+/// 「找不到唯一目标」。task action=list 必须能区分步骤：完整 id 展示。
 #[test]
 fn test_format_todo_list_distinguishes_cua_step_ids() {
     let s = TodoState {
@@ -242,17 +242,7 @@ async fn test_todo_complete_updates_status() {
 }
 
 #[tokio::test]
-async fn test_plan_create() {
-    let store = TodoStore::new();
-    let res = apply_action(&store, "plan", r#"{"action":"create","plan":{"title":"重构","goal":"改进架构","steps":[{"title":"分析"},{"title":"实现"}]}}"#).await;
-    assert!(res.is_ok());
-    let snap = store.snapshot().await;
-    assert_eq!(snap.plan_title.as_deref(), Some("重构"));
-    assert_eq!(snap.steps.len(), 2);
-}
-
-#[tokio::test]
-async fn test_todo_update_and_plan_complete() {
+async fn test_todo_update_changes_title_and_status() {
     let store = TodoStore::new();
     apply_action(
         &store,
@@ -268,32 +258,21 @@ async fn test_todo_update_and_plan_complete() {
     let snap = store.snapshot().await;
     assert_eq!(snap.todos[0].title, "A改");
     assert_eq!(snap.todos[0].status, "in_progress");
-
-    apply_action(
-        &store,
-        "plan",
-        r#"{"action":"create","plan":{"title":"计划","steps":[{"title":"步1"}]}}"#,
-    )
-    .await
-    .unwrap();
-    let snap = store.snapshot().await;
-    let step_id = snap.steps[0].id.clone();
-    let res = apply_action(
-        &store,
-        "plan",
-        &format!(r#"{{"action":"complete","plan":{{"id":"{}"}}}}"#, step_id),
-    )
-    .await;
-    assert!(res.is_ok());
-    assert_eq!(store.snapshot().await.steps[0].status, "completed");
 }
 
-/// P0-1 ①：todo update 同步支持计划步骤（与 task_update 同为 agent 回合内
+/// P0-1 ①：todo update 同步支持计划步骤（与 task action=update 同为 agent 回合内
 /// 标记步骤成败的 TodoStore 反向信号通道）。
 #[tokio::test]
 async fn test_todo_update_updates_steps() {
     let store = TodoStore::new();
-    apply_action(&store, "plan", r#"{"action":"create","plan":{"title":"计划","steps":[{"title":"步1"},{"title":"步2"}]}}"#).await.unwrap();
+    {
+        // 步骤由 goal 引擎投影 / task 工具写入；这里直接构造两个步骤
+        let mut s = store.inner.lock().await;
+        for (i, title) in ["步1", "步2"].iter().enumerate() {
+            s.steps
+                .push(test_todo_item(format!("step-{i}-uuid"), title.to_string(), i as u32));
+        }
+    }
     let snap = store.snapshot().await;
     let step_id = snap.steps[0].id.clone();
     let res = apply_action(
@@ -504,80 +483,6 @@ async fn test_todo_complete_by_title() {
     .unwrap();
     assert!(out.contains("已完成 1 项"), "out={out}");
     assert_eq!(store.snapshot().await.todos[0].status, "completed");
-}
-
-/// plan complete 同样：title 匹配 + 0 匹配报错
-#[tokio::test]
-async fn test_plan_complete_by_title_and_unknown() {
-    let store = TodoStore::new();
-    apply_action(&store, "plan", r#"{"action":"create","plan":{"title":"计划","steps":[{"title":"步1"},{"title":"步1"}]}}"#).await.unwrap();
-    // 同名两步按标题一次性完成
-    let out = apply_action(
-        &store,
-        "plan",
-        r#"{"action":"complete","plan":{"title":"步1"}}"#,
-    )
-    .await
-    .unwrap();
-    assert_eq!(out, "计划步骤已完成");
-    let snap = store.snapshot().await;
-    assert!(
-        snap.steps.iter().all(|s| s.status == "completed"),
-        "同名步骤应全部完成"
-    );
-    // 未知标题 → 报错
-    let res = apply_action(
-        &store,
-        "plan",
-        r#"{"action":"complete","plan":{"title":"不存在"}}"#,
-    )
-    .await;
-    assert!(res.is_err());
-}
-
-/// e2e 实测（2026-08-15 12:03 会话）：format_todo_list 步骤行只显示「序号. 标题」，
-/// 模型拿不到 uuid 自然回传序号 → 旧逻辑 0 匹配报错。现为序号匹配。
-#[tokio::test]
-async fn test_plan_complete_by_ordinal() {
-    let store = TodoStore::new();
-    apply_action(&store, "plan", r#"{"action":"create","plan":{"title":"测试计划","steps":[{"title":"测试条目1"},{"title":"测试条目2"}]}}"#).await.unwrap();
-    let out = apply_action(&store, "plan", r#"{"action":"complete","plan":{"id":"1"}}"#)
-        .await
-        .unwrap();
-    assert_eq!(out, "计划步骤已完成");
-    let snap = store.snapshot().await;
-    assert_eq!(snap.steps[0].status, "completed", "序号 1 应命中第一步");
-    assert_eq!(snap.steps[1].status, "pending", "序号 1 不应误中第二步");
-}
-
-/// 1~3 位非数字短 id 不再做 uuid 前缀匹配（撞 hex 前缀会误中随机步骤）；
-/// 但同请求带 title 时仍按 title 兜底命中。
-#[tokio::test]
-async fn test_plan_complete_short_id_no_false_positive_but_title_fallback() {
-    let store = TodoStore::new();
-    apply_action(&store, "plan", r#"{"action":"create","plan":{"title":"计划","steps":[{"title":"A"},{"title":"B"},{"title":"C"},{"title":"D"},{"title":"E"},{"title":"F"},{"title":"G"},{"title":"H"}]}}"#).await.unwrap();
-    // 3 位短 id（非数字）→ 不做前缀匹配，无 title → 报错而非误中
-    let res = apply_action(
-        &store,
-        "plan",
-        r#"{"action":"complete","plan":{"id":"abc"}}"#,
-    )
-    .await;
-    assert!(res.is_err(), "3 位短 id 不应走 uuid 前缀匹配");
-    // 错 id + 正确 title → title 兜底命中
-    let out = apply_action(
-        &store,
-        "plan",
-        r#"{"action":"complete","plan":{"id":"不存在的id","title":"E"}}"#,
-    )
-    .await
-    .unwrap();
-    assert_eq!(out, "计划步骤已完成");
-    let snap = store.snapshot().await;
-    assert_eq!(
-        snap.steps[4].status, "completed",
-        "title 兜底应命中第五步 E"
-    );
 }
 
 /// todo complete：短 id（≥4 位）前缀匹配仍工作；1 位数字 id 不误中

@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// 路由①：delegate_to_* → 直连 task_create（TodoStore 登记 + ProcessManager spawn）。
-/// P0（2026-08-22）：ID 断裂修复后 delegate 与 task_create 同一代码路径。
+/// 路由①：delegate_to_* → 直连 task action=create（TodoStore 登记 + ProcessManager spawn）。
+/// P0（2026-08-22）：ID 断裂修复后 delegate 与 task action=create 同一代码路径。
 /// 单测环境 workspace 为空（make_request workspace_path=""，mock store 无全局配置）
 /// → spawn 前置校验失败（validate_cwd 拒绝空 cwd）→ Err「委托任务启动失败」
 /// （LLM 可感知失败，不再是假 ack）+ TodoStore 登记 failed 任务 + 不发 DelegateRequest。
@@ -29,11 +29,11 @@ async fn test_dispatch_tool_delegate_route() {
     )
     .await;
 
-    // 空 workspace → task_create spawn 失败 → Err
+    // 空 workspace → task action=create spawn 失败 → Err
     let err = result.expect_err("空 workspace 应 spawn 失败");
     assert!(err.contains("委托任务启动失败"), "err={err}");
 
-    // 失败也登记 TodoStore（failed 状态；task_get 可查，不再凭空消失）
+    // 失败也登记 TodoStore（failed 状态；task action=get 可查，不再凭空消失）
     let store = handle.state::<crate::ai_chat::tools::todo::TodoStore>();
     let snap = store.snapshot().await;
     assert_eq!(snap.todos.len(), 1, "应登记 1 条委托任务");
@@ -421,19 +421,17 @@ async fn test_dispatch_bash_session_grant_does_not_bypass_confirm_gate() {
 }
 
 /// 路由③'：auto 模式默认（tools.confirmWrites 未配置 → false）——
-/// Confirm 级内置工具（bash 白名单程序）不经确认门直接执行
+/// Confirm 级内置工具（bash，默认 Git Bash 后端；单程序白名单命令）不经确认门直接执行
 #[tokio::test]
 async fn test_dispatch_tool_confirm_auto_mode_direct_execute() {
     let (app, handle, _store_lock) = mock_app();
     let _ = app; // 无需监听确认事件
+    handle.manage(std::sync::Arc::new(crate::exec_runtime::ExecRuntime::new()));
 
     let tmp = tempfile::tempdir().expect("tempdir created");
-    let request = make_request(vec![tool_def("bash", DangerLevel::Confirm)]);
-    let args = serde_json::json!({
-        "command": "node --version",
-        "cwd": tmp.path(),
-    })
-    .to_string();
+    let mut request = make_request(vec![tool_def("bash", DangerLevel::Confirm)]);
+    request.workspace_path = tmp.path().to_string_lossy().into_owned();
+    let args = serde_json::json!({ "command": "node --version" }).to_string();
     let result =
         dispatch_tool::<tauri::test::MockRuntime>(&handle, &request, "bash", &args, "c1").await;
     let out = result.expect("auto 模式应直接执行 bash");
@@ -455,24 +453,23 @@ async fn test_dispatch_tool_unregistered_route() {
 // ---------- A3（L1-1b）：汇报型回合 dispatch_tool 收窄 ----------
 
 /// 汇报型回合（HiddenReport/GoalCompletionReport）只放行 Safe 清单——
-/// 禁用矩阵：todo/plan（写操作无确认）、ask（幽灵弹窗）、delegate_to_*（递归委托）、
-/// bash/write/edit/apply_patch/webfetch/task_create/task_stop/task_update、MCP 工具。
+/// 禁用矩阵：todo（写操作无确认）、ask（幽灵弹窗）、delegate_to_*（递归委托）、
+/// bash/write/edit/webfetch、mcp/vision/media_image、task 的写 action（create/update/stop）、
+/// config 的 set、skill 的 install/remove、MCP 工具。
 #[tokio::test]
 async fn test_dispatch_tool_report_turn_rejects_unsafe_tools() {
     let (_app, handle, _store_lock) = mock_app();
     let blocked = [
         "todo",
-        "plan",
         "ask",
         "im_send",
         "bash",
         "write",
         "edit",
-        "apply_patch",
         "webfetch",
-        "task_create",
-        "task_stop",
-        "task_update",
+        "mcp",
+        "vision",
+        "media_image",
         "delegate_to_opencode",
         "mcp:server:some_tool", // MCP 工具同样不放行
     ];
@@ -492,21 +489,57 @@ async fn test_dispatch_tool_report_turn_rejects_unsafe_tools() {
     }
 }
 
-/// 汇报型回合放行 Safe 工具：task_list（只读、Safe）正常执行返回清单。
+/// 汇报型回合按 action 收窄合并工具：写 action（task create/update/stop、config set、
+/// skill install/remove）与缺省 action 被拒，错误文案点明可用的只读 action。
+#[tokio::test]
+async fn test_dispatch_tool_report_turn_narrows_merged_tools_by_action() {
+    let (_app, handle, _store_lock) = mock_app();
+    let blocked = [
+        ("task", r#"{"action":"create","title":"x","exec":false}"#),
+        (
+            "task",
+            r#"{"action":"update","task_id":"x","status":"completed"}"#,
+        ),
+        ("task", r#"{"action":"stop","task_id":"x"}"#),
+        ("task", r#"{"action":"view","task_id":"x"}"#),
+        ("task", "{}"),
+        ("config", r#"{"action":"set","key":"theme","value":"x"}"#),
+        ("skill", r#"{"action":"install","name":"x","content":"y"}"#),
+        ("skill", r#"{"action":"remove","name":"x"}"#),
+    ];
+    for kind in [TurnKind::HiddenReport, TurnKind::GoalCompletionReport] {
+        let mut request = make_request(vec![]);
+        request.turn_kind = kind.clone();
+        for (tool, args) in blocked {
+            let err =
+                dispatch_tool::<tauri::test::MockRuntime>(&handle, &request, tool, args, "c1")
+                    .await
+                    .expect_err(&format!("{kind:?} + {tool} {args} 必须被收窄拒绝"));
+            assert!(err.contains("禁用") && err.contains("只读 action"), "{err}");
+        }
+    }
+}
+
+/// 汇报型回合放行 Safe 工具：task action=list（只读、Safe）正常执行返回清单。
 #[tokio::test]
 async fn test_dispatch_tool_report_turn_allows_safe_tools() {
     let (_app, handle, _store_lock) = mock_app();
     for kind in [TurnKind::HiddenReport, TurnKind::GoalCompletionReport] {
         let mut request = make_request(vec![]);
         request.turn_kind = kind.clone();
-        let result =
-            dispatch_tool::<tauri::test::MockRuntime>(&handle, &request, "task_list", "{}", "c1")
-                .await;
-        let out = result.unwrap_or_else(|_| panic!("{kind:?} 应放行 Safe 工具 task_list"));
-        assert!(!out.is_empty(), "{kind:?} task_list 输出不应为空: {out}");
+        let result = dispatch_tool::<tauri::test::MockRuntime>(
+            &handle,
+            &request,
+            "task",
+            r#"{"action":"list"}"#,
+            "c1",
+        )
+        .await;
+        let out = result.unwrap_or_else(|e| panic!("{kind:?} 应放行只读 task list: {e}"));
+        assert!(!out.is_empty(), "{kind:?} task list 输出不应为空: {out}");
         assert!(
             !out.contains("禁用"),
-            "{kind:?} task_list 不应被收窄: {out}"
+            "{kind:?} task list 不应被收窄: {out}"
         );
     }
 }

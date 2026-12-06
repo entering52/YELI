@@ -1,4 +1,5 @@
 // 私有终态提交 → SessionListeners 路由 → drainer/Pump/TodoStore；公开事件仅展示。
+// 共用同一套 Session 夹具，附带 world 块资源仪表与 context_fold 折叠落盘的会话级测试。
 // 不调用 LLM、ConfigManager 或桌面，发布返回即为回填屏障。
 use super::listeners::SessionListeners;
 use super::*;
@@ -628,4 +629,158 @@ async fn world_block_only_shows_delegations_bound_to_this_thread() {
         "无本线程任务时不出现任务行：{block}"
     );
     assert!(!block.contains("不等于产物已验收"), "{block}");
+}
+
+/// 资源仪表：空会话不出；有消耗后作为 `<world>` 末行出现（核心块为空时单独成块）；
+/// 仪表不进 WorldState 落盘口径（`build_world_core` 不含仪表）。
+#[tokio::test]
+async fn world_block_meter_only_after_consumption() {
+    use crate::session_loop::world_state::{build_world_block, build_world_core};
+
+    let app = mock_app();
+    let app = app.handle();
+    let fresh = session(app, "M").await;
+    assert_eq!(
+        build_world_block(app, Some(&fresh.sess)).await,
+        "",
+        "空会话（无消耗）不出仪表"
+    );
+
+    {
+        let mut ctx = fresh.sess.context().lock().await;
+        ctx.record_usage(42_100, 500);
+        ctx.record_turn_metrics(35_400, 0, 3_200);
+    }
+    assert_eq!(
+        build_world_block(app, Some(&fresh.sess)).await,
+        "<world>\n资源仪表: 上下文 42.1k/200k (21%) · 缓存命中 84% · 上轮 3.2s\n</world>"
+    );
+    assert_eq!(
+        build_world_core(app, Some(&fresh.sess)).await,
+        "",
+        "仪表不进核心块（不影响 WorldState 落盘 hash）"
+    );
+
+    // 供应商没返回缓存读数 → 省略缓存段
+    fresh
+        .sess
+        .context()
+        .lock()
+        .await
+        .record_turn_metrics(0, 0, 3_200);
+    let block = build_world_block(app, Some(&fresh.sess)).await;
+    assert!(
+        block.contains("资源仪表: 上下文 42.1k/200k (21%) · 上轮 3.2s"),
+        "{block}"
+    );
+    assert!(!block.contains("缓存命中"), "{block}");
+}
+
+/// context_fold 折叠的两条落盘路径（经 pre-sampling 消费）。
+/// 测试环境没有配置 provider：如果折叠走了 LLM 摘要调用必然失败，因此「折叠成功」本身即零 LLM 证据。
+async fn seed_history(sess: &Session) {
+    use crate::runtime::history::{ResponseItem, ResponseItemEnvelope, RolloutItem};
+    let mut ctx = sess.context().lock().await;
+    for (role, text, turn) in [
+        ("user", "请把导出模块重构一下", "t1"),
+        ("assistant", "已改 src/export.rs，测试通过", "t1"),
+        ("user", "再补一个 CSV 导出", "t2"),
+    ] {
+        ctx.record(RolloutItem::ResponseItem(ResponseItemEnvelope {
+            item: ResponseItem::message(role, text),
+            turn_id: Some(turn.into()),
+        }));
+    }
+}
+
+#[tokio::test]
+async fn context_fold_with_summary_lands_model_summary_without_llm() {
+    use crate::runtime::history::RolloutItem;
+    use crate::runtime::thread_store::{LoadThreadHistoryParams, ThreadStore};
+
+    let app = mock_app();
+    let app = app.handle();
+    let t = session(app, "F1").await;
+    seed_history(&t.sess).await;
+
+    t.sess
+        .request_context_fold(Some("交接：已改 src/export.rs；待决：CSV 编码".into()))
+        .await;
+    crate::runtime::compact::run_pre_sampling_compact(&t.sess, app).await;
+
+    assert_eq!(
+        t.sess.take_context_fold_request().await,
+        None,
+        "pre-sampling 已消费请求"
+    );
+    // 模型写的摘要进入有效历史（置为 system 「历史摘要」块）
+    let msgs = t.sess.context().lock().await.prompt_history_messages();
+    let summary_msg = msgs
+        .iter()
+        .find(|m| {
+            m.role == "system"
+                && m.content
+                    .contains("交接：已改 src/export.rs；待决：CSV 编码")
+        })
+        .unwrap_or_else(|| panic!("摘要未进入有效历史: {msgs:?}"));
+    assert!(summary_msg.content.starts_with("<历史摘要>"));
+    // 旧的 assistant 输出被折叠掉（只保留近期 user 意图 + 摘要）
+    assert!(
+        !msgs.iter().any(|m| m.content.contains("测试通过")),
+        "{msgs:?}"
+    );
+    // 落盘到 rollout：Compacted 携带摘要 + 原始条目归档
+    let history = t
+        .sess
+        .store
+        .load_history(LoadThreadHistoryParams {
+            thread_id: t.sess.thread_id.clone(),
+            include_archived: true,
+        })
+        .await
+        .unwrap();
+    let compacted = history
+        .items
+        .iter()
+        .find_map(|i| match i {
+            RolloutItem::Compacted(c) => Some(c),
+            _ => None,
+        })
+        .expect("rollout 应有 Compacted 条目");
+    assert!(compacted.message.contains("待决：CSV 编码"));
+    assert_eq!(
+        compacted.replacement_history.as_ref().map(Vec::len),
+        Some(3)
+    );
+}
+
+#[tokio::test]
+async fn context_fold_without_summary_resets_to_clean_window() {
+    let app = mock_app();
+    let app = app.handle();
+    let t = session(app, "F2").await;
+    seed_history(&t.sess).await;
+
+    t.sess.request_context_fold(None).await;
+    crate::runtime::compact::run_pre_sampling_compact(&t.sess, app).await;
+
+    let msgs = t.sess.context().lock().await.prompt_history_messages();
+    assert!(
+        msgs.iter()
+            .any(|m| m.role == "system" && m.content.contains("未生成摘要")),
+        "无摘要重置只留归档指引: {msgs:?}"
+    );
+    assert!(
+        !msgs.iter().any(|m| m.content.contains("测试通过")),
+        "{msgs:?}"
+    );
+    assert_eq!(t.sess.take_context_fold_request().await, None);
+    // 带空白摘要等同无摘要重置
+    t.sess.request_context_fold(Some("  ".into())).await;
+    crate::runtime::compact::run_pre_sampling_compact(&t.sess, app).await;
+    let msgs = t.sess.context().lock().await.prompt_history_messages();
+    assert!(
+        msgs.iter().any(|m| m.content.contains("未生成摘要")),
+        "{msgs:?}"
+    );
 }

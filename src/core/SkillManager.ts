@@ -41,7 +41,7 @@ export const SKILLS_LIST_KEY = 'skills.list'
 
 /**
  * 技能文件变更广播 key（`config://changed` payload 的 `key`）。
- * Rust `config_tool` 的 skill_manage 安装/删除技能文件后发它，前端据此热重载
+ * Rust `config_tool` 的 skill 安装/删除技能文件后发它，前端据此热重载
  * 文件源列表。与 Rust `skill_tool::SKILLS_FILES_KEY` 同源。
  */
 export const SKILLS_FILES_KEY = 'skills.files'

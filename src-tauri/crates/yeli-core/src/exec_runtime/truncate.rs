@@ -5,7 +5,7 @@
 //!
 //! 策略选择（未来拓展按此选型）:
 //! - `truncate_str` / `truncate_str_with_marker`: 单行硬截断（丢弃，带或不带信号）
-//! - `soft_wrap_line`: 长行软换行（零丢失 —— bash/task_output 这类内容全有用的场景）
+//! - `soft_wrap_line`: 长行软换行（零丢失 —— bash/task action=output 这类内容全有用的场景）
 //! - `truncate_with_preview`: 头预览 + 总量 footer（read_file 类"可再取"场景）
 //! - `truncate_front_and_back` / `truncate_middle`: 头尾保留（编译输出类"两头重要"场景）
 //! - `truncate_lines_to_char_budget`: 行边界截断（多行列表场景）
@@ -23,7 +23,7 @@ pub const TRUNCATION_MARKER: &str = "…";
 ///
 /// Use this for tools where content beyond the limit is genuinely not useful
 /// to the model (e.g., grep match context) — clipped bytes are unrecoverable
-/// by the caller. For tools where all content matters (bash, task_output),
+/// by the caller. For tools where all content matters (bash, task action=output),
 /// use `soft_wrap_line` instead.
 pub fn truncate_line(line: &str, max_chars: usize) -> Cow<'_, str> {
     // Fast path: if byte length ≤ max_chars, then char count ≤ max_chars
@@ -54,7 +54,7 @@ pub fn truncate_line(line: &str, max_chars: usize) -> Cow<'_, str> {
 ///
 /// Returns `Cow::Borrowed` if the line is already within `wrap_width` (zero-copy).
 ///
-/// This is the correct strategy for bash and task_output, where the total output
+/// This is the correct strategy for bash and task action=output, where the total output
 /// is already size-bounded and the model benefits from seeing all of it.
 /// The problem with long lines isn't size — it's that the model has no structure
 /// to anchor on. Wrapping adds that structure without losing content.

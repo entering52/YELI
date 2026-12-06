@@ -135,7 +135,6 @@ fn test_tool_danger_level_builtin() {
     assert_eq!(tool_danger_level("glob", &req), DangerLevel::Safe);
     assert_eq!(tool_danger_level("websearch", &req), DangerLevel::Safe);
     assert_eq!(tool_danger_level("todo", &req), DangerLevel::Safe);
-    assert_eq!(tool_danger_level("plan", &req), DangerLevel::Safe);
     assert_eq!(tool_danger_level("write", &req), DangerLevel::Confirm);
     assert_eq!(tool_danger_level("edit", &req), DangerLevel::Confirm);
     assert_eq!(tool_danger_level("bash", &req), DangerLevel::Confirm);
@@ -144,119 +143,10 @@ fn test_tool_danger_level_builtin() {
 
 // ---------- 并行组分类器（2026-08-21）----------
 
-/// `history` 工具端到端（2026-09-23 改造为「全量对话记录」检索）：
-/// 真实 app_data_dir 里的库 → 跨会话命中、范围收窄、2 字兜底、缺 query 报错。
-#[tokio::test]
-async fn test_execute_history_tool_searches_full_archive() {
-    use tauri::Manager;
-
-    let _store_lock = crate::config::test_store_lock();
-    let app = tauri::test::mock_builder()
-        .build(crate::test_support::isolated_mock_context())
-        .expect("mock app build failed");
-    let handle = app.handle().clone();
-
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let s1 = format!("hist_tool_s1_{nonce}");
-    let s2 = format!("hist_tool_s2_{nonce}");
-
-    let dir = handle.path().app_data_dir().expect("app_data_dir");
-    std::fs::create_dir_all(dir.join("data")).expect("data dir");
-    {
-        let conn = rusqlite::Connection::open(dir.join("data").join("yeli.db")).expect("open db");
-        crate::chat_index::ensure_chat_index(&conn, false).expect("ensure index");
-        for (role, content, sid) in [
-            ("user", format!("我喜欢喝美式咖啡{nonce}"), s1.as_str()),
-            (
-                "assistant",
-                format!("好的，记住了你的口味{nonce}"),
-                s1.as_str(),
-            ),
-            (
-                "user",
-                format!("别的会话里也提到美式咖啡{nonce}"),
-                s2.as_str(),
-            ),
-        ] {
-            conn.execute(
-                "INSERT INTO chat_history (role, content, session_id, source)
-                     VALUES (?1, ?2, ?3, 'local')",
-                rusqlite::params![role, content, sid],
-            )
-            .expect("seed");
-        }
-    }
-
-    // 默认 = 跨全部会话（这正是与旧「本会话 LIKE」版的本质差别）
-    let all = execute_anima_history_tool(&handle, r#"{"query":"美式咖啡"}"#, &s1)
-        .await
-        .expect("tool call");
-    assert!(all.contains("全部会话"), "{all}");
-    assert!(all.contains("命中 2 条"), "{all}");
-    assert!(all.contains("[本会话]"), "同会话命中应标注: {all}");
-    assert!(all.contains("美式咖啡"), "应返回命中处原文: {all}");
-
-    // session:"current" 收窄
-    let cur =
-        execute_anima_history_tool(&handle, r#"{"query":"美式咖啡","session":"current"}"#, &s1)
-            .await
-            .expect("tool call");
-    assert!(cur.contains("命中 1 条"), "{cur}");
-
-    // 2 字中文查询走 LIKE 兜底（trigram 结构性失效的兜底锚）
-    let short = execute_anima_history_tool(&handle, r#"{"query":"美式"}"#, &s1)
-        .await
-        .expect("tool call");
-    assert!(short.contains("命中 2 条"), "双字查询必须命中: {short}");
-
-    // 收窄范围 0 命中 → 主动提示可跨会话重试
-    let narrowed_empty = execute_anima_history_tool(
-        &handle,
-        &format!(r#"{{"query":"美式咖啡","session":"不存在的前缀-{nonce}"}}"#),
-        &s1,
-    )
-    .await
-    .expect("tool call");
-    assert!(
-        narrowed_empty.contains("session:\"all\""),
-        "0 命中且范围收窄时应引导放宽: {narrowed_empty}"
-    );
-
-    // 缺 query → 明确报错（不静默返回空）
-    assert!(execute_anima_history_tool(&handle, r#"{}"#, &s1)
-        .await
-        .is_err());
-
-    // 角色过滤生效
-    let only_user =
-        execute_anima_history_tool(&handle, r#"{"query":"美式咖啡","role":"user"}"#, &s1)
-            .await
-            .expect("tool call");
-    assert!(only_user.contains("命中 2 条"), "{only_user}");
-}
-
 #[test]
 fn test_is_concurrency_safe_readonly_tools() {
     // 只读检索类 → 可并行
-    for name in [
-        "read",
-        "grep",
-        "glob",
-        "websearch",
-        "webfetch",
-        "memory",
-        "history",
-        "task_list",
-        "task_get",
-        "task_output",
-        "config_get",
-        "bash_output",
-        "bash_list",
-        "read_image",
-    ] {
+    for name in ["read", "grep", "glob", "websearch", "webfetch", "memory"] {
         assert!(is_concurrency_safe(name), "{name} 应可并行");
     }
 }
@@ -269,24 +159,18 @@ fn test_is_concurrency_safe_stateful_tools_excluded() {
         "edit",
         "bash",
         "shell",
-        "shell_env",
-        "bash_kill",
-        "apply_patch",
+        "exec_job",
         "todo",
-        "plan",
-        "task_create",
-        "task_stop",
-        "task_update",
-        "task_wait",
+        "task",
         "ask",
         "im_send",
         "skill",
         "memory_write",
         "goal_control",
-        "config_set",
-        "mcp_manage",
-        "skill_manage",
-        "screenshot",
+        "config",
+        "mcp",
+        "vision",
+        "media_image",
         "show_float",
         // MCP/插件/未知工具
         "mcp_some_tool",
@@ -298,17 +182,18 @@ fn test_is_concurrency_safe_stateful_tools_excluded() {
 }
 
 #[test]
-fn test_tool_danger_level_task_tools_whitelist() {
-    // 2026-08-11 任务工具白名单：task_list/get/output 只读 → Safe；
-    // task_create/stop/update 与 ask 保持 Confirm（ask 必须命中 dispatch 无条件门）
+fn test_tool_danger_level_merged_tools_use_strictest_catalog_level() {
+    // 2026-12-06：只读/写并存的工具合并为单一 action 工具后，目录等级取最严的 Confirm；
+    // 按 action 细分（list/get/… → Safe）由 dispatch 用 `effective_danger_level` 完成（见 tools::tests）。
+    // ask 必须仍命中 dispatch 无条件门。
     let req = make_request(vec![]);
-    assert_eq!(tool_danger_level("task_list", &req), DangerLevel::Safe);
-    assert_eq!(tool_danger_level("task_get", &req), DangerLevel::Safe);
-    assert_eq!(tool_danger_level("task_output", &req), DangerLevel::Safe);
-    assert_eq!(tool_danger_level("task_create", &req), DangerLevel::Confirm);
-    assert_eq!(tool_danger_level("task_stop", &req), DangerLevel::Confirm);
-    assert_eq!(tool_danger_level("task_update", &req), DangerLevel::Confirm);
-    assert_eq!(tool_danger_level("ask", &req), DangerLevel::Confirm);
+    for name in ["task", "config", "skill", "mcp", "vision", "ask"] {
+        assert_eq!(
+            tool_danger_level(name, &req),
+            DangerLevel::Confirm,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -333,12 +218,6 @@ fn test_danger_level_from_tools_forbidden() {
 fn test_danger_level_memory_safe_when_not_in_tools() {
     let req = make_request(vec![]);
     assert_eq!(tool_danger_level("memory", &req), DangerLevel::Safe);
-}
-
-#[test]
-fn test_danger_level_history_safe_when_not_in_tools() {
-    let req = make_request(vec![]);
-    assert_eq!(tool_danger_level("history", &req), DangerLevel::Safe);
 }
 
 #[test]

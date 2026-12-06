@@ -5,7 +5,7 @@
 //   2. 产品方只把 Agnes 放进**预设列表**——选预设 = 预填 base_url 与建议模型，
 //      **不预填 key、不自动生效**（验收 A8 断言的就是这个）；
 //   3. key **不进 config**，只进 keyring（DPAPI）。`crate::config::SENSITIVE_KEY_PREFIXES`
-//      里**没有** `media.` 前缀，所以「靠 config_get 拦 key」这条路在当前代码里不成立
+//      里**没有** `media.` 前缀，所以「靠 config action=get 拦 key」这条路在当前代码里不成立
 //      —— 改用专用账号名 + 只回 `apiKeyExists` 布尔位（对齐 `crate::config::ProviderInfo::api_key_exists`
 //      的既有范式）。⚠️ 这里一律写**符号路径**而不是「裸文件名 + 行号」：本文件所在的
 //      media 层也有一个同名 `config.rs`，那种写法会被读成本文件的行（锚见 `scripts/doc-refs.test.mjs`）。

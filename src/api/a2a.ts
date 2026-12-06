@@ -2,7 +2,7 @@
 // 职责：a2a_get_config / a2a_set_enabled / a2a_set_port / a2a_set_token /
 //       a2a_set_bind / a2a_set_max_calls 六个 Tauri command 的类型化薄包装。
 // 直连 command（非 rpc_handler 通道）：启动失败时后端返回 Err 字符串，由调用方呈现，不降级吞错。
-// ★ 令牌不经 config_get：它存 keyring，只能整体覆写、无法读回（故无 get_token）。
+// ★ 令牌不经 config action=get：它存 keyring，只能整体覆写、无法读回（故无 get_token）。
 
 import { invoke } from '@tauri-apps/api/core'
 import type { A2aConfig } from '@bindings/A2aConfig'

@@ -301,7 +301,7 @@ function onPromoteFile(fs: AgentSkill) {
 
 onMounted(load)
 
-// Agent 经对话改 Skill（config_set 写 skills.list / skill_manage 写 skills/*.md）
+// Agent 经对话改 Skill（config action=set 写 skills.list / skill 写 skills/*.md）
 // → config://changed → 此处热刷新（订阅生命周期经 useTauriEvents 收口，卸载必释放）
 useTauriEvents(() => [
   listen<{ key: string }>(EVENT.CONFIG_CHANGED, (event) => {

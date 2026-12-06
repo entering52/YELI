@@ -179,7 +179,7 @@ impl RuntimeState {
     }
 
     /// 活跃线程直查（无副作用: 不 resume 冷线程）。
-    /// 工具侧寻址 Session 用（new_context_window 等——回合运行中线程必然活跃，
+    /// 工具侧寻址 Session 用（context_fold 等——回合运行中线程必然活跃，
     /// ensure 会错误触发 resume/建档路径）。
     /// 用户此刻是否**正在与 AI 对话中**（有最近本地会话，且其线程有运行中的回合）。
     ///
@@ -640,7 +640,7 @@ impl RuntimeState {
     /// 有界全量关机（对应 codex shutdown_all_threads_bounded）:
     /// 逐线程 Op::Shutdown + rollout zstd 收口；超时线程计 timed_out。
     /// bound 2s——外层壳层 crate 的 ordered_shutdown 只有 3s 总预算，而这 2s 之后还剩
-    /// shell/plugins/shell_env/pty/a2a/ACP 六处回收与 200ms 音频等待。⇒ 真正"错过即丢"的
+    /// shell/plugins/exec_runtime/pty/a2a/ACP 六处回收与 200ms 音频等待。⇒ 真正"错过即丢"的
     /// 两步（WAL checkpoint、窗口位置）已被挪到本调用**之后立即执行**，不受后面回收超时影响。
     pub async fn shutdown_all<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) {
         let report = self

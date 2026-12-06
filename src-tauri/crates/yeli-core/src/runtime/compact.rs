@@ -123,7 +123,7 @@ async fn run_compact_ungated<R: tauri::Runtime>(
 }
 
 /// 构造 Compacted 条目并替换 in-memory 历史（replacement 归档 + 窗口号推进）。
-/// 摘要压缩传摘要文本；无摘要新窗口传 FRESH_WINDOW_MARKER。
+/// 摘要压缩传 LLM 摘要；模型自主折叠传交接摘要或 FOLD_RESET_MARKER。
 fn build_compacted_item(ctx: &mut ContextManager, message: String) -> RolloutItem {
     let replaced: Vec<ResponseItemEnvelope> = ctx
         .items()
@@ -153,7 +153,7 @@ fn build_compacted_item(ctx: &mut ContextManager, message: String) -> RolloutIte
     item
 }
 
-/// Compacted 条目落盘 + 事件广播（摘要压缩 / fresh window 共用尾段）。
+/// Compacted 条目落盘 + 事件广播（摘要压缩 / 模型自主折叠共用尾段）。
 async fn persist_compacted<R: tauri::Runtime>(
     sess: &Session,
     app: &AppHandle<R>,
@@ -214,49 +214,60 @@ async fn persist_compacted<R: tauri::Runtime>(
     Ok(compacted)
 }
 
-/// fresh window 归档标记（无摘要新窗口的 Compacted.message——进入模型上下文的
+/// 无摘要重置的归档标记（`context_fold` 不传 summary 时的 Compacted.message——进入模型上下文的
 /// 唯一线索，指向 memory 工具（exact:true）可检索被归档的原始条目）。
-const FRESH_WINDOW_MARKER: &str =
+const FOLD_RESET_MARKER: &str =
     "（上一上下文窗口已按请求整体归档，未生成摘要。需要早期对话细节时用 memory 工具（exact:true）检索。）";
 
-/// 无摘要新窗口（codex TokenBudget compaction / start_new_context_window 语义）:
-/// 模型经 new_context_window 工具显式请求 → 不做摘要压缩（零 LLM 调用），
-/// 当前全部条目整体搬入 replacement_history 归档，模型上下文从干净窗口开始。
-/// 原始记录不丢——rollout 审计线 + lookup_history 检索面均可用。
-pub async fn run_fresh_window_rollover<R: tauri::Runtime>(
+/// 模型交接摘要的尾注（摘要是模型自己写的，标明来源并指明原始记录去处）。
+const FOLD_SUMMARY_FOOTER: &str =
+    "（以上为模型折叠上下文时写下的交接摘要；原始记录可用 memory 工具（exact:true）检索。）";
+
+/// 模型自主折叠（`context_fold`）:
+/// - `summary = Some(文本)` → 直接以模型写的交接摘要落盘 Compacted，**零额外 LLM 摘要调用**；
+/// - `summary = None`（或空白）→ 无摘要重置，模型上下文从干净窗口开始。
+///
+/// 两条路径都把当前全部条目整体搬入 replacement_history 归档，原始记录不丢——
+/// rollout 审计线 + lookup_history 检索面均可用。
+pub async fn run_context_fold<R: tauri::Runtime>(
     sess: &Session,
     app: &AppHandle<R>,
+    summary: Option<String>,
     reason: &str,
 ) -> Result<CompactedItem, String> {
     if sess.compacting.swap(true, Ordering::SeqCst) {
         return Err("压缩已在进行中（跳过重复请求）".into());
     }
     let _gate = CompactGate(sess.compacting.clone());
+    let message = match summary.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(text) => format!("{text}\n\n{FOLD_SUMMARY_FOOTER}"),
+        None => FOLD_RESET_MARKER.to_string(),
+    };
     let item = {
         let mut ctx = sess.context().lock().await;
-        build_compacted_item(&mut ctx, FRESH_WINDOW_MARKER.to_string())
+        build_compacted_item(&mut ctx, message)
     };
     persist_compacted(sess, app, item, reason).await
 }
 
 /// pre-sampling 窗口管理（对应 codex run_pre_sampling_compact）:
-/// 1) 模型显式请求的新窗口（上回合 new_context_window 工具置位，take 消费）→
-///    无摘要 fresh window 优先（codex「compaction is the reset request」语义）；
-/// 2) 否则 token 估计超阈值 → 摘要压缩再采样。
+/// 1) 模型自主折叠请求（上回合 context_fold 工具置位，take 消费）→ 按请求落盘
+///    （带摘要直接落盘、无摘要重置，均零 LLM 调用），优先于阈值压缩；
+/// 2) 否则 token 估计超防爆窗阈值 → 摘要压缩再采样。
 ///
 /// 失败均不阻断回合（warn + 继续——旧历史仍可用）。
 pub async fn run_pre_sampling_compact<R: tauri::Runtime>(sess: &Session, app: &AppHandle<R>) {
-    if sess.take_new_context_window_request().await {
-        match run_fresh_window_rollover(sess, app, "new_context_window_request").await {
+    if let Some(summary) = sess.take_context_fold_request().await {
+        match run_context_fold(sess, app, summary, "context_fold_request").await {
             Ok(_) => return,
             Err(e) => {
-                // fresh window 失败不重试（避免同一失败原因死循环重试），但也不能因此
+                // 折叠失败不重试（避免同一失败原因死循环重试），但也不能因此
                 // 跳过阈值压缩检查——继续走下面的 should_compact() 判断，旧历史仍可用。
                 crate::emit_log(
                     app,
                     "warn",
                     "Runtime",
-                    &format!("新窗口开启失败（继续尝试阈值压缩检查）: {e}"),
+                    &format!("上下文折叠失败（继续尝试阈值压缩检查）: {e}"),
                 );
             }
         }

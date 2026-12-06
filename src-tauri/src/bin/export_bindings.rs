@@ -116,7 +116,7 @@ fn main() {
     // AskForm/AskQuestion/AskOption 三件套绑定）
     yeli_lib::events::ToolConfirmRequiredPayload::export_all().unwrap_or_default();
     // PTY 会话信息（2026-08-24：随统一 TS_RS_EXPORT_DIR 迁入，前端 PtyInfoDto 镜像源）
-    yeli_lib::shell_env::pty::PtyInfo::export_all().unwrap_or_default();
+    yeli_lib::exec_runtime::pty::PtyInfo::export_all().unwrap_or_default();
     // 线程管理（2026-08-28 前端桥: listThreads/threadStatusSnapshot/forkSessionThread）——
     // StoredThread + ThreadStatusSnapshot（递归带出 ThreadStatus/ActiveTurnSnapshot）;
     // ForkBoundarySpec 为内部 tag 枚举，前端 src/api/threads.ts 手写镜像（wire 由

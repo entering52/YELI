@@ -111,7 +111,7 @@ struct ManagedTask {
     /// 用户取消来源；终态事件沿用现有 cancel_source wire 字段。
     cancel_source: Arc<Mutex<Option<String>>>,
     /// 任务级完成通知（codex RunningTask.done 模式，2026-08-24）：终态时
-    /// notify_waiters + notify_one，等待者（collect_result / task_output 回填）只等
+    /// notify_waiters + notify_one，等待者（collect_result / task action=output 回填）只等
     /// 自己的任务。此前全局共享一个 Notify + notify_one：多任务并发时唤醒可能被
     /// 别的任务的等待者消费（错配唤醒），本任务等待者最坏要等到 300s deadline
     /// ——子代理委托「30 分钟才拿到结果」的主因之一。
@@ -205,7 +205,7 @@ impl ProcessManager {
         let base = entry.name.to_string();
 
         // 1.1 工作区根校验（L4-3，R4.4.4）：workspace_root 可能来自 LLM 工具参数
-        // （task_create）或前端 TaskBriefing（orchestrator_spawn），两个入口都未经校验。
+        // （task action=create）或前端 TaskBriefing（orchestrator_spawn），两个入口都未经校验。
         // 与 run_project_command 同款 validate_cwd：必须是存在的绝对路径目录，
         // 且不得指向系统关键目录（否则 AutoApprove 策略下 prompt 注入 C:\Windows 即获写权限）。
         // spawn 内统一校验，一次覆盖两个调用入口。
@@ -213,7 +213,7 @@ impl ProcessManager {
 
         // 2. 组装权限策略：AutoApprove + 工作区根 + 禁止路径
         // L4-6: forbidden_paths 统一绝对化 —— 调用方可传相对路径（前端 TaskBriefing /
-        // LLM task_create 都传 .git / node_modules / dist），而 check_write_path /
+        // LLM task action=create 都传 .git / node_modules / dist），而 check_write_path /
         // check_read_path / detect_out_of_scope_changes 都用 absolute.starts_with(forbidden)
         // 前缀匹配，相对路径永不命中绝对路径 → 禁路径形同虚设（agent 可自由改 .git/）。
         // 在权限边界（spawn）一次性绝对化，任何调用方都被覆盖；结果存 ManagedTask 供 collect 复用。
@@ -352,7 +352,7 @@ impl ProcessManager {
         //（monitor 的 send_prompt select 依赖此 timeout 兜底）。默认 300s 落在区间内不变。
         let timeout_duration = StdDuration::from_secs(briefing.timeout_secs.clamp(5, 3600));
         // 完成门注入（completionRequirement）：objective + 结构化完成约束 + 可选上下文。
-        // 两个入口（LLM task_create / 前端 orchestrator_spawn）都在此统一组装。
+        // 两个入口（LLM task action=create / 前端 orchestrator_spawn）都在此统一组装。
         let prompt_text = build_delegation_prompt(&briefing);
 
         // 4. 后台任务：单一 current-thread runtime 驱动 launch + monitor 完整生命周期。
@@ -868,7 +868,7 @@ impl ProcessManager {
             notify.notify_one();
 
             // B5（D8 过滤）：真正进入 cancelled 终态只来自 cancel()（用户 OrchestratorCancel /
-            // task_stop 工具），记录 "user"；超时/关机不产生 cancelled 终态（见 cancel_source 字段注释）。
+            // task action=stop 工具），记录 "user"；超时/关机不产生 cancelled 终态（见 cancel_source 字段注释）。
             let cancel_source = cancel_source_store.lock().await.clone();
             // P1 监控（2026-08-22）：取消终态同样落盘，保持终态事件全量可观测
             crate::emit_log(

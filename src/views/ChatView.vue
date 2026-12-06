@@ -311,7 +311,7 @@ const handleAttachMedia = async () => {
       } else {
         // 图片（2026-08-22 统一附件链路）：imageAdmit 规范化（EXIF/长边≤2048px/
         // ≤2MiB）+ content-addressed 持久存储，返回 [image:sha256:...] 引用标记——
-        // 与 read_image 工具同管线，请求构建期 Rust 侧展开为多模态 image 块，
+        // 与 vision action=read 工具同管线，请求构建期 Rust 侧展开为多模态 image 块，
         // 模型真正看到图片字节（旧链路只发 asset:// URL 文本，模型无法视觉理解）。
         // 渲染由 MessageBubble 经 useImageRefs 解析；此处预热缓存跳过 RPC 回查。
         const ref = await imageAdmit(selected)

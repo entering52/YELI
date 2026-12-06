@@ -88,26 +88,18 @@ fn read_configured_max_rounds<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> O
     }
 }
 
-/// bash 命令白名单所需的 app_data 目录。解析失败 → None = 视为「无白名单」，
+/// 命令行工具（bash/shell）白名单所需的 app_data 目录。解析失败 → None = 视为「无白名单」，
 /// 按配置正常走确认门（白名单只放宽门，缺席不放宽任何东西，故这里不记日志：
 /// `app_data_dir()` 失败会让 DB/skills/config 全线不可用，另有明确报错点）。
-fn bash_app_data<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> {
+fn exec_app_data<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> {
     app.path().app_data_dir().ok()
 }
 
-/// 取 bash 工具参数里的原始命令串（校验与落盘用**原始串**；规范形只用于匹配/展示）。
+/// 取命令行工具参数里的原始命令串（校验与落盘用**原始串**；规范形只用于匹配/展示）。
 fn command_arg(args: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(args)
         .ok()
         .and_then(|v| v["command"].as_str().map(str::to_string))
-}
-
-/// 取 bash 工具参数里的 cwd（缺省时调用方回落到 request.workspace_path，与
-/// `execute_bash_tool` 的 `unwrap_or(workspace)` 同语义——remember_command 的校验要用）。
-fn command_cwd(args: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(args)
-        .ok()
-        .and_then(|v| v["cwd"].as_str().map(str::to_string))
 }
 
 /// doom-loop 检测阈值：同一 (tool, args) 签名在本回合累计出现达到该次数即注入警告
@@ -298,7 +290,7 @@ pub(crate) async fn run_turn_body<R: tauri::Runtime>(
                             server,
                             ToolDefinition {
                                 name: name.to_string(),
-                                // 批 225：注入面瘦身在此发生（截断标记指路 mcp_doc 按需拉取）
+                                // 批 225：注入面瘦身在此发生（截断标记指路 mcp action=doc 按需拉取）
                                 description: crate::mcp_policy::shorten_mcp_description(desc),
                                 input_schema: tool["function"]["parameters"].clone(),
                                 output_schema: None,
@@ -323,9 +315,14 @@ pub(crate) async fn run_turn_body<R: tauri::Runtime>(
         // builtin_tool_definitions 从未包含它）。
         // 2026-08-21：移除 tools.enabled 总开关——与闲聊/干活模式职责重叠，危险操作
         // 防护由 tools.confirmWrites 确认门承担。
-        for mut def in crate::ai_chat::stream::filter_builtin_tools_for_turn(
-            crate::ai_chat::tools::builtin_tool_definitions(),
-            &request.turn_kind,
+        // 命令行工具互斥注入：`exec.backend` 决定只暴露 bash（git-bash）或 shell（powershell）其一。
+        let exec_kind = crate::exec_runtime::resolve_backend_kind(&app);
+        for mut def in crate::ai_chat::tools::select_exec_tool(
+            crate::ai_chat::stream::filter_builtin_tools_for_turn(
+                crate::ai_chat::tools::builtin_tool_definitions(),
+                &request.turn_kind,
+            ),
+            exec_kind,
         ) {
             crate::ai_chat::tools::media_tools::annotate_disabled_media_tool(&app, &mut def);
             crate::ai_chat::tools::task_tools::annotate_available_agents(&mut def, &agents);
@@ -1099,7 +1096,7 @@ pub(crate) async fn execute_tool_batch<R: tauri::Runtime>(
         } else {
             let (tool_call_id, name, args) = unique_calls[i];
             // 分级超时（2026-08-25，串行路径）：目录预算包裹——自管类（bash/shell
-            // 前台预算转后台、task_wait 等待语义、ask 确认门）timeout_secs=0 跳过；
+            // 前台预算转后台、task action=wait 等待语义、ask 确认门）timeout_secs=0 跳过；
             // 未知工具（MCP/插件）SLOW 默认 120s。超时中止 future 并以 Err 提交
             //（与并行组同语义），串行路径不再无限等待挂死工具。
             let budget = crate::ai_chat::tools::tool_timeout_secs(name);
@@ -1352,10 +1349,10 @@ pub(crate) fn validate_tool_output(name: &str, output: &str) -> Option<&'static 
         "websearch" | "webfetch" if output.trim().is_empty() => {
             Some("Ok 但返回空输出（上游响应可能异常）")
         }
-        // 媒体生成三工具：信封里的前缀与引用行同时是**模型的行为指令**
+        // 媒体生成两工具：信封里的前缀与引用行同时是**模型的行为指令**
         // （"已转后台"= 别再等、"已生成 N 个"= 已完成、`[image:]`/`[video:]` = 可引用）。
         // 形状破了 = 模型继续等一个不会来的结果，或以为图不存在而重做一遍。
-        "media_generate_image" | "media_edit_image" | "media_generate_video" => {
+        "media_image" | "media_generate_video" => {
             if let Some(rest) = output.strip_prefix(ENVELOPE_BACKGROUNDED_PREFIX) {
                 // 转后台：task_id 紧跟首行，前端任务卡与完成回报都按它对号
                 let task_id = rest.split('\n').next().unwrap_or_default();
@@ -1519,22 +1516,34 @@ async fn dispatch_tool<R: tauri::Runtime>(
     // 不依赖 danger level：auto 模式 confirmWrites=false 时 Confirm 级直执行，门形同虚设。
     // 禁用清单：todo/plan（工具名不区分 action，todo complete 是写操作且无用户确认）、
     // ask（无条件确认门 → 幽灵弹窗）、delegate_to_*（防隐藏回合递归委托）、bash/write/edit/
-    // apply_patch/webfetch/task_create/task_stop/task_update；MCP 工具同样不放行。
-    if is_report_turn_kind(&request.turn_kind) && !meta.is_some_and(|m| m.report_safe) {
+    // webfetch/mcp/vision/task 写 action；MCP 工具同样不放行。
+    if is_report_turn_kind(&request.turn_kind)
+        && !crate::ai_chat::tools::is_report_turn_call_safe(name, args)
+    {
         emit_log(
             app,
             "warning",
             "AI_Tool",
             &format!("blocked '{}' in report turn (safe-whitelist only)", name),
         );
-        return Err(format!(
-            "工具 '{}' 在隐藏汇报回合中禁用（只允许安全只读工具）",
-            name
-        ));
+        let hint = match crate::ai_chat::tools::report_safe_actions(name) {
+            Some(actions) => format!(
+                "（该工具在汇报回合只允许只读 action：{}）",
+                actions.join("/")
+            ),
+            None => "（只允许安全只读工具）".to_string(),
+        };
+        return Err(format!("工具 '{}' 在隐藏汇报回合中禁用{hint}", name));
     }
     let allowed = match (&request.turn_kind, &request.agent_mode) {
         (TurnKind::Perception, _) => false,
-        (TurnKind::Normal, AgentMode::Minimal) => meta.is_some_and(|m| m.minimal),
+        // 日常模式：必须同时满足「在本回合工具表里」与「属于日常集」——后者是目录不变式
+        // （minimal 标记 / 本机委派 delegate_to_*），前者让「互斥注入」与 IM 过滤在分发侧也成立：
+        // 未注入的 bash/shell（另一后端 / IM 回合）即使带 minimal 标记也不放行。
+        (TurnKind::Normal, AgentMode::Minimal) => {
+            request.tools.iter().any(|tool| tool.name == name)
+                && (meta.is_some_and(|m| m.minimal) || name.starts_with("delegate_to_"))
+        }
         _ if request.tools_curated => request.tools.iter().any(|tool| tool.name == name),
         _ => true,
     };
@@ -1557,7 +1566,7 @@ async fn dispatch_tool<R: tauri::Runtime>(
     let args = &crate::ai_chat::tools::args_guard::guard_tool_args(name, args)?;
     // R3.2.3 #34/#35: 危险等级检查（目录命中直接用；miss 才扫前端声明回退）
     let danger = match meta {
-        Some(m) => m.danger.clone(),
+        Some(_) => crate::ai_chat::tools::effective_danger_level(name, args),
         None => tool_danger_level(name, request),
     };
     // L1-3: 记录本次调用是否已获用户确认（Confirm 门批准 或 会话级 grant），
@@ -1618,7 +1627,7 @@ async fn dispatch_tool<R: tauri::Runtime>(
                 let tool_call_id = uuid::Uuid::new_v4().to_string();
                 // 显式 session_grantable=false：本门的批准只活到本次调用（不查
                 // SessionGrants），弹窗若给出「会话始终允许」就是死授权
-                let outcome = crate::ai_chat::tools::bash_tools::request_user_approval_ex(
+                let outcome = crate::ai_chat::tools::approval::request_user_approval_ex(
                     app,
                     &tool_call_id,
                     name,
@@ -1698,21 +1707,25 @@ async fn dispatch_tool<R: tauri::Runtime>(
             } else {
                 false
             };
-            // 用户命令白名单（2026-09-12，仅 bash）：命中即视为已授权 → 免弹窗。
-            // 它只放宽「确认门」，不放宽危险等级 / cwd 校验 / 内联代码拦截
-            // （那些仍在 execute_bash_tool 内执行）。
-            // canonical_command 同时供弹窗展示「将要记住的命令」（Rust 是规范形唯一来源，
-            // 前端只读不回传）。
-            let canonical_command: Option<String> = if name == "bash" && !unconditional_gate {
-                command_arg(args)
-                    .map(|c| crate::ai_chat::tools::command_allowlist::canonical_command_line(&c))
-                    .filter(|c| !c.is_empty())
-            } else {
-                None
-            };
-            let allowlist_hit = match (canonical_command.as_deref(), bash_app_data(app)) {
+            // 命令类工具的免确认快路径（`ExecPolicy::fast_path`，仅 bash/shell）：单程序形态
+            // （无 | & > < ; 等 shell 元字符）且首词命中内置程序白名单、或命中用户命令白名单
+            // （command_allowlist.txt）→ 视为已授权、免弹窗。它只放宽「确认门」，不放宽危险等级
+            // 与后端互斥校验（那些在 execute_exec_tool 内执行）。
+            // canonical_command 同时供弹窗展示「将要记住的命令」（Rust 是规范形唯一来源，前端只读不回传）；
+            // 不可记住的命令（带元字符 / 内联代码 / 本就免确认）为 None → 弹窗不提供「始终允许此命令」。
+            let exec_command: Option<String> =
+                if crate::ai_chat::tools::exec_tools::is_exec_tool(name) && !unconditional_gate {
+                    command_arg(args).filter(|c| !c.trim().is_empty())
+                } else {
+                    None
+                };
+            let canonical_command: Option<String> = exec_command
+                .as_deref()
+                .filter(|c| crate::exec_runtime::ExecPolicy::rememberable(c))
+                .map(crate::ai_chat::tools::command_allowlist::canonical_command_line);
+            let allowlist_hit = match (exec_command.as_deref(), exec_app_data(app)) {
                 (Some(cmd), Some(app_data)) => {
-                    crate::ai_chat::tools::command_allowlist_hit(app, &app_data, cmd)
+                    crate::exec_runtime::ExecPolicy::fast_path(app, &app_data, cmd)
                 }
                 _ => false,
             };
@@ -1731,7 +1744,7 @@ async fn dispatch_tool<R: tauri::Runtime>(
                 // 会话级批准检查：前端 SubmitToolConfirmation 传 approved=true 且带 grant 语义——
                 // 前端「会话始终允许」按钮将调用新命令 grantToolApproval（见 Task 9），
                 // 这里仅等待本次批准
-                let outcome = crate::ai_chat::tools::bash_tools::request_user_approval(
+                let outcome = crate::ai_chat::tools::approval::request_user_approval(
                     app,
                     &tool_call_id,
                     name,
@@ -1751,14 +1764,10 @@ async fn dispatch_tool<R: tauri::Runtime>(
                 }
                 pre_approved = true; // L1-3: Confirm 门已批准本次调用 → 下游 bash 第二道门跳过
                 ask_answers = outcome.answers;
-                // 「始终允许此命令」→ 落盘（仅 bash）。写失败只 warn：用户已批准，命令必须执行。
-                if outcome.remember && name == "bash" {
-                    if let (Some(app_data), Some(cmd)) = (bash_app_data(app), command_arg(args)) {
-                        let cwd =
-                            command_cwd(args).unwrap_or_else(|| request.workspace_path.clone());
-                        if let Err(e) = crate::ai_chat::tools::bash_tools::remember_command(
-                            &app_data, &cmd, &cwd,
-                        ) {
+                // 「始终允许此命令」→ 落盘（仅 bash/shell）。写失败只 warn：用户已批准，命令必须执行。
+                if outcome.remember && crate::ai_chat::tools::exec_tools::is_exec_tool(name) {
+                    if let (Some(app_data), Some(cmd)) = (exec_app_data(app), command_arg(args)) {
+                        if let Err(e) = crate::exec_runtime::ExecPolicy::remember(&app_data, &cmd) {
                             emit_log(
                                 app,
                                 "warn",
@@ -2167,12 +2176,9 @@ fn program_name(cmd: &str) -> Option<String> {
 /// target 是"能认出来才记"的观测维度。
 ///
 /// **为什么返回 `Vec` 而不是拼一个复合串**：拼串（`排序后 join(",")`）有两个真问题——
-/// ① 分隔符碰撞（逗号在 Windows 路径与 URL query 里合法）；② 长度失控（`copy_files`
-/// 可带几百个 item）。返回集合后**每个目标各计一次**，"同一组目标不同顺序"天然同结果，
+/// ① 分隔符碰撞（逗号在 Windows 路径与 URL query 里合法）；② 长度失控（`task` 的 `wait`
+/// 可带几十个 task_ids）。返回集合后**每个目标各计一次**，"同一组目标不同顺序"天然同结果，
 /// 信息不丢、也没有排序这个环节。
-///
-/// ⚠️ `apply_patch` **有意不映射**（需解析 diff 才能得到多文件目标）——这意味着若 D2 的
-/// 收益主要来自多文件改写，本轮观测测不到（已知盲区）。
 fn canonical_targets(tool: &str, args: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(args) else {
         return Vec::new(); // 非法 JSON → 空（不 panic）
@@ -2186,47 +2192,31 @@ fn canonical_targets(tool: &str, args: &str) -> Vec<String> {
     };
     let one = |o: Option<String>| -> Vec<String> { o.into_iter().collect() };
     match tool {
-        "read" | "write" | "edit" | "delete_file" | "list_files" | "glob" | "grep" => {
-            one(field("path"))
-        }
+        "read" | "write" | "edit" | "glob" | "grep" => one(field("path")),
         "bash" | "shell" => one(field("command").and_then(|c| program_name(&c))),
         "webfetch" => one(field("url")),
         "websearch" => one(field("query")),
-        "task_get" | "task_output" | "task_stop" | "task_update" => one(field("task_id")),
-        // `task_create`（新建，无 id）/ `task_list`（列举，无目标）**有意不映射**
-        "task_wait" => {
-            let mut ids: Vec<String> = v
-                .get("task_ids")
-                .and_then(|x| x.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str())
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            ids.sort();
-            ids.dedup();
-            ids
-        }
-        // `source ∪ target`（D2 裁定 R2-2）：`move=true` 时被销毁的正是 source，
-        // "反复动同一个 source"是合法的循环信号；路径不产生启动器那种碰撞，零风险。
-        "copy_files" => {
-            let mut targets: Vec<String> = v
-                .get("items")
-                .and_then(|x| x.as_array())
-                .map(|a| {
-                    a.iter()
-                        .flat_map(|it| [it.get("source"), it.get("target")])
-                        .filter_map(|x| x.and_then(|s| s.as_str()))
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            targets.sort();
-            targets.dedup();
-            targets
-        }
+        // `task`：get/output/stop/update 的目标是 task_id；wait 是 task_ids 集合；
+        // create（新建，无 id）/ list（列举，无目标）/ view **有意不映射**
+        "task" => match field("action").as_deref() {
+            Some("get" | "output" | "stop" | "update") => one(field("task_id")),
+            Some("wait") => {
+                let mut ids: Vec<String> = v
+                    .get("task_ids")
+                    .and_then(|x| x.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str())
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ids.sort();
+                ids.dedup();
+                ids
+            }
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
     }
 }
@@ -2492,51 +2482,6 @@ pub(crate) async fn execute_anima_memory_tool<R: tauri::Runtime>(
 
     // v1.3 星图激活扩散已由 retrieval::retrieve 统一发出（三路一致），此处不再重复 emit。
     Ok(json)
-}
-
-/// `history` 工具真实现（2026-09-23 改造）：检索**全量对话记录**。
-///
-/// 定位（与 `memory` 工具的分工，见 `harness_prompt.rs` 的三层查找顺序）：
-///   - `history` = `chat_history` 逐字原文（**跨会话、不去重、不摘要**）；
-///   - `memory`  = anima 语义蒸馏记忆（去重/合并，是"语义召回专用"）。
-///
-/// 实现走 [`crate::chat_index`]：FTS5（trigram，BM25 排序）+ ≤2 字 LIKE 兜底
-/// 合并；索引不可用时自动降级为纯 LIKE —— **工具永不失能**。
-/// 纯 SQL 检索，不占召回疲劳（不动 anima 状态，无 billing）。
-pub(crate) async fn execute_anima_history_tool<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    args: &str,
-    session_id: &str,
-) -> Result<String, String> {
-    use crate::chat_index::{self, SessionScope};
-
-    let query = chat_index::ChatQuery::from_tool_args(args, session_id);
-    if query.text.is_empty() {
-        return Err("query 不能为空（history 按关键词检索）；想看最近聊了什么，直接看你上下文里已有的消息，不要调本工具".into());
-    }
-
-    let scope = query.scope.clone();
-    let text = query.text.clone();
-    let narrowed = !matches!(scope, SessionScope::All);
-
-    let hits = chat_index::search_chat_history(app, query.clone()).await;
-
-    // 范围被收窄（current / 前缀）却 0 命中时，主动探测全量有多少条 —— 把
-    // "三层查找顺序"从提示词里的建议变成工具层面的引导，避免模型一次空手
-    // 而归就下"查不到"的结论。
-    let total_elsewhere = if hits.is_empty() && narrowed {
-        chat_index::count_matches_across_all_sessions(app, query).await
-    } else {
-        None
-    };
-
-    Ok(chat_index::format_hits(
-        &hits,
-        &scope,
-        &text,
-        session_id,
-        total_elsewhere,
-    ))
 }
 
 // MCP 连接改为持久保活（修 cua 等有状态 server 跨调用会话丢失）——

@@ -426,14 +426,14 @@ impl Session {
         !self.pending_input.lock().await.is_empty()
     }
 
-    /// 模型显式请求新上下文窗口（new_context_window 工具调用；codex 同名 API）。
-    pub async fn request_new_context_window(&self) {
-        self.context.lock().await.request_new_context_window();
+    /// 模型请求折叠上下文（context_fold 工具调用）；`summary` = 交接摘要，None = 无摘要重置。
+    pub async fn request_context_fold(&self, summary: Option<String>) {
+        self.context.lock().await.request_context_fold(summary);
     }
 
-    /// 取走新窗口请求（get-and-clear；turn 循环 should_roll_over 消费；codex 同名 API）。
-    pub async fn take_new_context_window_request(&self) -> bool {
-        self.context.lock().await.take_new_context_window_request()
+    /// 取走折叠请求（get-and-clear；turn 循环 should_roll_over / pre-sampling 消费）。
+    pub async fn take_context_fold_request(&self) -> Option<Option<String>> {
+        self.context.lock().await.take_context_fold_request()
     }
 
     /// 活动回合快照（None = 空闲；codex ThreadState.active_turn_snapshot）。
@@ -1308,10 +1308,10 @@ async fn handle_goal_cancel<R: tauri::Runtime>(
 }
 
 /// 双 lane 抢占（迁移自旧 mod.rs，注释原样）:
-/// GoalStep 长回合运行中（多次反馈轮 + task_wait 最长 240s）用户消息只能排队，
+/// GoalStep 长回合运行中（多次反馈轮 + task action=wait 最长 240s）用户消息只能排队，
 /// 交互延迟无上界——单 actor 串行下唯一的吞吐瓶颈。本方法在入队前抢占：
 /// ① `pause(Preempted)`：目标让位（当前步骤回退 pending，in-flight 清空）
-/// ② `cancel.cancel()`：中断回合（tool_loop 批边界 / task_wait 500ms 轮询感知）
+/// ② `cancel.cancel()`：中断回合（tool_loop 批边界 / task action=wait 500ms 轮询感知）
 /// ③ 用户回合结束后泵 `resume_preempted_active` 自动恢复，被中断步骤重跑。
 /// 迟到的 cancelled 回合结果经 `step_turn_done` I2 短路丢弃。
 /// 不抢占：用户/IM 回合（可显式 Interrupt）、隐藏汇报回合（短且防丢汇报）。
@@ -1476,7 +1476,7 @@ async fn handle_goal_skip_step<R: tauri::Runtime>(
 }
 
 /// 缺陷 H（realtest3）：GoalStep 回合的超时策略。
-/// - Step：Phase 0 语义（600s，task_wait 豁免——派生长工具合法等待）。
+/// - Step：Phase 0 语义（600s，task action=wait 豁免——派生长工具合法等待）。
 /// - Repair：**硬墙钟**（300s，豁免=false）——修复回合是纯 LLM 分析，不该有
 ///   长等待；真机上可暂停计时让修复回合卡死了整个回合队列 5 分钟+。
 fn goal_step_turn_limits(kind: InFlightKind) -> TurnLimits {
@@ -1680,7 +1680,7 @@ async fn handle_goal_step_completed<R: tauri::Runtime>(
 /// **顺序即语义，勿重排**：
 /// 1. 回合级 `error`（provider/网络失败）**或** 被取消/超时 → `turn_error` 失败；
 ///    error 为 None 时给兜底文案（取消路径不产生 error）。
-/// 2. TodoStore 反向信号 `failed` → `todo_signal` 失败（agent 自己 `task_update` 标的）。
+/// 2. TodoStore 反向信号 `failed` → `todo_signal` 失败（agent 自己 `task action=update` 标的）。
 /// 3. TodoStore 正向信号 `completed` → 成功。**先于** llm_reported：显式标记胜过总结措辞。
 /// 4. 总结前缀命中「无法完成」类约定 → `llm_reported` 失败（截断 500 字，按 char 取，
 ///    中文不切半字）。
@@ -1716,7 +1716,7 @@ fn classify_step_outcome(outcome: &TurnOutcome, todo_signal: Option<&str>) -> St
     } else if matches!(todo_signal, Some("failed")) {
         StepOutcome::Failure {
             tool_name: "todo_signal".into(),
-            error: "agent 在回合内将步骤标记为失败（task_update status=failed）".into(),
+            error: "agent 在回合内将步骤标记为失败（task action=update status=failed）".into(),
         }
     } else if matches!(todo_signal, Some("completed")) {
         StepOutcome::Success {
@@ -1734,7 +1734,7 @@ fn classify_step_outcome(outcome: &TurnOutcome, todo_signal: Option<&str>) -> St
     }
 }
 
-/// P0-1 ①：读 TodoStore 当前步骤的 status（agent 回合内 task_update 反向信号）。
+/// P0-1 ①：读 TodoStore 当前步骤的 status（agent 回合内 task action=update 反向信号）。
 async fn current_step_todo_status<R: tauri::Runtime>(
     sess: &Arc<Session>,
     app: &AppHandle<R>,
@@ -1951,7 +1951,7 @@ async fn maybe_continue_goal<R: tauri::Runtime>(
             user_message: Some(spec.instruction),
             system_prompt_override: None,
         },
-        // GoalStep 普通步骤：10min 时长 + task_wait 等待不计时（派生长工具合法）。
+        // GoalStep 普通步骤：10min 时长 + task action=wait 等待不计时（派生长工具合法）。
         //
         // 缺陷 H（realtest3）：Repair 分析回合**不得**沿用可暂停计时——真机上
         // 修复回合曾卡死整个回合队列 5 分钟+（用户消息永远排不进来，只能杀进程）。
@@ -2521,17 +2521,8 @@ fn hash_tool_sequence(tool_names: &[String]) -> u64 {
 }
 
 /// P1-3：stationarity 只读工具清单——读/查询类工具不计入「打转」判定。
-const STATIONARITY_READONLY_TOOLS: &[&str] = &[
-    "read",
-    "grep",
-    "glob",
-    "websearch",
-    "task_list",
-    "task_get",
-    "task_output",
-    "skill",
-    "memory",
-];
+const STATIONARITY_READONLY_TOOLS: &[&str] =
+    &["read", "grep", "glob", "websearch", "skill", "memory"];
 
 /// 过滤只读工具后的工具名序列。
 fn non_readonly_tool_names(calls: &[String]) -> Vec<String> {

@@ -54,7 +54,7 @@ pub(crate) async fn begin_turn<R: tauri::Runtime>(
         .await
         .insert(turn_id.clone(), cancel.clone());
 
-    // 取消令牌注册（task_wait 感知抢占用）。
+    // 取消令牌注册（task action=wait 感知抢占用）。
     // M1 修复：register_with_guard —— RAII guard 随回合任务 Drop 自动注销，
     // 覆盖 run_turn 早退路径（TurnContext::build / build_request 失败）与 panic 路径，
     // 且注册/注销键统一为 (turn_id, request.session_id)。

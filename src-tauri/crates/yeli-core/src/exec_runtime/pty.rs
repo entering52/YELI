@@ -1,7 +1,7 @@
 //! Shell 环境 — PTY 终端服务
 //! 职责: portable-pty 终端会话（spawn/write/resize/kill + 输出事件流 + 重放缓冲）
 //!
-//! 与 ShellService 的区别：PTY 是用户交互终端（前端 xterm.js 直连），
+//! 与 ExecRuntime 的区别：PTY 是用户交互终端（前端 xterm.js 直连），
 //! LLM 不经过此路径 —— 无白名单/确认门（用户自己在终端里输命令）。
 //!
 //! 会话模型（参考 opencode）:
@@ -79,18 +79,11 @@ fn detect_shell_uncached() -> String {
     "cmd.exe".to_string()
 }
 
-/// Git Bash 探测（grok-build gitbash() 方案）：git 在 PATH → 推导安装根 → bin/bash.exe。
-/// yeli 白名单含 git，绝大多数用户装有 Git for Windows。
+/// Git Bash 探测：与命令执行后端共用同一份实现（`backend::detect_git_bash`），避免两套探测规则漂移。
 fn find_git_bash() -> Option<String> {
-    let git = which_full_path("git.exe")?;
-    // .../Git/cmd/git.exe → .../Git/bin/bash.exe
-    let git_root = std::path::Path::new(&git).ancestors().nth(2)?;
-    let bash = git_root.join("bin").join("bash.exe");
-    if bash.is_file() {
-        Some(bash.to_string_lossy().into_owned())
-    } else {
-        None
-    }
+    super::backend::detect_git_bash()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 fn which_exists(prog: &str) -> bool {

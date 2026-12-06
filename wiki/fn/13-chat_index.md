@@ -2,12 +2,12 @@
 
 > 建立：2026-09-23（「记忆全量记录」改造落地后）
 > 上游裁决：`docs/记忆全量记录_裁决_20260923.md`（§1 事实基线 / §3 D2 命名 / §4 D3 退役 / §5 D4 工具形态 / §6 D5 文案 / §8 D8 回退 / §10 范围）
-> 关联：[FN-02](02-ai-chat.md)（`history` 工具定义与运行准则文案）、[FN-03](03-runtime-session-loop.md)（回合落库与 `persist_after_success`）、[FN-06](06-前端-api-core.md)（前端文件记忆索引退役）、[06-Anima 记忆系统](../06-Anima记忆系统.md)、[11-数据存储与配置](../11-数据存储与配置.md)
+> 关联：[FN-02](02-ai-chat.md)（`memory` 工具定义（含原文检索））、[FN-03](03-runtime-session-loop.md)（回合落库与 `persist_after_success`）、[FN-06](06-前端-api-core.md)（前端文件记忆索引退役）、[06-Anima 记忆系统](../06-Anima记忆系统.md)、[11-数据存储与配置](../11-数据存储与配置.md)
 
 ## 定位与分工（**不可混淆**）
 
 本模块是 **L2 基础服务层**的一条基础设施：把 `chat_history`（无条件全量原文库）建成一张可检索的
-FTS5 **外部内容索引** `chat_history_fts`，供 `history` 工具做**跨会话逐字检索** —— 即用户口径的「全量记忆」。
+FTS5 **外部内容索引** `chat_history_fts`，供 `memory` 工具的原文检索（`exact`/`session`/`around`）做**跨会话逐字检索** —— 即用户口径的「全量记忆」。
 
 | 维度 | 全量对话记录（**本模块**） | 语义蒸馏记忆（`anima_memories` / `memory` 工具） |
 |------|--------------------------|---------------------------------------------|
@@ -80,15 +80,15 @@ CREATE TABLE IF NOT EXISTS _yeli_chat_fts_state (key TEXT PRIMARY KEY, value TEX
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
 | `ChatQuery`（struct） | 检索请求：`text` / `scope` / `session_id` / `session_prefix` / `role` / `limit` / `around` / `after` / `before` | `ChatQuery::new`（只填词的默认请求）、`ChatQuery::from_tool_args`（工具 JSON 入参） | `archive_search`、`archive_count_all` |
-| `ChatQuery::from_tool_args(args, current_session_id)` | 解析工具参数（**契约与两份 TS 镜像逐字一致**，裁决 §5.1）：`query`(必填，截 200 字) / `session`(默认 `all`) / `role`(仅 `user`\|`assistant`) / `limit`(默认 10，`around>0` 时上限降到 5) / `around`(默认 0，上限 3)。JSON 解析失败时退化为 `{"query": <原串>}` | `agent_loop::execute_anima_history_tool` | — |
+| `ChatQuery::from_tool_args(args, current_session_id)` | 解析工具参数（**契约与两份 TS 镜像逐字一致**，裁决 §5.1）：`query`(必填，截 200 字) / `session`(默认 `all`) / `role`(仅 `user`\|`assistant`) / `limit`(默认 10，`around>0` 时上限降到 5) / `around`(默认 0，上限 3)。JSON 解析失败时退化为 `{"query": <原串>}` | `tools::recall_tool::execute_recall_tool` | — |
 | `SessionScope`（enum：`All` / `Current` / `Prefix`） | 检索范围；`parse` 解析原始串、`describe` 出文案描述、`resolve(current_session_id)` 展开成查询侧两个过滤字段 | `ChatQuery::from_tool_args` | `push_filters`、`format_hits` |
 | `ChatHit`（struct） | 一条命中：`id` / `role` / `session_id` / `source` / `created_at` / `snippet` / `snippet_from`(`content`\|`reasoning`) / `by_fts`（false = LIKE 兜底命中） | `archive_search` | `format_hits` |
 | `archive_search(conn, q) -> Result<Vec<ChatHit>, String>` | **检索主体**（两段合并）：① **FTS5 路**——≥3 字 token 组 `"a" OR "b"` 走 `MATCH`，`ORDER BY bm25(chat_history_fts, 10.0, 1.0)`（content 权重 10 / parts 权重 1，避免工具 JSON 压过正文）；② **LIKE 兜底路**——≤2 字 token（trigram 结构性失效）或 FTS 未喂满 `limit` 时补齐，按 `id DESC` 追加并按 `id` 去重。查询侧恒 `JOIN chat_history c ON c.id = f.rowid`（**无主索引条目被天然过滤**）。**任何 FTS 侧失败都跳过第 ① 段只走 LIKE——工具永不失能** | `search_chat_history`、`archive_count_all` | `split_tokens`、`fts_phrase`、`escape_like`、`push_filters`、`map_raw`、`make_hit` |
-| `archive_count_all(conn, q) -> usize` | 全量范围内的命中条数（克隆 query 后清掉 session 过滤、`limit = ARCHIVE_LIMIT_MAX`）。**只用于**"当前会话 0 命中但全量有 N 条"的兜底提示 | `agent_loop::execute_anima_history_tool`（范围收窄且 0 命中时） | `archive_search` |
+| `archive_count_all(conn, q) -> usize` | 全量范围内的命中条数（克隆 query 后清掉 session 过滤、`limit = ARCHIVE_LIMIT_MAX`）。**只用于**"当前会话 0 命中但全量有 N 条"的兜底提示 | `tools::recall_tool::execute_recall_tool`（范围收窄且 0 命中时） | `archive_search` |
 | `context_around(conn, hit_id, session_id, radius) -> Vec<(i64,String,String)>` | 取命中前后各 `radius` 条**同会话**原话（`id BETWEEN ?-k AND ?+k AND id <> ?`，按 id 升序） | `search_chat_history`（`around > 0` 时逐条命中） | — |
-| `format_hits(hits, scope, query, current_session_id, total_elsewhere) -> String` | 渲染给 LLM 的文案（裁决 §5.2 逐字模板）：命中行含 `[序号] 时间 · 用户/助手 · session_id{[本会话]}` + snippet；`around` 命中附「↳ 上文/下文」；**0 命中分三种**（全量 0 / 范围收窄但全量有 N 条 → 引导 `session:"all"` / 其它），且当可用 token 全长 < 3 字时附"关键词较短"提示。**这是 R4 第三处落地**——把三层查找顺序从"提示词里的建议"变成"工具层面的引导" | `agent_loop::execute_anima_history_tool` | `split_tokens`、`SessionScope::describe` |
-| `search_chat_history(app, q)` | 检索 + 上下文的异步包装（`spawn_blocking` 内自开连接 + `busy_timeout=3000`）。**失败返回空 `Vec`**（检索是增强不是依赖）。入口先 `ensure_chat_index_cached` 补建，失败 `emit_log("warn","ChatArchive",...)` 但**不影响本次检索**（自动降级纯 LIKE） | `agent_loop::execute_anima_history_tool` | `ensure_chat_index_cached`、`archive_search`、`context_around` |
-| `count_matches_across_all_sessions(app, q) -> Option<usize>` | 异步包装：范围收窄时的"全量还有多少条"探测（供 `format_hits` 兜底提示） | `agent_loop::execute_anima_history_tool` | `archive_count_all` |
+| `format_hits(hits, scope, query, current_session_id, total_elsewhere) -> String` | 渲染给 LLM 的文案（裁决 §5.2 逐字模板）：命中行含 `[序号] 时间 · 用户/助手 · session_id{[本会话]}` + snippet；`around` 命中附「↳ 上文/下文」；**0 命中分三种**（全量 0 / 范围收窄但全量有 N 条 → 引导 `session:"all"` / 其它），且当可用 token 全长 < 3 字时附"关键词较短"提示。**这是 R4 第三处落地**——把三层查找顺序从"提示词里的建议"变成"工具层面的引导" | `tools::recall_tool::execute_recall_tool` | `split_tokens`、`SessionScope::describe` |
+| `search_chat_history(app, q)` | 检索 + 上下文的异步包装（`spawn_blocking` 内自开连接 + `busy_timeout=3000`）。**失败返回空 `Vec`**（检索是增强不是依赖）。入口先 `ensure_chat_index_cached` 补建，失败 `emit_log("warn","ChatArchive",...)` 但**不影响本次检索**（自动降级纯 LIKE） | `tools::recall_tool::execute_recall_tool` | `ensure_chat_index_cached`、`archive_search`、`context_around` |
+| `count_matches_across_all_sessions(app, q) -> Option<usize>` | 异步包装：范围收窄时的"全量还有多少条"探测（供 `format_hits` 兜底提示） | `tools::recall_tool::execute_recall_tool` | `archive_count_all` |
 
 内部辅助（非公开）：`split_tokens`（`[\p{L}\p{N}_]+` 同族切词，汉字计入）/ `is_cjk` / `char_len` / `fts_phrase`（`'"' + t.replace('"', "\"\"") + '"'` —— **`"` 双写转义不可省**，实测缺它会 `unterminated string`）/ `escape_like`（LIKE 的 `%`/`_`/`\` 转义）/ `window_snippet`（命中窗口片段 + `「」` 高亮）/ `parts_readable`（从 parts JSON 抽 reasoning/文本段）/ `contains_any` / `push_filters`（session / role / 日期过滤）/ `map_raw` / `make_hit`。
 
@@ -106,7 +106,7 @@ lib.rs::initialize_backend                    （StartupStage::Runtime 之后、
 chat_history::persist_turn_history            （每次 INSERT assistant 行之前）
     └─ chat_index::ensure_chat_index_cached(conn)            ← 按库路径键控，命中即返回
 
-agent_loop::execute_anima_history_tool        （history 工具执行入口）
+tools::recall_tool::execute_recall_tool        （memory 工具原文检索执行入口）
     ├─ ChatQuery::from_tool_args(args, session_id)
     ├─ chat_index::search_chat_history(app, query)
     │       ├─ ensure_chat_index_cached（幂等补建；失败 warn 后继续）
@@ -118,7 +118,7 @@ agent_loop::execute_anima_history_tool        （history 工具执行入口）
     └─ chat_index::format_hits(hits, scope, text, session_id, total_elsewhere)
 
 plugins::builtin（history 工具在插件路由里的转发臂）
-    └─ execute_anima_history_tool
+    └─ execute_recall_tool
 ```
 
 **写入侧零调用**（这是设计要点）：`chat_history` 的任何 INSERT/UPDATE/DELETE 都不调用本模块 —— 索引由触发器在 SQLite 引擎内自动维护。
@@ -139,6 +139,6 @@ plugins::builtin（history 工具在插件路由里的转发臂）
 
 | 日期 | 变更 |
 |------|------|
-| 2026-10-23 | **批 265 死代码清理**：`chat_history.rs` 删除本地重复手写的 `floor_char_boundary`，改用 `crate::shell_env::truncate::floor_char_boundary`（逐字相同且已 `pub`），同一实现单一真相源。 |
+| 2026-10-23 | **批 265 死代码清理**：`chat_history.rs` 删除本地重复手写的 `floor_char_boundary`，改用 `crate::exec_runtime::truncate::floor_char_boundary`（逐字相同且已 `pub`），同一实现单一真相源。 |
 | 2026-10-23 | **批 265 小 helper 收口**：`escape_like` 提升为 `pub(crate)`，`anima/immune.rs` 删除本地复本并改 import（两处实现逐字相同，仅形参名 s/q 不同）。本文件行数不变（1619）。 |
-| 2026-09-23 | **新建**。`chat_index.rs` 落地「全量对话记录检索索引」：`chat_history_fts`（external content + `tokenize='trigram'`）+ 三个同步触发器 `chat_history_fts_ai/_ad/_au` + 自愈状态表 `_yeli_chat_fts_state`；`ensure_chat_index`（形态指纹 / FTS5 能力自检 SAVEPOINT 幽灵行 / 触发器巡检 / marker 三态回填，幂等）+ `ensure_chat_index_cached`（**按库路径键控**的就绪缓存）+ `ensure_chat_index_on_startup`（`lib.rs` 在 `StartupStage::Runtime` 之后调用，保证触发器先于任何写入存在）+ `rebuild_chat_index` + `archive_search` / `archive_count_all` / `context_around` / `format_hits` / `search_chat_history` / `count_matches_across_all_sessions` 与类型 `ChatQuery` / `ChatHit` / `SessionScope`。检索 = ≥3 字走 FTS5 `MATCH` + `bm25(content×10, parts×1)`，≤2 字或未喂满时 **LIKE 兜底**合并去重；任何 FTS 失败降级纯 LIKE（**工具永不失能**）。`history` 工具（`agent_loop::execute_anima_history_tool`）从"本会话 LIKE"改为本模块的跨会话检索。测试：`cargo test -p yeli-core` **1620 passed / 0 failed / 20 ignored**（基线 1594 + 26，其中 chat_index 19）；`cargo check -p yeli --all-targets` 与 `-p yeli-core` 各零警告零错误；壳层 `cargo test -p yeli` 85 passed / 0 failed；前端 `npx vue-tsc --noEmit` 零错、`node --test "scripts/*.test.mjs"` 41 passed、`npx vitest run` 90 文件 / 845 passed；真机冒烟（生产库副本）72 行、索引建立、4 字中文走 FTS 命中、2 字中文走 LIKE 兜底命中、3 个触发器就位。 |
+| 2026-09-23 | **新建**。`chat_index.rs` 落地「全量对话记录检索索引」：`chat_history_fts`（external content + `tokenize='trigram'`）+ 三个同步触发器 `chat_history_fts_ai/_ad/_au` + 自愈状态表 `_yeli_chat_fts_state`；`ensure_chat_index`（形态指纹 / FTS5 能力自检 SAVEPOINT 幽灵行 / 触发器巡检 / marker 三态回填，幂等）+ `ensure_chat_index_cached`（**按库路径键控**的就绪缓存）+ `ensure_chat_index_on_startup`（`lib.rs` 在 `StartupStage::Runtime` 之后调用，保证触发器先于任何写入存在）+ `rebuild_chat_index` + `archive_search` / `archive_count_all` / `context_around` / `format_hits` / `search_chat_history` / `count_matches_across_all_sessions` 与类型 `ChatQuery` / `ChatHit` / `SessionScope`。检索 = ≥3 字走 FTS5 `MATCH` + `bm25(content×10, parts×1)`，≤2 字或未喂满时 **LIKE 兜底**合并去重；任何 FTS 失败降级纯 LIKE（**工具永不失能**）。原文检索工具从"本会话 LIKE"改为本模块的跨会话检索（2026-12-06 起并入 `memory`，入口 `execute_recall_tool`）。测试：`cargo test -p yeli-core` **1620 passed / 0 failed / 20 ignored**（基线 1594 + 26，其中 chat_index 19）；`cargo check -p yeli --all-targets` 与 `-p yeli-core` 各零警告零错误；壳层 `cargo test -p yeli` 85 passed / 0 failed；前端 `npx vue-tsc --noEmit` 零错、`node --test "scripts/*.test.mjs"` 41 passed、`npx vitest run` 90 文件 / 845 passed；真机冒烟（生产库副本）72 行、索引建立、4 字中文走 FTS 命中、2 字中文走 LIKE 兜底命中、3 个触发器就位。 |

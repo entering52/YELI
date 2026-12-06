@@ -4,7 +4,7 @@
 // 因为真机侧目前无法验证（Agnes 视频队列从 2026-09-21 到 2026-09-24 持续
 // 503 video_queue_full，没有 task id 就取不到成功体）。
 //
-// 生命周期沿用项目既有的「前台预算转后台」（bash/shell 同族，见 shell_env/executor.rs:101）：
+// 生命周期沿用项目既有的「前台预算转后台」（bash/shell 同族，见 exec_runtime/executor.rs 的 `TimeoutBackgrounded`）：
 //   ① 建任务（秒级）→ ② 前台预算内轮询（默认 90s）→ 预算内完成就**当轮出结果**；
 //   超预算则 ③ 返回「已转后台」+ task_id，后台继续轮 → 终态经 EVENT_TASK_STATUS
 //   投递给 NotificationDrainer，合成一个隐藏汇报回合（session_loop/notification_drainer.rs:106）。

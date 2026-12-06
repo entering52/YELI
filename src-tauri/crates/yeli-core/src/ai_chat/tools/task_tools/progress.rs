@@ -16,7 +16,7 @@ pub(crate) fn annotate_available_agents(
     def: &mut crate::ai_chat::types::ToolDefinition,
     agents: &[AgentDescriptor],
 ) {
-    if def.name != "task_create" {
+    if def.name != "task" {
         return;
     }
     let names: Vec<_> = agents

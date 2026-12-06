@@ -18,7 +18,7 @@ pub struct TurnLimits {
     pub max_rounds: Option<u32>,
     /// 回合总时长上限（Phase 1 不做 timeout 包裹，agent A 做）
     pub max_duration: Option<Duration>,
-    /// L2 GoalStep：`task_wait` 等待子代理的时间不计入 max_duration（Phase 1 恒 false）
+    /// L2 GoalStep：`task action=wait` 等待子代理的时间不计入 max_duration（Phase 1 恒 false）
     pub task_wait_exempt: bool,
 }
 
@@ -128,12 +128,12 @@ pub struct TurnOutcome {
     pub warnings: Vec<String>,
 }
 
-/// 可暂停计时器（L2 GoalStep `task_wait_exempt`：`task_wait` 等待子代理的时间不计入
-/// `max_duration`）。`pause()` / `resume()` 由 task_wait 工具在执行期间调用；`is_expired()`
+/// 可暂停计时器（L2 GoalStep `task_wait_exempt`：`task action=wait` 等待子代理的时间不计入
+/// `max_duration`）。`pause()` / `resume()` 由 task action=wait 工具在执行期间调用；`is_expired()`
 /// 由 tool_loop 在回合边界检查（替换整回合 `tokio::time::timeout` 的语义，wave1 Minor 标注）。
 ///
 /// 单 actor 串行下同一时刻至多一个活跃计时器；经 `TurnTimerRegistry`（app managed state）按
-/// request_id 注册/注销，task_wait 无需深管线传参即可 pause/resume。
+/// request_id 注册/注销，task action=wait 无需深管线传参即可 pause/resume。
 #[derive(Clone, Debug)]
 pub struct PausableTimer {
     inner: Arc<std::sync::Mutex<TimerInner>>,
@@ -159,7 +159,7 @@ impl PausableTimer {
         }
     }
 
-    /// 暂停计时（task_wait 等待期间）。幂等。
+    /// 暂停计时（task action=wait 等待期间）。幂等。
     pub fn pause(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             if inner.pause_since.is_none() {
@@ -168,7 +168,7 @@ impl PausableTimer {
         }
     }
 
-    /// 恢复计时（task_wait 结束）。幂等。
+    /// 恢复计时（task action=wait 结束）。幂等。
     pub fn resume(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             if let Some(since) = inner.pause_since.take() {
@@ -218,7 +218,7 @@ impl PausableTimer {
 }
 
 /// 运行中回合可暂停计时器注册表（按 request_id/turn_id 键）。多会话并发架构：
-/// tool_loop 边界检查 + task_wait pause/resume 共用。task_wait 按 session_id 调用
+/// tool_loop 边界检查 + task action=wait pause/resume 共用。task action=wait 按 session_id 调用
 /// pause_for_session/resume_for_session（内部通过 session_to_turn 映射查找对应 turn_id）。
 #[derive(Clone, Default)]
 pub struct TurnTimerRegistry {
@@ -273,7 +273,7 @@ impl TurnTimerRegistry {
         }
     }
 
-    /// 回合开始：注册计时器并建立 session_id → turn_id 映射（供 task_wait 使用）。
+    /// 回合开始：注册计时器并建立 session_id → turn_id 映射（供 task action=wait 使用）。
     pub fn register_with_session(
         &self,
         request_id: String,
@@ -320,7 +320,7 @@ impl TurnTimerRegistry {
             .unwrap_or(false)
     }
 
-    /// task_wait 用：暂停指定 session 的活跃回合计时器（无映射时静默失败）。
+    /// task action=wait 用：暂停指定 session 的活跃回合计时器（无映射时静默失败）。
     pub fn pause_for_session(&self, session_id: &str) {
         let turn_id = {
             self.session_to_turn
@@ -335,7 +335,7 @@ impl TurnTimerRegistry {
         }
     }
 
-    /// task_wait 用：恢复指定 session 的活跃回合计时器（无映射时静默失败）。
+    /// task action=wait 用：恢复指定 session 的活跃回合计时器（无映射时静默失败）。
     pub fn resume_for_session(&self, session_id: &str) {
         let turn_id = {
             self.session_to_turn
@@ -353,16 +353,16 @@ impl TurnTimerRegistry {
 
 /// 回合取消令牌注册表（按 turn_id 键；app managed state）。双 lane 抢占（2026-08-25）：
 /// 用户消息到达时 SessionLoop 对运行中 GoalStep 回合调 `cancel.cancel()`——
-/// tool_loop 批边界 / LLM 轮间可感知，但 `task_wait` 等待循环（最长 240s）不持
+/// tool_loop 批边界 / LLM 轮间可感知，但 `task action=wait` 等待循环（最长 240s）不持
 /// cancel 引用也无 request_id，无法深管线传参。
 ///
 /// 按 turn_id 键（镜像 `ToolCallRegistry` / `TurnPartsRegistry` 的 `read_clear(&turn_id)` 模式）：
 /// TurnExecutor / Session 回合开始 `register(turn_id, token)`、结束 `unregister(&turn_id)`；
-/// task_wait 500ms 轮询 `is_cancelled_for_session(session_id)`，抢占到达即中止等待（**必须**先
+/// task action=wait 500ms 轮询 `is_cancelled_for_session(session_id)`，抢占到达即中止等待（**必须**先
 /// `resume_for_session(session_id)` 再返回，否则回合计时器永久暂停泄漏）。
 ///
 /// 多会话并发：各 session 的回合按 turn_id 独立键，互不干扰。未 manage 时 try_state None →
-/// task_wait 不检查取消（安全降级 = 旧行为）。
+/// task action=wait 不检查取消（安全降级 = 旧行为）。
 #[derive(Clone, Default)]
 pub struct TurnCancelRegistry {
     tokens: Arc<std::sync::Mutex<HashMap<String, CancelToken>>>,
@@ -446,7 +446,7 @@ impl TurnCancelRegistry {
             .unwrap_or(false)
     }
 
-    /// task_wait 用：按 session_id 查询当前活跃回合是否已取消（无映射 / 无令牌 = 未取消）。
+    /// task action=wait 用：按 session_id 查询当前活跃回合是否已取消（无映射 / 无令牌 = 未取消）。
     pub fn is_cancelled_for_session(&self, session_id: &str) -> bool {
         let turn_id = {
             self.session_to_turn
@@ -726,7 +726,7 @@ mod tests {
         assert!(reg.is_expired("req-1"), "resume_for_session 后应到期");
     }
 
-    // ── TurnCancelRegistry（双 lane 抢占：task_wait 感知回合取消）──
+    // ── TurnCancelRegistry（双 lane 抢占：task action=wait 感知回合取消）──
 
     #[test]
     fn test_turn_cancel_registry_lifecycle() {

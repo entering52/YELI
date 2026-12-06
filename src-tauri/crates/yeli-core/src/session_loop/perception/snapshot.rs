@@ -655,7 +655,7 @@ pub(crate) struct PerceptionConfig {
     /// 对 MoodState 施加小幅 EMA 扰动（缺口 5——观察不只是记笔记，也牵动情绪）
     mood_link: bool,
     /// L2 屏幕视觉（perception.screen.enabled，默认 false）。
-    /// 写入保护：agent 的 config_set 白名单（AGENT_WRITABLE_*）不含 perception.*
+    /// 写入保护：agent 的 config action=set 白名单（AGENT_WRITABLE_*）不含 perception.*
     /// 前缀——只能用户 UI 开启（见 config_tool.rs 回归测试）。
     screen_enabled: bool,
     /// 摘要间隔秒（perception.screen.interval_secs，默认 300，钳制 [60, 3600]）
@@ -1983,7 +1983,7 @@ fn persist_perception_mood<R: tauri::Runtime>(
 //   引用）→ ChatRequest（user 消息内嵌 `[image:sha256:...]` 标记 + 摘要指令）→
 //   send_non_stream_completion（图片标记在 body 构建期展开 base64——与对话
 //   主链路同构）→ 一句话摘要回写 EnvSnapshotCache。
-// 隐私: 仅用户 UI 可开（config_set 白名单拒绝 perception.*）；摘要只保留最近
+// 隐私: 仅用户 UI 可开（config action=set 白名单拒绝 perception.*）；摘要只保留最近
 //   1 条；失败静默降级（不支持图片输入的引擎报 400 → warn 日志，快照维持旧摘要）。
 
 /// 摘要指令（一句话概括 + 禁读敏感内容）
@@ -2099,7 +2099,7 @@ async fn run_screen_summary<R: tauri::Runtime>(
     use crate::ai_chat::types::{AgentMode, ChatMessage, ChatRequest, TurnKind};
     use crate::runtime::turn::{build_env_block, resolve_provider_and_workspace};
 
-    // 1) 截屏落系统临时目录（复用 screenshot 工具的 GDI+PNG 路径；
+    // 1) 截屏落系统临时目录（复用 vision 工具的 GDI+PNG 截屏路径；
     //    uuid 命名防并发冲突，任务尾部统一清理——截图不残留）
     let tmp_dir = std::env::temp_dir();
     let shot_path = tmp_dir.join(format!("yeli_env_perceive_{}.png", uuid::Uuid::new_v4()));
@@ -2108,7 +2108,7 @@ async fn run_screen_summary<R: tauri::Runtime>(
     if !screen_summary_authorized(app, cache, ticket) {
         return Ok(None);
     }
-    let shot = crate::ai_chat::tools::screenshot::execute_screenshot_tool(
+    let shot = crate::ai_chat::tools::vision::execute_screenshot_tool(
         &args,
         &workspace,
         &tmp_dir,

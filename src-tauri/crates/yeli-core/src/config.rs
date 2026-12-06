@@ -777,7 +777,7 @@ mod sensitive;
 pub use mcp_cache::McpToolCache;
 pub use sensitive::{mask_env_value, mask_mcp_envs, MASK_PREFIX, SENSITIVE_KEY_PREFIXES};
 
-// --- Tauri commands（已删除 2026-08-03：config_get/config_set/config_get_providers/
+// --- Tauri commands（已删除 2026-08-03：config action=get/config action=set/config_get_providers/
 // config_set_providers/motion_alias_set 均未注册进 invoke_handler 且前端零调用，
 // 前端统一走 rpc_handler；详见 docs/AUDIT_20260802.md）---
 

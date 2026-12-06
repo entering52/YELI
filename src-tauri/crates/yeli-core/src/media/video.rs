@@ -1,7 +1,7 @@
 // 媒体生成 — 视频任务运行时（建任务 → 前台预算内轮询 → 超预算转后台 → 终态回注）
 //
-// 生命周期沿用项目既有的「前台预算转后台」（bash/shell 同族：shell_env/executor.rs:101
-// 的 `TimeoutBackgrounded`、service.rs:67 的 `已转后台\nbackground_task_id: ` 信封），
+// 生命周期沿用项目既有的「前台预算转后台」（bash/shell 同族：exec_runtime/executor.rs
+// 的 `TimeoutBackgrounded`、runtime.rs 的 `已转后台\nbackground_task_id: ` 信封），
 // 而不是设计稿否掉的另外两种：
 //   - 纯阻塞（Hermes 官方）会撞 LLM_TOTAL_TIMEOUT_SECS=120 与 TOOL_TIMEOUT_SLOW_SECS=120；
 //   - 纯后台会让 4 秒的短任务也多等一回合。

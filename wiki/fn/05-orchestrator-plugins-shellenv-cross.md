@@ -1,7 +1,7 @@
-# FN-05 · 编排委托 · 插件 · A2A · IM · Shell 环境 · 横切服务
+# FN-05 · 编排委托 · 插件 · A2A · IM · 命令执行运行时 · 横切服务
 
 > 函数级参考：[整体架构](../02-整体架构.md) · [编排与外部委托](../07-编排与外部委托.md) · [插件·Shell·IM·A2A](../08-插件-Shell-IM-A2A.md)
-> 本卷覆盖 `yeli-core` 中除 ai_chat / runtime / anima / 壳层之外的全部模块：orchestrator、plugins、a2a、im、shell(.rs)、shell_env 与横切服务（config / events / error / keyring / dpapi / git_history / 日志脱敏）。**compaction 已于 2026-12-01 整体删除**（见下文「compaction.rs — 历史压缩」节），不再是本卷覆盖范围。
+> 本卷覆盖 `yeli-core` 中除 ai_chat / runtime / anima / 壳层之外的全部模块：orchestrator、plugins、a2a、im、shell(.rs)、exec_runtime 与横切服务（config / events / error / keyring / dpapi / git_history / 日志脱敏）。**compaction 已于 2026-12-01 整体删除**（见下文「compaction.rs — 历史压缩」节），不再是本卷覆盖范围。
 
 ## 目录
 
@@ -11,7 +11,7 @@
 | [plugins](#plugins--插件系统) | 插件宿主 / manifest 校验 / 权限 / ToolRegistry 动态工具注册 |
 | [a2a](#a2a--agent-to-agent-http-服务) | 对外暴露 Agent Card + JSON-RPC 2.0 的 HTTP 服务 |
 | [im](#im--即时通讯网关) | QQ/微信通道配置 + WebSocket 连接管理 |
-| [shell.rs / shell_env](#shellrs--shell_env--命令执行环境) | bash 白名单执行 / cmd 会话语义 / PTY 终端 / 后台任务 / 输出截断 |
+| [shell.rs / exec_runtime](#exec_runtime--命令执行运行时) | Git Bash / PowerShell 后端 / 单程序白名单策略 / 持久 cwd / PTY 终端 / 后台任务 / 输出截断 |
 | [横切服务](#横切服务) | 配置、事件常量、错误、密钥、压缩、Git 历史、日志脱敏 |
 
 ---
@@ -20,7 +20,7 @@
 
 ```mermaid
 flowchart LR
-    O["runtime::run_turn<br/>task_origin::scope"] --> A["ai_chat.tools<br/>task_create / delegate_to_*"]
+    O["runtime::run_turn<br/>task_origin::scope"] --> A["ai_chat.tools<br/>task（create）/ delegate_to_*"]
     A --> C["ProcessManager::spawn<br/>捕获原始 thread_id"]
     B["orchestrator::commands<br/>IPC 绑定已有会话根线程"] --> C
     C --> D["agent_registry::resolved_executable<br/>--version + 30s 快照"]
@@ -44,16 +44,16 @@ flowchart LR
 | `validate_cwd(cwd)` | cwd 安全校验：必须是存在的绝对路径目录，且不得指向系统关键目录（防前端/agent 注入 cwd 在任意目录执行命令） | `orchestrator_spawn` | 无（纯校验） |
 | `orchestrator_spawn(app, pm, adapter_name, briefing)` | IPC 入口只读既有会话根线程映射并绑定来源，不创建/恢复冷线程；无映射则未绑定。工具路径直接进 PM，不经此处 | rpc.rs 分发 | `task_origin::scope`、`ProcessManager::spawn` |
 | `orchestrator_cancel(pm, task_id)` | 取消任务 | rpc.rs | `ProcessManager::cancel` |
-| `orchestrator_collect_result(pm, task_id, wait_timeout_secs)` | 收集结果（阻塞等待或超时） | rpc.rs、`task_wait` 工具 | `ProcessManager::collect_result` |
+| `orchestrator_collect_result(pm, task_id, wait_timeout_secs)` | 收集结果（阻塞等待或超时） | rpc.rs、`task` 工具（wait） | `ProcessManager::collect_result` |
 | `orchestrator_list_active(pm)` | 活动任务列表 | rpc.rs | `ProcessManager::list_active` |
 | `orchestrator_cleanup_finished(pm)` | 清理已完成任务记录 | rpc.rs | `ProcessManager::cleanup_finished` |
 | `orchestrator_list_agents(_pm)` | 列出本机 CLI 检测结果（sync `list_agents` 包 `spawn_blocking`；30s 快照） | rpc.rs（前端选择器/模型注入） | `ProcessManager::list_agents`、`agent_registry::detection` |
-| `orchestrator_get_record` / `orchestrator_list_records` / `orchestrator_read_transcript` | 委托档案、原生会话/background_id、有界 transcript | rpc.rs / `task_get`/`task_output`/`task_view` | `session_store` / PM 内存档案 |
+| `orchestrator_get_record` / `orchestrator_list_records` / `orchestrator_read_transcript` | 委托档案、原生会话/background_id、有界 transcript | rpc.rs / `task`（get/output/view） | `session_store` / PM 内存档案 |
 | `orchestrator_open_native` | 推导原生界面/续接动作；运行中不伪造 attach | rpc.rs / Agent 空间 | `open_native::build_hint` |
 | `run_project_command(cmd, cwd, timeout_secs)` | 白名单项目命令（构建/测试等固定集合） | rpc.rs | shell 执行 |
 | `run_simple_command(program, args, cwd, timeout_secs)` | 单程序执行（非 shell 解释） | rpc.rs | shell 执行 |
 
-> `task_view`（`ai_chat/tools/task_view.rs`）不创建任务：要求 Agent 空间窗口已存在，show/focus 后带 `request_id` 发事件，只有收到同 id 的 `task-view-result` 且 `opened=true` 才确认；15s 无回执即失败。`task_get`/`task_output` 运行中读与 Agent 空间同源的有界 transcript，不伪造完成。
+> `task` 的 view action（`ai_chat/tools/task_view.rs`）不创建任务：要求 Agent 空间窗口已存在，show/focus 后带 `request_id` 发事件，只有收到同 id 的 `task-view-result` 且 `opened=true` 才确认；15s 无回执即失败。`task` 的 get/output action 运行中读与 Agent 空间同源的有界 transcript，不伪造完成。入口 `execute_task`（`task_tools.rs`），按 action 分发到 `execute_task_action`。
 
 ### orchestrator/agent_registry.rs + detection/ — 本机 CLI 唯一真相
 
@@ -90,14 +90,14 @@ flowchart LR
 |-----------|------|------|------|
 | `AgentDescriptor` / `list_agents()` | 本机 CLI 描述（sync）：`available` = `--version` 成功；`kind=cli`；`command` = 绝对 `cliPath`；失败 `install_hint` = 实际原因 | `orchestrator_list_agents` / 模型注入 | `agent_registry::detection` 快照 |
 | `ProcessManager`（`new`） | 全部委托任务的持有者（managed state）；不再依赖 AdapterRegistry | lib.rs setup | `spawn`/`cancel`/… |
-| `spawn(app, adapter_name, briefing)` | 捕获宿主来源 → 校验 cwd/禁路径 → `resolved_executable` 复核 CLI 存在 → 登记 ManagedTask/档案 → 发布 started → 后台 launch/monitor；prompt 由 `briefing.rs` 拼装；MCP 不下放 | `task_create`、`orchestrator_spawn` | `SdkClient::launch`、`publish_task_status` |
+| `spawn(app, adapter_name, briefing)` | 捕获宿主来源 → 校验 cwd/禁路径 → `resolved_executable` 复核 CLI 存在 → 登记 ManagedTask/档案 → 发布 started → 后台 launch/monitor；prompt 由 `briefing.rs` 拼装；MCP 不下放 | `task`（create）、`orchestrator_spawn` | `SdkClient::launch`、`publish_task_status` |
 | `new_rejecting_tools_for_test()` / `real_opencode_pm_execution_cancel_reject_all` | cfg(test) 私有入口固定指定 OpenCode exe + RejectAll；临时空目录/禁工具文本prompt，真实执行事件后cancel，校验唯一终态/重复collect/monitor/cleanup/Child退出；ignored需明确授权 | 手动测试命令 | 正常 spawn 链路，不改白名单/IPC/provider |
 | `cancel(task_id)` / `commit_terminal` | cancel 在 status 锁内写 cancelling 并唤醒；进程关闭后 commit_terminal 同锁提交一致的结果/终态；不改 IPC | `orchestrator_cancel` / monitor / launch failure | `AcpCancellation`、结果槽、现有终态事件 |
 | `collect_result(task_id, wait_timeout_secs)` | 等待完成并返回 `DelegationResult`（阻塞至 finished 或超时） | `orchestrator_collect_result` | monitor task 写入的结果槽 |
 | `list_active()` | 活动任务快照 | `orchestrator_list_active` | 内部任务表 |
 | `cleanup_finished()` | 仅回收终态、结果就绪、monitor 已结束的记录；cancelling 仍保留且在活动列表 | `orchestrator_cleanup_finished` | 内部任务表 |
 | `shutdown()` | 先唤醒所有任务（含握手），关闭 client 后 join monitor；取消/关闭生命周期正在改为“先清理、后 result、有界优雅等待”，具体时长待验证 | `ordered_shutdown` | `SdkClient::shutdown`、取消信号 |
-| `session_record(task_id)` / `open_native(app, task_id)` | 内存档案含原生 session/background_id；原生界面动作只由 `open_native` 白名单推导 | 记录/观察命令、`task_view` | `SessionRecorder`、`open_native::build_hint` |
+| `session_record(task_id)` / `open_native(app, task_id)` | 内存档案含原生 session/background_id；原生界面动作只由 `open_native` 白名单推导 | 记录/观察命令、`task`（view） | `SessionRecorder`、`open_native::build_hint` |
 | monitor sink（`monitor_sdk_task`） | CLI 事件 → summary/进度 → `task-progress`；文本/工具入参出参 → `task-transcript` + 有界 transcript；原生会话 → `task-session` | launch 后 monitor | events / `SessionRecorder` |
 | spawn 循环崩溃看护（2026-11-02 看护三件套） | `monitor_sdk_task` 返回 `Crashed`（非用户取消 && `died_unexpectedly`）⇒ 退避后换新进程重启：`MAX_CRASH_RESTARTS=2`，退避 5s→15s（`crash_restart_backoff`），每次重启 `emit_log` 落盘；额度用尽按任务失败收尾；用户取消不重启；Claude 不自动重跑，避免重复派发原生后台任务 | spawn 循环 | `SdkClient::died_unexpectedly`、`frame::child_died_unexpectedly` |
 
@@ -129,9 +129,9 @@ flowchart LR
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `SessionStore` | `record.json` 原子写、`list/get/read_transcript`；task_id 文件名片段白名单防穿越 | commands / `task_get`/`task_output`/`task_view` | `%APPDATA%/com.fg.yeli/delegations` |
+| `SessionStore` | `record.json` 原子写、`list/get/read_transcript`；task_id 文件名片段白名单防穿越 | commands / `task`（get/output/view） | `%APPDATA%/com.fg.yeli/delegations` |
 | `SessionRecorder` | 受理即写 running；原生绑定写 `native_session_id`/`native_background_id`；终态写 status/summary；`transcript.jsonl` 有界追加（4MB 上限） | PM spawn/monitor | record/transcript |
-| `read_transcript(task_id, max_bytes)` | 只读尾部有界字节（默认 256KB、上限 1MB）；与 Agent 空间实时记录同源 | `task_get`/`task_output`、命令 | 模型/前端 |
+| `read_transcript(task_id, max_bytes)` | 只读尾部有界字节（默认 256KB、上限 1MB）；与 Agent 空间实时记录同源 | `task`（get/output）、命令 | 模型/前端 |
 
 ### orchestrator/open_native.rs — 原生界面/续接动作
 
@@ -205,7 +205,7 @@ flowchart LR
 | 2026-11-02 | **MCP 确认门接上生产链路（清掉在册债 D，紧接同日四件安全批）**。上一批确认门已建但 `resolve_bridged_mcp_servers` 零生产调用点——门建在没车经过的路上。本批接线：① `sdk_client.rs::launch` 签名加 `mcp_servers: Vec<McpServerConfig>`，新增 `build_init_message` 纯函数把 `mcpServers` 写进桥 init（与 ACP `session/new` 同款 `McpServerConfig` 形状，空集 `[]` 非 null；bridge.mjs init 整体透传给 runner，无需改桥）；② `process_manager.rs::spawn` 的 spawn_blocking 闭包内、空跑重试循环前调 `resolve_bridged_mcp_servers(&t_app)` 一次（弹窗走后台 monitor 路径，IPC 不挂起；重试/崩溃重启沿用同一结果不重复弹窗），launch 实参带上 `mcp_servers.clone()`；③ `ConfirmPopupPermissionAsker` 自 process_manager.rs 逐字迁入新文件 `acp/permission_asker.rs`（腾棘轮：1617 → 1543）。测试：mcp_bridge 替身夹具三主路径（门住/拒绝/超时，`TestStoreGuard` 串行 + paused 时钟 35s 外层守卫）+ init 形状锚 2 条 + 接线锚 `scripts/mcp-delegation-wiring.test.mjs` 4 条（stripComments 后 exactlyOnce 钉实参）。变异：M1 短路确认门（pending 直接 extend）⇒ 三主路径红；M2 launch 实参换 `Vec::new()` ⇒ 接线锚红。**未做**：四个 runner（claude/opencode/codex/deepseek）目前均不消费 init 的 `mcpServers`——透传只到桥，runner 侧按各 SDK 原生 MCP 形状接线属下一刀；真实 ACP 握手子进程端到端未测（替身夹具与真实握手差距：不验 runner 实际收到/解析，不验子进程生命周期里弹窗时序）。 |
 | 2026-11-02 | **委托链四件安全修复（账本在册债 C/D/E + 取消协议）**。① `mcp_bridge` args 级凭据校验（债 C）：`forward_error` 接 `mcp_policy::validate_mcp_args`（凭据旗标黑名单精确比对 + 控制字符；刻意不查 `..`/位置参数，A 面 8 组正常 args 零误伤、B 面 11 组凭据形态全拦）；② Confirm 级不再自动透传（债 E）：`bridge_mcp_configs` 三元分区 + `confirm_forward` 用户确认门（30s fail-closed，`session_grantable:false`），`resolve_bridged_mcp_servers` 改 async——**仍零生产调用点**（债 D 接线目标，确认门先于接线落地）；③ 看护三件套：`frame::child_died_unexpectedly` 区分主动杀/崩溃（`closed` CancellationToken 即 intentional_kill 语义）+ spawn 循环崩溃退避重启（上限 2 次、5s→15s，防 Jan 式重启风暴）；④ `truncate_summary` 补脱敏（先 `redact_log_message` 再截断，与 `redact_diagnostic` 同序；红相回放：旧实现下 sk-/api_key=/Bearer 测试 2 红）。summary/映射函数迁入新文件 `delegation_report.rs`。 |
 | 2026-10-22 | **白名单无法透传给外部 agent——把限制显式化而不是假装覆盖（批 228）**。`McpServerConfig`（ACP wire）没有 `tools` 字段，`bridge_mcp_configs` 只能整台 server 透传；夜璃侧刚把 `tools` 升为执行侧授权边界，若桥接静默照旧，用户会误以为名单对委托任务也生效。新增纯函数 `whitelist_forward_warnings(configs)`：对「`enabled && !Forbidden && tools.is_some()`」的 server 逐条产出提示，`resolve_bridged_mcp_servers` 经 `emit_log(warning,"ACP",…)` 落日志。测试 `whitelist_forward_warnings_cover_forwarded_servers_only` 覆盖：带名单的启用 server 命中；停用 / Forbidden / 未配置名单三类不误报。**未做**：协议侧扩展 `tools` 字段（需 ACP 适配器支持，属 wire 契约变更）。 |
-| 2026-09-30 | **委托链路 MCP 配置透传（关闭 `process_manager.rs` 里的 `DEVIATION(2026-07-31): mcp_servers v1 传 None`）**。此前 spawn 恒传 `None` ⇒ 外部 ACP agent 拿不到 yeli 已配置的 MCP 服务器（设计文档要求「透传」）。新增 `orchestrator/acp/mcp_bridge.rs`：`resolve_bridged_mcp_servers(&app)` 从 managed `ConfigManager` 读**未掩码**配置（`ConfigManager::get_mcp_configs` 本身不掩码——掩码只施加在 rpc.rs 的 IPC 边界 `config_get` 与 `format_mcp_list` 展示层）→ `bridge_mcp_configs` 转成协议侧 `McpServerConfig`（`Option<HashMap>` → **按 key 排序**的 `Vec<EnvVariable>`，`None` → 空 Vec）→ `ProcessManager::spawn` 传给 `AcpClient::launch_cancellable`。**安全限制条件**：① 只透传 `enabled=true`；② 不透传 `DangerLevel::Forbidden`（外部 agent 带自己的工具集、不认 yeli 危险级门，交给它=绕开该门）；③ 透传前重跑 `validate_mcp_command`（存量配置可能早于该校验，转发点是最后关口）。⚠️ **该门必要不充分**：`validate_mcp_command` 只校验 `command` 字符串、**不校验 `args`** —— `npx -y <任意远程包>` 与 `--api-key=<明文>` 均可穿过（已复现），args 级策略属另一批。跳过项经 `emit_log(warning,"ACP",…)` 留痕，不静默丢。**配置来源选「启动那一刻的 ConfigManager」而非 TaskBriefing 快照** ⇒ **不动 wire 契约**（yeli-protocol / ts-rs 镜像 / 前端调用方零改动）。测试 5 条（仅 enabled 入集 / env 转换含 None→空与排序 / 空集仍序列化为 `[]` 非 `null` / Forbidden 拦截且 Confirm·Safe 放行 / 解释器命令拦截）。⚠️ 残余风险（诚实边界）：明文 env 凭据经 `session/new` 交给用户自己安装的第三方 agent 子进程——这正是 ACP 协议 `mcpServers` 的设计用途，且凭据本就明文存于 yeli 配置、用户显式配置；但被委托的 agent 若被投毒即可读取该凭据，本改动**不拦**这一层。 |
+| 2026-09-30 | **委托链路 MCP 配置透传（关闭 `process_manager.rs` 里的 `DEVIATION(2026-07-31): mcp_servers v1 传 None`）**。此前 spawn 恒传 `None` ⇒ 外部 ACP agent 拿不到 yeli 已配置的 MCP 服务器（设计文档要求「透传」）。新增 `orchestrator/acp/mcp_bridge.rs`：`resolve_bridged_mcp_servers(&app)` 从 managed `ConfigManager` 读**未掩码**配置（`ConfigManager::get_mcp_configs` 本身不掩码——掩码只施加在 rpc.rs 的 IPC 边界的配置读取 handler 与 `format_mcp_list` 展示层）→ `bridge_mcp_configs` 转成协议侧 `McpServerConfig`（`Option<HashMap>` → **按 key 排序**的 `Vec<EnvVariable>`，`None` → 空 Vec）→ `ProcessManager::spawn` 传给 `AcpClient::launch_cancellable`。**安全限制条件**：① 只透传 `enabled=true`；② 不透传 `DangerLevel::Forbidden`（外部 agent 带自己的工具集、不认 yeli 危险级门，交给它=绕开该门）；③ 透传前重跑 `validate_mcp_command`（存量配置可能早于该校验，转发点是最后关口）。⚠️ **该门必要不充分**：`validate_mcp_command` 只校验 `command` 字符串、**不校验 `args`** —— `npx -y <任意远程包>` 与 `--api-key=<明文>` 均可穿过（已复现），args 级策略属另一批。跳过项经 `emit_log(warning,"ACP",…)` 留痕，不静默丢。**配置来源选「启动那一刻的 ConfigManager」而非 TaskBriefing 快照** ⇒ **不动 wire 契约**（yeli-protocol / ts-rs 镜像 / 前端调用方零改动）。测试 5 条（仅 enabled 入集 / env 转换含 None→空与排序 / 空集仍序列化为 `[]` 非 `null` / Forbidden 拦截且 Confirm·Safe 放行 / 解释器命令拦截）。⚠️ 残余风险（诚实边界）：明文 env 凭据经 `session/new` 交给用户自己安装的第三方 agent 子进程——这正是 ACP 协议 `mcpServers` 的设计用途，且凭据本就明文存于 yeli 配置、用户显式配置；但被委托的 agent 若被投毒即可读取该凭据，本改动**不拦**这一层。 |
 | 2026-09-18 | **ACP 权限请求跟随全局写确认开关（行为变更，用户决策）**。此前 `ApprovalMode` 生产恒为 `AutoApprove` —— **适配器问什么权限都批准**（`acp/permissions.rs` 的 `approve_permission` 只做"捡第一个 allow_*"），那一层形同虚设。现改为**跟随 `tools.confirmWrites`**（不新增配置键）：`false`（auto，默认）→ `AutoApprove`（与历史一致，不弹窗）；`true` → 新增的 `ApprovalMode::AskUser`（弹窗问用户）；ConfigManager 降级 → `resolve_confirm_writes` 已归一为 true（fail-closed）⇒ 同样弹窗。 **接线**：`AcpClient` 不持有 `AppHandle`（纯协议层），故新增 `PermissionAsker` 契约（`#[async_trait]`，`ask(tool_call_id,title)->bool`）+ `resolve_permission()` 统一裁决入口（client 唯一调用点）：非 AskUser 走原同步策略；AskUser 且有 asker → 问用户并**按结果选已存在的 optionId**（批准→第一个 `allow_*`／拒绝→第一个 `reject_*`）；**AskUser 但无 asker → `Cancelled`（fail-closed，绝不退回 auto-approve）**。生产实现 `process_manager::ConfirmPopupPermissionAsker` 复用既有确认链路（`ToolConfirmationWaiters` 注册 → emit `tool://confirm-required` → 30s 超时 fail-closed），并置 `session_grantable:false`（子代理权限请求无"会话始终允许"语义，避免死授权）。新纯函数 `resolve_acp_approval_mode(confirm_writes)` 承载映射以便单测。前端**零改动**（复用同一事件与弹窗）。 ⚠️ **覆盖范围（诚实边界）**：只覆盖**适配器主动发起权限请求**的操作 ✗ —— 实测 opencode 写工作区外文件时**未发起任何权限请求**（自己直接写盘），故该情形本改动**拦不住**（仍只能事后观测 `MUTOBS` / 判 `boundary_violations`）。测试：`permissions.rs` 4 条（AskUser 同步路径 fail-closed / 无 asker 取消 / asker 决定映射 allow·reject / AutoApprove 不受注入 asker 影响）+ `process_manager` 1 条（模式跟随 confirmWrites）。 |
 | 2026-09-18 | **Phase 2(a)：子代理 mutation 尝试观测（纯观测，零功能行为）**。新增 `orchestrator/subagent_attempts.rs`：`AttemptKind`(Edit/Delete/Move) · `MutationAttempt` · `map_attempt_kind`(其余 8 条 ToolKind → None) · `AttemptLog`（`(toolCallId,path)` 去重 + **数据存在性分母** `toolcalls/with_kind/mutation/with_loc/attempts`），6 条单测（含全枚举覆盖守卫）。 接线 7 处：`ManagedTask` 加 `mutation_log` 字段（3 个创建点）· `monitor_acp_task` 加参数 · **`event_sink` 只累加不评测** · `collect_result` 的**既有 `detect_out_of_scope_changes` 站点**取快照并只落 `tracing`（`MUTOBS oos …` 逐条 + `MUTOBS-SUMMARY …` 每委托一行）。 ⚠️ **绝不写 `stored` 任何字段**——它是克隆副本，写了会经下方既有分支把返回给调用方的副本真的翻成 Failure。⚠️ 用 `tracing`（落 `%TEMP%/yeli_logs`、不广播）而非 `emit_log`（后者全局广播 → 大批量改写会 IPC 风暴）。⚠️ `ToolCallUpdate` 无 kind 字段 → 只并入已分类为变异类的 `toolCallId`。判据见 [第二层与第三层细化](../../docs/AgentLoop%20归位%20·%20第二层与第三层细化.md) **附录 C.3**（`with_loc=0` ⇒ 结论是"无数据"而非"无越界"）。验证：全量 **1449 passed / 0 failed / 20 ignored**。 |
 | 2026-09-06 | 测试注入 RejectAll：仅 cfg(test) PM 私有构造入口；审批只拒绝、fs 全拒绝、能力声明禁用；新增4项拒绝回归与 ignored 真实PM取消测试，生产默认不变。 |
@@ -285,7 +285,7 @@ flowchart TD
 | `ToolRegistry<R>` | 全部工具源的注册表：stream.rs 注入读 `list_tools()`，runtime/agent_loop.rs 分发读 `resolve()` | lib.rs setup（managed） | 全部 provider |
 | `register(id, priority, provider)` | 注册提供者；注册时快照工具名与已注册者冲突 → Err（fail-closed）；动态提供者后续冲突按优先级定归属 | lib.rs 装配、插件加载 | provider 表 |
 | `unregister(id)` | 注销提供者（插件卸载），返回是否存在 | `PluginManager::unload` | provider 表 |
-| `list_tools()` | 全量工具定义（按提供者优先级排序） | stream.rs 注入 | `chat_tool_definitions` |
+| `list_tools()` | 全量工具定义（按提供者优先级排序） | stream.rs 注入 | `minimal_tool_definitions` |
 | `list_tools_by_provider(provider_id)` | 指定提供者的工具定义 | 插件注入路径 | provider 表 |
 | `resolve(tool_name)` | 按工具名解析提供者（按优先级取第一个持有者；快照未命中时实时 `claims()`——插件动态工具集） | agent_loop 分发 | provider 表 |
 | `providers_snapshot()` | 已注册提供者清单（调试/管理 UI） | 插件管理 UI | provider 表 |
@@ -423,7 +423,7 @@ IM 入站消息流：QQ/微信 → ws 消息 → 去重 → Owner 绑定 → 路
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `ShellManager`（`new`） | 直接子进程管理器（区别于 shell_env 的 PTY/会话体系） | managed state | OS 进程 |
+| `ShellManager`（`new`） | 直接子进程管理器（区别于 exec_runtime 的 PTY/会话体系） | managed state | OS 进程 |
 | `spawn(app, pid, command, args, cwd, …)` | 启动子进程并接管 stdio（读任务 → 事件广播） | 需要子进程的调用方 | 事件发射 |
 | `write(pid, data)` | 向子进程 stdin 写 | 调用方 | 管道 |
 | `kill(pid)` / `kill_all()` | 终止单个 / 全部（kill_all 由有序关机调用） | `ordered_shutdown` | 进程 API |
@@ -433,92 +433,101 @@ IM 入站消息流：QQ/微信 → ws 消息 → 去重 → Owner 绑定 → 路
 
 ---
 
-## shell_env — 命令执行环境
+## exec_runtime — 命令执行运行时
+
+> 2026-12-06 起 `exec_runtime/` 取代原命令行服务目录，门面为 `ExecRuntime`，三层结构（**不再有 cmd**）：`ExecBackend`（怎么跑）/ `ExecPolicy`（免不免确认）/ `ExecSessionState`（只持久 cwd，不再持久环境变量）。`bash` / `shell` 两个工具是同一能力的两种后端，由配置键 `exec.backend`（`git-bash` 默认 | `powershell`）**互斥注入**——同一回合绝不同时暴露。后台命令任务统一由 `exec_job` 工具管理（`action`: list/output/kill；list/output Safe，kill Confirm；入口 `execute_exec_job`）。
 
 ```mermaid
 flowchart TD
-    B["bash 工具<br/>（白名单单程序）"] --> RS["ShellService::run_program"]
-    S["shell 工具<br/>（cmd 会话语义）"] --> RSL["ShellService::run_session_line"]
-    RSL --> SES["session.rs<br/>marker 包装 + cwd 回收"]
-    RS --> EX["executor::run"]
-    RSL --> EX
-    EX --> ES["env_store<br/>（会话 cwd + env）"]
+    B["bash 工具<br/>（Git Bash，exec.backend=git-bash）"] --> RT["ExecRuntime::run"]
+    S["shell 工具<br/>（PowerShell，exec.backend=powershell）"] --> RT
+    J["exec_job 工具<br/>（list / output / kill）"] --> JOB["ExecRuntime::job_*"]
+    GATE["dispatch 确认门<br/>ExecPolicy::fast_path"] -.免确认判定.-> RT
+    RT --> BE["ExecBackend::build_spec<br/>命令 + cwd marker 包装"]
+    BE --> EX["executor::run"]
+    EX --> ST["ExecSessionState<br/>（会话持久 cwd）"]
     EX --> BG["background<br/>（转后台）"]
     EX --> TR["truncate<br/>（头尾保留截断）"]
+    JOB --> BG
     P["前端终端"] --> PTY["PtyService<br/>（ConPTY 终端会话）"]
 ```
 
-### shell_env/service.rs — ShellService 门面
+### exec_runtime/runtime.rs — ExecRuntime 门面
 
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
-| `run_program(program, args, cwd, session_id, timeout_secs, …)` | **bash 工具路径**：白名单单程序执行；session 环境变量自动注入（env_store 显式管理的部分） | bash 工具 | `executor::run` |
-| `run_session_line(session_id, command, workspace, timeout_secs)` | **shell 工具路径**：cmd 语义会话执行——current_dir 定位会话 cwd → 环境块注入 envs → 执行 → marker 回收新 cwd（env 走环境块而非 `set` 前缀，规避 cmd `%VAR%` 解析期展开陷阱） | shell 工具 | `session.rs`、`executor::run` |
-| `env_snapshot(session_id, workspace)` | 会话环境快照（shell_env 工具族） | `shell_env` 工具 | env_store |
-| `env_set` / `env_unset` / `session_remove` | 会话 env 增删 / 会话清理（会话结束防泄漏） | `shell_env` 工具、会话结束钩子 | env_store |
-| `background_list` / `background_output` / `background_kill` | 后台任务查询 / 输出 / 终止（`bash_output`/`bash_list`/`bash_kill` 工具） | 工具层 | BackgroundTasks |
-| `shutdown()` | 关停（转 kill_all） | `ordered_shutdown` | background / pty |
+| `run(kind, session_id, command, workspace, timeout_secs)` | 持久会话执行：解析会话 cwd（不可用则回到工作目录并附说明）→ 后端 `build_spec` → `executor::run` → 回收 cwd marker（回收到的目录须通过 `validate_cwd` 才落进会话）；前台预算默认 90s，超时转后台返回 `已转后台 / background_task_id` 信封 | bash / shell 工具 | `backend`、`executor`、`state` |
+| `job_list()` / `job_output(task_id)` / `job_kill(task_id)` | 后台任务列表 / 尾部 32KB 输出 + 状态 / 终止（Windows 连进程树） | `exec_job` 工具 | BackgroundTasks |
+| `session_cwd(session_id, workspace)` | 会话当前 cwd（诊断/测试） | 测试 | state |
+| `shutdown()` | 关停（转 kill_all） | `ordered_shutdown` | background |
 
-### shell_env/env_store.rs — 会话环境存储
+### exec_runtime/backend.rs — ExecBackend 后端
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `SessionEnv`（`new`） | 单会话状态：cwd + env 映射 | `get_or_init` | executor |
-| `validate_env_key(key)` | key 校验 `[A-Za-z_][A-Za-z0-9_]*` ≤64——防 cmd 注入（key 含 `"`/`&`/`\|`/`%` 会破坏 `set "K=V" &&` 包装） | `set_env` | — |
-| `validate_env_value(value)` | value 校验：不含引号/换行/控制字符 ≤1024（`"` 会终止引号上下文、换行拆断命令行） | `set_env` | — |
-| `ShellEnvStore`（`new`） | 会话状态表（key = session_id，与聊天会话对齐；惰性创建，首次以 workspace 为初始 cwd） | managed state | — |
-| `get_or_init(session_id, default_cwd)` | 取会话状态，不存在则初始化 | service 各方法 | 内部表 |
-| `set_cwd(session_id, cwd)` | 更新会话 cwd（session.rs marker 回收后调用） | `run_session_line` | 内部表 |
-| `set_env` / `unset_env` | 会话 env 增删（先校验） | service | 内部表 |
-| `remove(session_id)` | 删除会话（结束清理） | `session_remove` | 内部表 |
-| `len()` / `is_empty()` | 诊断/测试 | 测试 | — |
+| `ExecBackendKind`（`GitBash` 默认 / `PowerShell`） | 后端种类；`parse` 严格解析配置值（无别名），`tool_name` ↔ `bash`/`shell` | 工具层、设置 | — |
+| `resolve_backend_kind(app)` | 读 `exec.backend`（缺省 / ConfigManager 不可用 / 值非法 → git-bash，非法值 warn） | 注入点（agent_loop / turn.rs）、`execute_exec_tool` | ConfigManager |
+| `trait ExecBackend { kind, build_spec }` | 把「命令 + 起始 cwd」翻译成 `ExecSpec`（含 cwd marker 回收段） | `ExecRuntime::run` | executor |
+| `GitBashBackend` | `bash.exe -l -c <script>`（`CHERE_INVOKING=1` 保持 cwd）；脚本 = 用户命令 + 退出码保存 + `pwd -W` marker + 原退出码退出 | — | `detect_git_bash` |
+| `PowerShellBackend` | `powershell.exe -NoProfile -NonInteractive -Command <script>`；脚本 = UTF-8 输出 + 用户命令 + `$?` 退出状态 + `(Get-Location).ProviderPath` marker | — | — |
+| `detect_git_bash()` / `find_git_bash(...)` | 探测 Git Bash：PATH 里 git.exe 推导安装根 → 常见安装位置 → PATH 里**非 WSL 启动器**的 bash.exe；只缓存成功结果；找不到返回带「可切换 PowerShell」提示的错误 | 后端、PTY | — |
 
-### shell_env/executor.rs — 执行器
-
-| 函数/类型 | 作用 | 上游 | 下游 |
-|-----------|------|------|------|
-| `is_secret_env_name(name)` | 密钥类 env 名判定（含 KEY/SECRET/TOKEN/PASSWORD，大小写不敏感）——LLM 可驱动的 bash/shell 输出会回流模型上下文并落库，密钥类变量须过滤 | `run`（env 组装） | — |
-| `ExecSpec`（`new` + with_* 链式） | 执行规格：program/args/cwd/envs/timeout/raw_tail（windows 尾巴） | `run_program`/`run_session_line` 构造 | `run` |
-| `ExecOutcome` | 执行结果（完成 / 转后台 / 超时等变体） | `run` | 工具结果 |
-| `decode_output(bytes)` | 输出解码：严格 UTF-8 优先，失败回退 GBK（Windows 中文 ANSI 代码页）；二进制替换字符可接受 | `run` | — |
-| `truncate_keep_ends(text)` | 头尾保留截断（头尾各半预算 + 分隔符 + 原始总量 footer；UTF-8 安全）——编译输出类「错误在头、结果在尾」场景主策略 | `run` | — |
-| `run(spec, bg, command_desc)` | 一次性执行入口：spawn → 读双流 → 超时控制 → 超时转后台（bg 表）→ 解码截断 | ShellService | BackgroundTasks、truncate |
-
-### shell_env/background.rs — 后台任务
-
-| 函数/类型 | 作用 | 上游 | 下游 |
-|-----------|------|------|------|
-| `BackgroundTasks`（`new`） | 转后台进程表（managed state） | executor | 内部表 |
-| `register(child, stdout_buf, stderr_buf, total, command, …)` | 注册转后台进程（退出状态由 list/output 查询时惰性收割 try_wait）；返回 task_id | `executor::run` 超时路径 | 内部表 |
-| `output(task_id, tail_bytes)` | 查询输出（只取尾部 N 字节）；返回 (输出文本, 状态, 总字节) | `background_output` | 内部表 |
-| `kill(task_id)` | 终止后台任务 | `background_kill` | 进程 API |
-| `list()` | 任务列表（按启动时间倒序；惰性收割） | `background_list` | 内部表 |
-| `cleanup_finished()` / `kill_all()` | 清理已退出 / 关停全部（shutdown） | rpc / `shutdown` | 内部表 |
-| `BackgroundStatus` / `BackgroundTask` | 状态（Running/Exited/…）与任务描述类型 | — | 前端 |
-
-### shell_env/pty.rs — PTY 终端服务
+### exec_runtime/policy.rs — ExecPolicy 策略
 
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
-| `PtyService`（`new`） | 终端会话管理（portable-pty，Windows ConPTY） | managed state | — |
-| `spawn(app, prefer_shell, cwd, cols, rows, …)` | 创建终端会话：输出 reader 线程事件广播 + 重放缓冲 | 前端终端（`shell` 工具交互态） | 事件发射 |
-| `write(id, data)` | 写入（用户键盘输入） | 前端 | PTY master |
-| `resize(id, cols, rows)` | 尺寸调整（ConPTY/Unix PTY 原生支持） | 前端 | PTY master |
-| `kill(id)` | 终止会话（注意：portable-pty 0.8.1 WinChildKiller 返回值反转 bug，Err 不可信，仅日志） | 前端 / kill_all | PTY |
-| `list()` | 会话列表（PtyInfo） | 前端 | — |
-| `read_from(id, cursor)` | 重放读取：返回 (base, 数据)；cursor < base 表示客户端落后需整页重绘 | 前端 | 重放缓冲 |
-| `evict_exited()` | 淘汰已退出会话（超过 EXITED_KEEP 移除最旧） | 内部维护 | — |
-| `kill_all()` | shutdown：终止全部 | `ShellService::shutdown` | PTY |
+| `fast_path(app, app_data, command)` | 免确认快路径：**单程序形态**（非空、无 `\|` `&` `>` `<` `;`、反引号、`$`、括号、换行等 shell 元字符、非 `node -e` 类内联代码）且首词命中 `ALLOWED_PROGRAMS` 或命令白名单 `command_allowlist.txt`；否则走确认门 | `dispatch_tool` Confirm 段、`execute_exec_tool` | `command_allowlist_hit` |
+| `rememberable(command)` / `remember(app_data, raw)` | 「始终允许此命令」：仅单程序形态且非内置白名单成员可落盘；带元字符 / 内联代码 / 凭据一律拒绝 | 确认门、弹窗 `canonicalCommand` | `command_allowlist::append` |
 
-### shell_env/session.rs — 会话语义（cmd）
+### exec_runtime/state.rs — ExecSessionState
+
+| 函数/类型 | 作用 | 上游 | 下游 |
+|-----------|------|------|------|
+| `ExecSessionState`（`new`） | 会话 cwd 表（key = session_id；惰性创建，首次以 workspace 为初始 cwd）。**只持久 cwd**：每条命令是独立 shell 进程，`export` / `$env:` 不跨命令保留 | managed state（随 ExecRuntime） | — |
+| `get_or_init` / `set_cwd` / `remove` | 取 / 更新（marker 回收后）/ 清理 | `ExecRuntime` | 内部表 |
+
+### exec_runtime/executor.rs — 执行器
+
+| 函数/类型 | 作用 | 上游 | 下游 |
+|-----------|------|------|------|
+| `is_secret_env_name(name)` | 密钥类 env 名判定（含 KEY/SECRET/TOKEN/PASSWORD，大小写不敏感）——命令输出会回流模型上下文并落库，密钥类变量不进子进程 | `run`（env 组装） | — |
+| `ExecSpec`（`new` + with_* 链式） | 执行规格：program/args/cwd/envs/timeout | 后端 `build_spec` | `run` |
+| `ExecOutcome` | 执行结果（前台完成 / 超时转后台） | `run` | 工具结果 |
+| `decode_output(bytes)` | 严格 UTF-8 优先，失败回退 GBK | `run` | — |
+| `truncate_keep_ends(text)` | 头尾保留截断（30KB 预算，头尾各半 + 原始总量 footer） | `run` | — |
+| `run(spec, bg, command_desc)` | spawn → 读双流 → 超时控制 → 超时转后台（不 kill）→ 解码截断 | ExecRuntime | BackgroundTasks、truncate |
+
+### exec_runtime/background.rs — 后台任务
+
+| 函数/类型 | 作用 | 上游 | 下游 |
+|-----------|------|------|------|
+| `BackgroundTasks`（`new`） | 转后台进程表 | executor | 内部表 |
+| `register(child, stdout_buf, stderr_buf, total, command)` | 注册转后台进程（退出状态由 list/output 惰性收割）；返回 task_id | `executor::run` 超时路径 | 内部表 |
+| `output(task_id, tail_bytes)` | 查询输出（只取尾部 N 字节） | `job_output` | 内部表 |
+| `kill(task_id)` | 终止后台任务（Windows 先 `taskkill /T /F` 杀进程树：Git Bash 的 bash.exe 是启动器） | `job_kill` | 进程 API |
+| `list()` | 任务列表（按启动时间倒序） | `job_list` | 内部表 |
+| `cleanup_finished()` / `kill_all()` | 清理已退出 / 关停全部 | `shutdown` | 内部表 |
+| `BackgroundStatus` / `BackgroundTask` | 状态与任务描述类型 | — | — |
+
+### exec_runtime/pty.rs — PTY 终端服务
 
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
-| `build_windows_command_line(command)` | 构造会话包装命令行：`<command> & echo <marker>!CD!<marker>`——初始 cwd 由 executor current_dir 原生注入（免 `cd /d`，规避路径引号转义）；env 由环境块注入；用 `&` 而非 `&&`（命令失败也要回收 cwd） | `run_session_line` | executor |
-| `build_unix_command_line(command)` | Unix 变体（跨平台预留） | 同上 | — |
-| `extract_cwd_marker(output)` | 从输出提取 cwd marker 并剥离 marker 行；返回 (清理后输出, 新 cwd) | `run_session_line` | env_store.set_cwd |
+| `PtyService`（`new`） | 终端会话管理（portable-pty，Windows ConPTY）；用户交互终端，LLM 不经过此路径 | managed state | — |
+| `spawn(app, prefer_shell, cwd, cols, rows, …)` | 创建终端会话：输出 reader 线程事件广播 + 重放缓冲；shell 检测级联复用 `detect_git_bash` | 前端终端 | 事件发射 |
+| `write(id, data)` / `resize(id, cols, rows)` | 键盘输入 / 尺寸调整 | 前端 | PTY master |
+| `kill(id)` | 终止会话（portable-pty 0.8.1 WinChildKiller 返回值反转 bug，Err 不可信，仅日志） | 前端 / kill_all | PTY |
+| `list()` / `read_from(id, cursor)` / `evict_exited()` | 会话列表 / 重放读取（cursor < base 表示客户端落后需整页重绘）/ 淘汰已退出会话 | 前端 / 内部维护 | 重放缓冲 |
+| `kill_all()` | shutdown：终止全部 | 关机路径 | PTY |
 
-### shell_env/truncate.rs — 输出截断工具
+### exec_runtime/marker.rs — cwd marker
+
+| 函数 | 作用 | 上游 | 下游 |
+|------|------|------|------|
+| `extract_cwd_marker(output)` | 从输出提取 cwd marker 并剥离 marker 行；返回 (清理后输出, 新 cwd) | `ExecRuntime::run` | `state.set_cwd` |
+| `normalize_cwd(raw)` | Windows 上把 MSYS 形态 `/c/Users/x` 还原成 `C:/Users/x` | 同上 | — |
+
+### exec_runtime/truncate.rs — 输出截断工具
 
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
@@ -570,8 +579,8 @@ flowchart TD
 | provider 族：`get_providers` / `set_providers` / `get_provider_by_id` / `get_provider_info_list` / `get_active_provider_id` / `set_active_provider_id` | provider 配置集合管理（apiKey 字段被 set_providers 忽略——密钥只走 keychain） | 设置页 / ai_chat | store |
 | `set_provider_api_key(provider_id, api_key)` | 单 provider 密钥独立保存：只写 keychain + 读回校验；失败返回错误、**不落明文 config** | 设置页 | KeychainManager |
 | `get_tts_info_list` | TTS 语音信息列表 | 设置页 | store |
-| `get_mcp_configs` / `set_mcp_configs` | MCP 服务器配置读写（**注意：`get_mcp_configs` 返回未掩码原值**——掩码只施加在 rpc.rs 的 IPC 边界 `config_get` handler 与 `format_mcp_list` 展示层；进程内直读点有 rpc.rs `GetAllMcpTools`/`ExecuteMcpTool`、`agent_loop` 注入段、`config_tool::mcp_manage`、`acp/mcp_bridge`） | MCP 管理 | store |
-| `mask_env_value(key)` / `mask_mcp_envs(value)` | env 值脱敏（密钥名保留可见，值打码）——MCP env 常带 token/key。**调用点只有 `rpc.rs` 的 `config_get` handler（`src-tauri/src/rpc.rs:518/539`）**；`ConfigManager::get_mcp_configs` 不经此，返回未掩码原值 | `config_get` handler | 前端 |
+| `get_mcp_configs` / `set_mcp_configs` | MCP 服务器配置读写（**注意：`get_mcp_configs` 返回未掩码原值**——掩码只施加在 rpc.rs 的 IPC 边界的配置读取 handler 与 `format_mcp_list` 展示层；进程内直读点有 rpc.rs `GetAllMcpTools`/`ExecuteMcpTool`、`agent_loop` 注入段、`config_tool::execute_mcp_manage_tool`、`acp/mcp_bridge`） | MCP 管理 | store |
+| `mask_env_value(key)` / `mask_mcp_envs(value)` | env 值脱敏（密钥名保留可见，值打码）——MCP env 常带 token/key。**调用点只有 `rpc.rs` 的配置读取 handler（`src-tauri/src/rpc.rs:518/539`）**；`ConfigManager::get_mcp_configs` 不经此，返回未掩码原值 | rpc.rs 配置读取 handler | 前端 |
 | `get_adapter_path` / `set_adapter_path` / `get_workspace_path` / `set_workspace_path` | 适配器路径与工作区路径存取 | orchestrator / 各处 | store |
 | `app_path_resource_dir()` | 生产资源目录（dev 回退当前目录） | 资源加载 | — |
 | `clear_all()` | 清空配置（危险操作） | 设置页 | store |
@@ -586,9 +595,9 @@ flowchart TD
 | `mcp_tool_allowed(whitelist, tool_name)` | **白名单授权判定（注入面与执行面共用同一函数）**：`None` = 全量放行（旧配置缺省语义）；`Some` = 精确名单；**空数组 = 全部拒绝**（fail-closed）。注入面 = `enumerate_mcp_tools`；执行面 = `runtime/mcp_connection.rs::try_call_once`（`tools/call` 前二次校验，2026-10-22 批 228） | 注入 / 执行两处 | — |
 | `mcp_execution_denial(app, config, tool_name)` | **执行侧授权判据（2026-10-22 批 228）**：放行返回 `None`；违规返回拒绝文案并 `emit_log(warning,"MCP",…)`。拒绝文案与日志集中在策略模块，执行层只负责「拿到 `Some` 就不落 `tools/call`」——两处判定不可能各有一套措辞/语义 | `try_call_once` | `mcp_tool_allowed`、`emit_log` |
 | `shorten_mcp_description(desc)` | 工具 desc 瘦身：只留首个 `\n\n` 前的首段、最多 400 字符（截断加「…（说明已截断）」标记）；`inputSchema` 原样保留（function calling 构参必需） | `agent_loop::enumerate_mcp_tools` 注入段 | — |
-| `validate_mcp_command` / `validate_mcp_name` / `format_mcp_list` | 迁入（config.rs / config_tool.rs 原址转发或调用点改路）；`format_mcp_list` 增白名单个数展示 | `set_mcp_configs` / `config_tool::mcp_manage` | — |
+| `validate_mcp_command` / `validate_mcp_name` / `format_mcp_list` | 迁入（config.rs / config_tool.rs 原址转发或调用点改路）；`format_mcp_list` 增白名单个数展示 | `set_mcp_configs` / `config_tool::execute_mcp_manage_tool` | — |
 
-⚠️ 白名单变更**无需手动失效 `McpToolCache`**：缓存键由 `mcp.configs` 整体 serde 序列化构成，`tools` 字段自动参与键计算。**白名单是授权边界而非上下文优化**：注入面过滤之外，`try_call_once` 在 `tools/call` 前用同一函数二次校验（2026-10-22 批 228），空数组 = 全部拒绝；marker-file 子进程测试证明名单外工具从未到达 server。按需全文说明由 `ai_chat/tools/mcp_doc.rs` 提供（批 225）：只读 `tools/list`、永不 `tools/call`，查找面与注入面同源（枚举结果已按白名单过滤），desc 截断标记即指路。**实机配置示例**（cua）：`tools` 25 个核心 UI 操控工具 + `danger: "safe"`（用户 2026-10-06 决策免确认门）。⚠️ **ACP 委托透传无法执行该名单**（`types::McpServerConfig` 无 `tools` 字段）：`mcp_bridge::resolve_bridged_mcp_servers` 对每个带名单的启用 server 打 warning，外部 agent 仍可调用该 server 的全部工具。
+⚠️ 白名单变更**无需手动失效 `McpToolCache`**：缓存键由 `mcp.configs` 整体 serde 序列化构成，`tools` 字段自动参与键计算。**白名单是授权边界而非上下文优化**：注入面过滤之外，`try_call_once` 在 `tools/call` 前用同一函数二次校验（2026-10-22 批 228），空数组 = 全部拒绝；marker-file 子进程测试证明名单外工具从未到达 server。按需全文说明由 `ai_chat/tools/mcp_tool.rs`（`mcp` 工具的 doc action） 提供（批 225）：只读 `tools/list`、永不 `tools/call`，查找面与注入面同源（枚举结果已按白名单过滤），desc 截断标记即指路。**实机配置示例**（cua）：`tools` 25 个核心 UI 操控工具 + `danger: "safe"`（用户 2026-10-06 决策免确认门）。⚠️ **ACP 委托透传无法执行该名单**（`types::McpServerConfig` 无 `tools` 字段）：`mcp_bridge::resolve_bridged_mcp_servers` 对每个带名单的启用 server 打 warning，外部 agent 仍可调用该 server 的全部工具。
 
 ### events.rs — 事件名常量与载荷
 
@@ -667,7 +676,7 @@ flowchart TD
 | runtime hooks → plugins::manager | `turn_stop`、`turn_after_agent` | 回合收束裁决（codex Stop/AfterAgent 语义） |
 | 前端设置页 → a2a | `a2a_get_config/set_enabled/set_port` | 启停即 start/stop，端口变更自动重启 |
 | im 前端 → im::ws | `ws_connect/send/close` + Channel | 消息回流经 Channel，不走全局事件 |
-| bash/shell 工具 → shell_env::service | `run_program` / `run_session_line` | 白名单程序 vs cmd 会话语义两条路径 |
+| bash/shell 工具 → exec_runtime::runtime | `ExecRuntime::run`（按 `exec.backend` 选 Git Bash / PowerShell 后端） | 两后端同一 cwd marker 协议、同一确认门与 `ExecPolicy` |
 | 全模块 → events.rs | `EVENT_*` 常量 + Payload | 事件名/载荷单一真相源，前端镜像 |
 | 全模块 → config.rs | `get/set` | 配置唯一入口；密钥例外（keyring） |
 
@@ -675,7 +684,7 @@ flowchart TD
 
 | 日期 | 文件 | 变更 |
 |------|------|------|
-| 2026-10-23 | shell_env/truncate.rs / service.rs / executor.rs / plugins/protocol.rs | 删除零引用 `DEFAULT_SOFT_WRAP_WIDTH` / `PREVIEW_SIZE` / `soft_wrap_lines`（`soft_wrap_line` 单数保留，仍有 6 处引用）、`ShellService::session_remove`、`METHOD_TOOLS_LIST`；`ExecSpec.raw_tail_windows` 的过期 `#[allow(dead_code)]` 删除（字段确被 `run` 读取）。 |
+| 2026-10-23 | exec_runtime/truncate.rs / runtime.rs / executor.rs / plugins/protocol.rs | 删除零引用 `DEFAULT_SOFT_WRAP_WIDTH` / `PREVIEW_SIZE` / `soft_wrap_lines`（`soft_wrap_line` 单数保留，仍有 6 处引用）、`ExecRuntime` 上零引用的 `session_remove`、`METHOD_TOOLS_LIST`；`ExecSpec.raw_tail_windows` 的过期 `#[allow(dead_code)]` 删除（字段确被 `run` 读取）。 |
 | 2026-10-23 | compaction.rs / ai_chat/turn_persist.rs | 小 helper 收口（批 265 减法官重构）：带 `…` 的 `truncate_str` 唯一实现搬到 `runtime::history::truncate_str`（`pub(crate)`，中性位置，避免 `compaction → turn_persist` 与既有 `turn_persist → compaction::Compactor` 形成互相依赖）；compaction、turn_persist、`ai_chat/tools/bash_tools.rs` 调用点均改为 import `runtime::history`。行数：compaction 1208→1201 / turn_persist 1842→1834。 |
 
 ---
@@ -691,12 +700,12 @@ flowchart TD
 | 2026-11-17 | detection/locator.rs（新） | PATH/npm 全局根/包 bin 定位；Windows 只认 `.exe/.cmd/.bat`，不命 POSIX shim；排除 YELI 开发仓任意层 `node_modules` 与自带 `delegation-runtime`（canonical/symlink target），不误伤用户其它项目/全局安装。 |
 | 2026-11-17 | briefing.rs（新） | 统一目标/目录/范围/上下文/验收/完成门；`context_excerpt` 与 objective 相同不重复；未执行检查不得写成通过。 |
 | 2026-11-17 | sdk_client.rs | `SdkRuntime::resolve` 只取本机 CLI 绝对路径；init `cliPath` 与 runner 执行同一路径；不读 required_files/native vendor；SDK 已剥离、保留 Node。 |
-| 2026-11-17 | transcript.rs / session_store.rs | 原生引用增 `background_id` → `native_background_id`；transcript 有界追加（4MB）；`read_transcript` 尾部有界读取，`task_get`/`task_output` 与 Agent 空间同源。 |
-| 2026-11-17 | process_manager.rs | spawn 前复核 CLI 存在；`task_get/output` 运行中返回同源有界进度；重启旧 `in_progress` 改跟踪中断 failed（写明旧进程状态未确认，不宣称已停止）。 |
+| 2026-11-17 | transcript.rs / session_store.rs | 原生引用增 `background_id` → `native_background_id`；transcript 有界追加（4MB）；`read_transcript` 尾部有界读取，`task`（get/output） 与 Agent 空间同源。 |
+| 2026-11-17 | process_manager.rs | spawn 前复核 CLI 存在；`task`（get/output） 运行中返回同源有界进度；重启旧 `in_progress` 改跟踪中断 failed（写明旧进程状态未确认，不宣称已停止）。 |
 | 2026-11-17 | open_native.rs | claude auto 用真实 `background_id` → `claude attach <id>`；运行中其它 agent 不伪造 attach/resume；结束后才新终端续历史。 |
 | 2026-11-17 | claude_background.mjs / claude.mjs | auto（非 ask）走 `--bg --name --settings -- <prompt>` + `agents/logs/stop`；ask 走 `-p` stream-json 双向 `control_request`，运行中无 attach；`--bg` 刚接线、尚待验证，trust 由用户处理、无 skip。 |
 | 2026-11-17 | opencode.mjs / streamcli.mjs / pi.mjs / codex.mjs | 本机 CLI 驱动；OpenCode 原任务 `serve/session` Web pair-token 深链（Basic 不进 URL，live_url 仅内存）；其它 CLI 运行中不假 resume，结束后新终端续历史。 |
-| 2026-11-17 | task_view / progress | `task_view` 预热已有 Agent 空间窗口，`request_id` 回执 `opened=true` 才确认；实时 store 按原始 seq 有界合并；不增实时导航，task_view 默认直接打开原生会话。 |
+| 2026-11-17 | task view / progress | `task` 的 view action 预热已有 Agent 空间窗口，`request_id` 回执 `opened=true` 才确认；实时 store 按原始 seq 有界合并；不增实时导航，view 默认直接打开原生会话。 |
 | 2026-11-17 | 取消/关闭生命周期 | 会话 2 正在改为先清理后 result + 有界优雅等待；不写具体秒数，旧 ACP 1s 宽限仅历史。 |
 | 2026-11-17 | 文档 | 本表为文档同步；**未新增本轮真机通过/模型结果**，2026-11-14 OpenCode 真机记录仍为历史证据。 |
 | 2026-11-14 | 历史（SDK 阶段） | 原 `AgentDriver`(Sdk/Cli) + required_files、SDK bridge、`native_session_id`、open_native 初始推导等旧设计；已被 2026-11-17 本机 CLI 方案取代，仅作历史。 |

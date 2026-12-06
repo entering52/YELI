@@ -521,6 +521,8 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
     'src-tauri/crates/yeli-core/src/orchestrator/process_manager/tests.rs',
     'src-tauri/crates/yeli-core/src/anima/spontaneous/tests.rs',
     'src-tauri/crates/yeli-core/src/real_machine_verify.rs',
+    'src-tauri/crates/yeli-core/src/runtime/context/tests.rs',
+    'src-tauri/crates/yeli-core/src/runtime/turn/tool_set_tests.rs',
     'src-tauri/crates/yeli-core/src/runtime/cua_goal/acl_gate_tests.rs',
     'src-tauri/crates/yeli-core/src/runtime/cua_goal/tests.rs',
     'src-tauri/crates/yeli-core/src/runtime/mcp_connection/tests.rs',

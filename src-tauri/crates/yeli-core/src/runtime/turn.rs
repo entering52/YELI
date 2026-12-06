@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Listener, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::ai_chat::stream::{is_report_turn_kind, is_silent_turn_kind, run_chat_stream};
 use crate::ai_chat::types::{
@@ -12,7 +12,7 @@ use crate::ai_chat::types::{
 };
 use crate::events::{AgentStatePayload, EVENT_AGENT_STATE, EVENT_STREAM};
 use crate::runtime::history::{now_ms, RolloutItem};
-use crate::runtime::protocol::{ThreadEvent, TurnInputPayload, TurnInputRequest};
+use crate::runtime::protocol::{TurnInputPayload, TurnInputRequest};
 use crate::runtime::session::Session;
 use crate::runtime::turn_context::TurnContext;
 use crate::session_loop::types::TurnOutcome;
@@ -20,10 +20,12 @@ use crate::session_loop::types::TurnOutcome;
 mod input_history;
 mod persona;
 mod recent_interactions;
+mod usage;
 use input_history::{record_assistant_reply, record_hook_prompt, record_turn_input};
 #[cfg(test)]
 use persona::persona_prompt;
 pub(crate) use persona::resolve_persona;
+use usage::{record_usage, UsageProbe};
 
 /// run_turn — 一个回合的完整生命周期（codex 语义）。
 /// 返回 TurnOutcome（供 submission_loop 串行侧处理 goal 喂入 / turn://completed 广播）。
@@ -117,6 +119,7 @@ pub(crate) async fn run_turn<R: tauri::Runtime>(
 
         // usage 探针（本采样轮: EVENT_STREAM Usage 按 request_id 过滤）
         let usage = UsageProbe::register(&app, &request.turn_id);
+        let turn_started = std::time::Instant::now();
 
         // ── sampling request（yeli: run_chat_stream，内含工具反馈轮循环）──
         let chat_request_for_persist = chat_request.clone();
@@ -155,7 +158,13 @@ pub(crate) async fn run_turn<R: tauri::Runtime>(
         crate::runtime::agent_loop::clear_doom_call_counts(&request.turn_id);
 
         // usage 记账（ContextManager token 驱动 auto-compact 数据源）
-        record_usage(&sess, &usage, &app).await;
+        record_usage(
+            &sess,
+            &usage,
+            &app,
+            turn_started.elapsed().as_millis() as u64,
+        )
+        .await;
 
         let outcome = match result {
             Ok(reply_text) => {
@@ -245,21 +254,22 @@ pub(crate) async fn run_turn<R: tauri::Runtime>(
         // needs_follow_up = steer 输入已到达（模型需再采样消化）。
         // ⚠️ 勿写成「工具循环已上移到 turn 层」——循环仍在 `run_chat_stream` 之内，
         // turn 层看不到每步的 follow-up 状态（那需要 codex rollout 级集成，设计稿 §10 明确不做）。
-        // codex should_roll_over = needs_follow_up && (take_new_context_window_request
+        // codex should_roll_over = needs_follow_up && (take_context_fold_request
         // || token_limit_reached)。take 只在有 follow-up 时调用（短路保护）——无
-        // follow-up 时请求保留给下一回合 pre-sampling 的 fresh window；无输入续采样
+        // follow-up 时请求保留给下一回合 pre-sampling 的折叠；无输入续采样
         // = 双回复（P0-2），token 超限同理交给下一回合。
-        // 窗口推进二分（codex 语义）: 显式请求 → 无摘要 fresh window（TokenBudget
-        // 路径）；token 超限 → 摘要压缩（run_auto_compact）。
+        // 窗口推进二分: 模型折叠请求 → context_fold（带摘要直接落盘/无摘要重置，零 LLM）；
+        // token 超限 → 摘要压缩（run_auto_compact）。
         let needs_follow_up = has_pending_input;
         if needs_follow_up {
-            let new_window_requested = sess.take_new_context_window_request().await;
-            if new_window_requested || token_limit_reached {
-                let rolled = if new_window_requested {
-                    crate::runtime::compact::run_fresh_window_rollover(
+            let fold_request = sess.take_context_fold_request().await;
+            if fold_request.is_some() || token_limit_reached {
+                let rolled = if let Some(summary) = fold_request {
+                    crate::runtime::compact::run_context_fold(
                         &sess,
                         &app,
-                        "new_context_window_request",
+                        summary,
+                        "context_fold_request",
                     )
                     .await
                     .map(|_| ())
@@ -394,8 +404,9 @@ async fn run_chat_stream_with_retry<R: tauri::Runtime>(
 }
 
 /// WorldState 快照: hash 变化才落 rollout（codex record_step_world_state_if_changed）。
+/// 只取核心块：资源仪表每回合必变，计入 hash 会让每回合都落一条。
 async fn record_world_state_if_changed<R: tauri::Runtime>(sess: &Session, app: &AppHandle<R>) {
-    let block = crate::session_loop::world_state::build_world_block(app, Some(sess)).await;
+    let block = crate::session_loop::world_state::build_world_core(app, Some(sess)).await;
     if block.is_empty() {
         return;
     }
@@ -424,55 +435,6 @@ async fn record_world_state_if_changed<R: tauri::Runtime>(sess: &Session, app: &
         },
     ))
     .await;
-}
-
-/// usage 探针（本采样轮: EVENT_STREAM Usage 按 request_id 过滤）。
-/// register 后捕获 Usage 事件，record_usage 读取并注销监听（run_turn 循环内成对调用）。
-pub(crate) struct UsageProbe {
-    id: tauri::EventId,
-    captured: Arc<std::sync::Mutex<(u64, u64)>>,
-}
-
-impl UsageProbe {
-    pub(crate) fn register<R: tauri::Runtime>(app: &AppHandle<R>, turn_id: &str) -> Self {
-        let captured = Arc::new(std::sync::Mutex::new((0u64, 0u64)));
-        let cap = captured.clone();
-        let turn = turn_id.to_string();
-        let id = app.listen(EVENT_STREAM, move |event| {
-            let Ok(envelope) = serde_json::from_str::<StreamEventEnvelope>(event.payload()) else {
-                return;
-            };
-            if envelope.request_id != turn {
-                return;
-            }
-            if let YeliStreamEvent::Usage {
-                input_tokens,
-                output_tokens,
-                ..
-            } = &envelope.event
-            {
-                if let Ok(mut g) = cap.lock() {
-                    g.0 = *input_tokens as u64;
-                    g.1 = *output_tokens as u64;
-                }
-            }
-        });
-        Self { id, captured }
-    }
-}
-
-/// 回合结束: 读探针捕获的 usage 记入 ContextManager（token 驱动 auto-compact 数据源）。
-async fn record_usage<R: tauri::Runtime>(sess: &Session, probe: &UsageProbe, app: &AppHandle<R>) {
-    let (input, output) = *probe.captured.lock().unwrap_or_else(|p| p.into_inner());
-    if input > 0 || output > 0 {
-        sess.context().lock().await.record_usage(input, output);
-        sess.send_event(ThreadEvent::TokenCount {
-            thread_id: sess.thread_id.clone(),
-            input_tokens: input,
-            output_tokens: output,
-        });
-    }
-    app.unlisten(probe.id);
 }
 
 // 历史与当前指令按 turn_id 区分；provider/persona 始终沿用回合快照。
@@ -579,11 +541,15 @@ async fn build_request<R: tauri::Runtime>(
                 messages.push(user_msg);
             }
             req.messages = messages;
-            // 模式收窄：日常（Minimal）档工具集替换为安全子集
+            // 模式收窄：日常（Minimal）档 = 固定 6 件套（bash|shell 按 exec.backend 互斥选 1）+ 本机可用的
+            // delegate_to_*（前端按可用性过滤后随 ChatRequest 传入，其余前端工具丢弃）。
             if req.turn_kind == TurnKind::Normal {
                 match req.agent_mode {
                     AgentMode::Minimal => {
-                        req.tools = crate::ai_chat::tools::minimal_tool_definitions();
+                        req.tools = crate::ai_chat::tools::local_minimal_tools(
+                            &req.tools,
+                            crate::exec_runtime::resolve_backend_kind(app),
+                        );
                         req.tools_curated = true;
                     }
                     AgentMode::Full => {}
@@ -635,7 +601,9 @@ async fn build_request<R: tauri::Runtime>(
                 messages,
                 system_prompt: String::new(),
                 provider: ctx.provider.clone(),
-                tools: crate::ai_chat::tools::minimal_tool_definitions(),
+                // IM（QQ/微信）远程路径仍走 Minimal 日常集，但**过滤掉 bash/shell**：远程无人值守时
+                // 确认弹窗会卡死桌面，远程消息也不应触发本机命令。
+                tools: crate::ai_chat::tools::remote_minimal_tool_definitions(),
                 workspace_path: ctx.workspace.clone(),
                 temperature: None,
                 round: 0,
@@ -962,3 +930,6 @@ pub(crate) fn build_env_block(workspace: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tool_set_tests;

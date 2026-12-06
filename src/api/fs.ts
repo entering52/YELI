@@ -51,7 +51,7 @@ export interface ImageAdmitResult {
 
 /**
  * 图片统一入场（2026-08-22 附件链路）：读源 → 规范化（EXIF/长边≤2048px/重编码
- * ≤2MiB）→ content-addressed 持久存储。与 read_image 工具同管线，返回
+ * ≤2MiB）→ content-addressed 持久存储。与 vision action=read 工具同管线，返回
  * [image:sha256:...] 引用标记的 id —— 用户发图与工具读图从此走同一条链路，
  * 模型在请求构建期真正看到图片字节（旧链路只把 asset:// URL 当文本发过去）。
  * @param sourcePath dialog 选中的源文件绝对路径（图片类；视频仍走 attachmentsCopy）

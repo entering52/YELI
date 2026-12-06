@@ -7,9 +7,9 @@
 //! 新增工具若未进巡检会被 `sweep_covers_full_catalog` 锚定测试拦下。
 //!
 //! 环境依赖分级：
-//! - 本地确定性（默认跑）：fs/bash/shell/todo/plan/task/config/skill/多模态/降级路径
+//! - 本地确定性（默认跑）：fs/bash/shell/todo/task/config/mcp/skill/vision/多模态/降级路径
 //! - 真实网络（#[ignore]，`cargo test -- --ignored` 或 runner 脚本 opt-in）：websearch/webfetch
-//! - 回忆工具（memory/history）走专属执行通道（非 builtin 分发），不在本巡检范围。
+//! - 回忆工具（memory）走专属执行通道（非 builtin 分发），不在本巡检范围。
 //!
 //! 复用 feature_verify.rs 的带 identifier mock app 模式（app_data_dir 隔离 + 自动清理）。
 
@@ -78,7 +78,7 @@ pub(super) fn sweep_app(identifier: &str) -> (tauri::App<MockRuntime>, AppHandle
     handle.manage(crate::ai_chat::types::SessionGrants::new());
     handle.manage(crate::ai_chat::types::ToolResultCache::new());
     handle.manage(crate::config::McpToolCache::new());
-    handle.manage(std::sync::Arc::new(crate::shell_env::ShellService::new()));
+    handle.manage(std::sync::Arc::new(crate::exec_runtime::ExecRuntime::new()));
     handle.manage(crate::session_loop::types::TurnTimerRegistry::default());
     handle.manage(crate::session_loop::types::TurnCancelRegistry::default());
     (app, handle)
@@ -113,7 +113,7 @@ pub(super) async fn call(
     .await
 }
 
-// ── 1. 文件系统组：write → read → edit → grep → glob → apply_patch ──────────
+// ── 1. 文件系统组：write → read → edit → grep → glob ─────────────────────────
 
 #[tokio::test]
 async fn sweep_fs_tools_roundtrip() {
@@ -165,125 +165,84 @@ async fn sweep_fs_tools_roundtrip() {
         .expect("glob 应成功");
     assert!(r.contains("a.txt"), "glob 应匹配 a.txt: {r}");
 
-    // apply_patch：新增文件（unified diff，参照 fs_tools 现有测试格式）
-    let patch = "new file mode 100644\n--- /dev/null\n+++ b/patched.txt\n@@ -0,0 +1,2 @@\n+patch line1\n+patch line2\n";
-    let args = serde_json::json!({ "patch": patch }).to_string();
-    let r = call(&app, "apply_patch", &args, &ws_path)
-        .await
-        .expect("apply_patch 应成功");
-    assert!(r.contains("新增 1"), "apply_patch 应报告新增 1 个文件: {r}");
-    assert!(ws.path().join("patched.txt").exists(), "补丁文件应落盘");
-
-    // list_files（2026-09-13）：列目录应见本轮产物
-    let r = call(&app, "list_files", r#"{"depth":1}"#, &ws_path)
-        .await
-        .expect("list_files 应成功");
-    assert!(
-        r.contains("a.txt") && r.contains("patched.txt"),
-        "list_files: {r}"
-    );
-
-    // copy_files（2026-09-13）：复制后目标可读
-    let r = call(
-        &app,
-        "copy_files",
-        r#"{"items":[{"source":"a.txt","target":"a_copy.txt"}]}"#,
-        &ws_path,
-    )
-    .await
-    .expect("copy_files 应成功");
-    assert!(r.contains("已复制 1 项"), "copy_files: {r}");
-    assert!(ws.path().join("a_copy.txt").exists());
-
-    // delete_file（2026-09-13）：删除复制产物
-    let r = call(&app, "delete_file", r#"{"path":"a_copy.txt"}"#, &ws_path)
-        .await
-        .expect("delete_file 应成功");
-    assert!(r.contains("已删除文件"), "delete_file: {r}");
-    assert!(!ws.path().join("a_copy.txt").exists());
     cleanup(&app);
 }
 
-// ── 2. bash / shell 组：白名单程序 + 会话 shell + 后台任务 + env ─────────────
+// ── 2. 命令行工具组：bash(Git Bash) / shell(PowerShell) 互斥 + exec_job ──────────
+
+/// 把巡检 app 的命令行后端切到指定值（`exec.backend` 配置键，设置页同源）。
+fn set_exec_backend(app: &AppHandle<MockRuntime>, value: &str) {
+    app.state::<crate::config::ConfigManager<MockRuntime>>()
+        .set("exec.backend", value)
+        .expect("写 exec.backend");
+}
 
 #[tokio::test]
-async fn sweep_bash_and_shell_family() {
+async fn sweep_exec_tools_family() {
     let (_app, app) = sweep_app("com.yeli.sweep.shell");
     let ws = tempfile::tempdir().unwrap();
     let ws_path = ws.path().to_string_lossy().to_string();
 
-    // bash：白名单程序 git（git --version 确定性输出）
-    let r = call(&app, "bash", r#"{"command":"git --version"}"#, &ws_path)
-        .await
-        .expect("bash git --version 应成功");
-    assert!(r.contains("git version"), "bash 输出应含 git version: {r}");
-
-    // bash：Windows cmd 内建（echo）→ 提前拦截给替代指引（零轮纠错契约，不 spawn）
-    let r = call(&app, "bash", r#"{"command":"echo hi"}"#, &ws_path)
-        .await
-        .expect_err("cmd 内建应被提前拦截报错（不可直接 spawn）");
+    // 默认后端 git-bash → bash：完整 Git Bash 语法（管道 / && / 重定向）
+    let r = call(
+        &app,
+        "bash",
+        r#"{"command":"echo sweep_ok | tr a-z A-Z && git --version"}"#,
+        &ws_path,
+    )
+    .await
+    .expect("bash 管道 + git --version 应成功");
     assert!(
-        r.contains("Windows 无此命令") || r.contains("无法执行"),
-        "拦截文案应给替代指引: {r}"
+        r.contains("SWEEP_OK") && r.contains("git version"),
+        "bash 输出: {r}"
     );
+    assert!(r.contains("exit_code: 0"), "{r}");
 
-    // shell：完整 cmd 语义（echo 是 cmd 内建，合法）
+    // 互斥：git-bash 后端下调用 shell → 明确提示改用 bash（不错跑）
+    let e = call(&app, "shell", r#"{"command":"echo hi"}"#, &ws_path)
+        .await
+        .expect_err("git-bash 后端下 shell 不可用");
+    assert!(e.contains("`bash`") && e.contains("git-bash"), "{e}");
+
+    // exec_job：list 可成功；未知 task_id 的 output / kill → 干净报错（不 panic）
+    let r = call(&app, "exec_job", r#"{"action":"list"}"#, &ws_path)
+        .await
+        .expect("exec_job list 应成功");
+    assert!(!r.is_empty(), "exec_job list 应有输出: {r}");
+    for action in ["output", "kill"] {
+        let args = format!(r#"{{"action":"{action}","task_id":"no_such_task"}}"#);
+        let e = call(&app, "exec_job", &args, &ws_path)
+            .await
+            .expect_err("未知 task_id 应报错");
+        assert!(e.contains("no_such_task"), "{action} 报错应可定位: {e}");
+    }
+    let e = call(&app, "exec_job", r#"{"action":"output"}"#, &ws_path)
+        .await
+        .expect_err("缺 task_id 应报错");
+    assert!(e.contains("task_id"), "{e}");
+
+    // 切到 powershell 后端：shell 可用、bash 被拒
+    set_exec_backend(&app, "powershell");
     let r = call(
         &app,
         "shell",
-        r#"{"command":"echo shell_sweep_ok","timeout_secs":15}"#,
+        r#"{"command":"Write-Output shell_sweep_ok","timeout_secs":60}"#,
         &ws_path,
     )
     .await
-    .expect("shell echo 应成功");
+    .expect("powershell 后端下 shell 应成功");
     assert!(r.contains("shell_sweep_ok"), "shell 应回显输出: {r}");
-
-    // shell_env：set → list 可见
-    call(
-        &app,
-        "shell_env",
-        r#"{"action":"set","key":"SWEEP_VAR","value":"sweep_val"}"#,
-        &ws_path,
-    )
-    .await
-    .expect("shell_env set 应成功");
-    let r = call(&app, "shell_env", r#"{"action":"list"}"#, &ws_path)
+    let e = call(&app, "bash", r#"{"command":"echo hi"}"#, &ws_path)
         .await
-        .expect("shell_env list 应成功");
-    assert!(
-        r.contains("SWEEP_VAR=sweep_val"),
-        "env list 应含新变量: {r}"
-    );
-
-    // bash_list：后台任务列表（可能为空，但调用应成功）
-    let r = call(&app, "bash_list", "{}", &ws_path)
-        .await
-        .expect("bash_list 应成功");
-    assert!(!r.is_empty(), "bash_list 应有输出: {r}");
-
-    // bash_output / bash_kill：未知 task_id → 干净报错（不 panic）
-    let r = call(
-        &app,
-        "bash_output",
-        r#"{"task_id":"no_such_task"}"#,
-        &ws_path,
-    )
-    .await
-    .expect_err("未知 task_id 的 bash_output 应报错");
-    assert!(
-        r.contains("no_such_task") || r.contains("找不到") || r.contains("不存在"),
-        "报错应可定位: {r}"
-    );
-    let _ = call(&app, "bash_kill", r#"{"task_id":"no_such_task"}"#, &ws_path)
-        .await
-        .expect_err("未知 task_id 的 bash_kill 应报错");
+        .expect_err("powershell 后端下 bash 不可用");
+    assert!(e.contains("`shell`") && e.contains("powershell"), "{e}");
     cleanup(&app);
 }
 
-// ── 3. todo / plan 组：会话清单 + 多步骤计划全生命周期 ──────────────────────
+// ── 3. todo 组：会话清单全生命周期（计划步骤由 goal 引擎投影，task 组覆盖其读写）────
 
 #[tokio::test]
-async fn sweep_todo_and_plan_lifecycle() {
+async fn sweep_todo_lifecycle() {
     let (_app, app) = sweep_app("com.yeli.sweep.todo");
     let ws = tempfile::tempdir().unwrap();
     let ws_path = ws.path().to_string_lossy().to_string();
@@ -311,34 +270,10 @@ async fn sweep_todo_and_plan_lifecycle() {
     .await
     .expect("todo complete 应成功");
 
-    // plan create → list → complete 步骤 → clear
-    call(
-        &app,
-        "plan",
-        r#"{"action":"create","plan":{"title":"巡检计划","goal":"全工具验证","steps":[{"title":"步骤一"},{"title":"步骤二"}]}}"#,
-        &ws_path,
-    )
-    .await
-    .expect("plan create 应成功");
-    let r = call(&app, "plan", r#"{"action":"list"}"#, &ws_path)
-        .await
-        .expect("plan list 应成功");
-    assert!(r.contains("巡检计划"), "plan list 应含计划: {r}");
-    call(
-        &app,
-        "plan",
-        r#"{"action":"complete","plan":{"id":"1"}}"#,
-        &ws_path,
-    )
-    .await
-    .expect("plan complete 步骤应成功");
-    call(&app, "plan", r#"{"action":"clear"}"#, &ws_path)
-        .await
-        .expect("plan clear 应成功");
     cleanup(&app);
 }
 
-// ── 4. 任务组：task_create(exec=false 离线) → list/get/update/output/wait/stop ─
+// ── 4. 任务组：task(create exec=false 离线) → list/get/update/output/view/wait/stop ─
 
 #[tokio::test]
 async fn sweep_task_lifecycle_offline() {
@@ -346,102 +281,119 @@ async fn sweep_task_lifecycle_offline() {
     let ws = tempfile::tempdir().unwrap();
     let ws_path = ws.path().to_string_lossy().to_string();
 
-    // task_create exec=false：仅登记 pending（不 spawn 子代理，测试离线确定性）
+    // create exec=false：仅登记 pending（不 spawn 子代理，测试离线确定性）
     // 返回 JSON {"task_id": "<uuid>", "status": "pending"}——直接解析
     let r = call(
         &app,
-        "task_create",
-        r#"{"title":"巡检任务X","goal":"离线验证","exec":false}"#,
+        "task",
+        r#"{"action":"create","title":"巡检任务X","goal":"离线验证","exec":false}"#,
         &ws_path,
     )
     .await
-    .expect("task_create(exec=false) 应成功");
-    let created: serde_json::Value = serde_json::from_str(&r).expect("task_create 应返回 JSON");
+    .expect("task create(exec=false) 应成功");
+    let created: serde_json::Value = serde_json::from_str(&r).expect("task create 应返回 JSON");
     let task_id = created["task_id"]
         .as_str()
         .expect("task_id 字段")
         .to_string();
 
-    // task_list：统一清单可见
-    let r = call(&app, "task_list", "{}", &ws_path)
+    // list：统一清单可见
+    let r = call(&app, "task", r#"{"action":"list"}"#, &ws_path)
         .await
-        .expect("task_list 应成功");
-    assert!(r.contains("巡检任务X"), "task_list 应含新任务: {r}");
+        .expect("task list 应成功");
+    assert!(r.contains("巡检任务X"), "task list 应含新任务: {r}");
 
-    // task_get：按完整 id 查
+    // get：按完整 id 查
     let r = call(
         &app,
-        "task_get",
-        &serde_json::json!({"task_id": task_id}).to_string(),
+        "task",
+        &serde_json::json!({"action": "get", "task_id": task_id}).to_string(),
         &ws_path,
     )
     .await
-    .expect("task_get 应成功");
+    .expect("task get 应成功");
     assert!(
         r.contains("巡检任务X") || r.contains("pending"),
-        "task_get 状态: {r}"
+        "task get 状态: {r}"
     );
 
-    // task_update：标记完成
+    // update：标记完成
     let r = call(
         &app,
-        "task_update",
-        &serde_json::json!({"task_id": task_id, "status": "completed"}).to_string(),
+        "task",
+        &serde_json::json!({"action": "update", "task_id": task_id, "status": "completed"})
+            .to_string(),
         &ws_path,
     )
     .await
-    .expect("task_update 应成功");
-    assert!(!r.is_empty(), "task_update 应有输出: {r}");
+    .expect("task update 应成功");
+    assert!(!r.is_empty(), "task update 应有输出: {r}");
 
-    let id_args = serde_json::json!({"task_id": task_id}).to_string();
-    let r = call(&app, "task_output", &id_args, &ws_path)
-        .await
-        .expect("task_output 应成功");
-    assert!(!r.is_empty(), "task_output 应有输出: {r}");
+    let r = call(
+        &app,
+        "task",
+        &serde_json::json!({"action": "output", "task_id": task_id}).to_string(),
+        &ws_path,
+    )
+    .await
+    .expect("task output 应成功");
+    assert!(!r.is_empty(), "task output 应有输出: {r}");
 
-    let unavailable = call(&app, "task_view", &id_args, &ws_path).await;
+    // view：无委托会话档案 → 明确报错（普通对话回合才允许走到这一步）
+    let unavailable = call(
+        &app,
+        "task",
+        &serde_json::json!({"action": "view", "task_id": task_id}).to_string(),
+        &ws_path,
+    )
+    .await;
     assert!(unavailable.unwrap_err().contains("委托会话档案不存在"));
 
-    // task_wait：等待已完成任务应立即返回
+    // wait：等待已完成任务应立即返回
     let r = call(
         &app,
-        "task_wait",
-        &serde_json::json!({"task_ids": [task_id], "timeout_secs": 5, "mode": "all"}).to_string(),
+        "task",
+        &serde_json::json!({"action": "wait", "task_ids": [task_id], "timeout_secs": 5, "mode": "all"})
+            .to_string(),
         &ws_path,
     )
     .await
-    .expect("task_wait 对已完成任务应立即返回");
+    .expect("task wait 对已完成任务应立即返回");
     assert!(
         r.contains("完成") || r.contains("completed"),
-        "task_wait 结果: {r}"
+        "task wait 结果: {r}"
     );
 
-    // task_stop：登记第二个任务并停止
+    // stop：登记第二个任务并停止
     let r = call(
         &app,
-        "task_create",
-        r#"{"title":"巡检任务Y","exec":false}"#,
+        "task",
+        r#"{"action":"create","title":"巡检任务Y","exec":false}"#,
         &ws_path,
     )
     .await
-    .expect("第二个 task_create 应成功");
-    let created_y: serde_json::Value = serde_json::from_str(&r).expect("task_create 应返回 JSON");
+    .expect("第二个 task create 应成功");
+    let created_y: serde_json::Value = serde_json::from_str(&r).expect("task create 应返回 JSON");
     let id_y = created_y["task_id"]
         .as_str()
         .expect("task_id 字段")
         .to_string();
     let _ = call(
         &app,
-        "task_stop",
-        &serde_json::json!({"task_id": id_y}).to_string(),
+        "task",
+        &serde_json::json!({"action": "stop", "task_id": id_y}).to_string(),
         &ws_path,
     )
     .await
-    .expect("task_stop 应成功");
+    .expect("task stop 应成功");
+
+    // 缺省 / 未知 action：统一报错并列出允许值
+    let err = call(&app, "task", "{}", &ws_path).await.unwrap_err();
+    assert!(err.contains("action"), "缺 action 应报错: {err}");
     cleanup(&app);
 }
 
-// ── 5. 配置 / 技能组：config_get/set + mcp_manage + skill_manage/skill ───────
+// ── 5. 配置 / MCP / 技能组：config(get/set) + mcp(list/doc) + skill(install/load/remove) ───
 
 #[tokio::test]
 async fn sweep_config_and_skill_tools() {
@@ -449,85 +401,111 @@ async fn sweep_config_and_skill_tools() {
     let ws = tempfile::tempdir().unwrap();
     let ws_path = ws.path().to_string_lossy().to_string();
 
-    // config_get 无 key → 可配置项目录
-    let r = call(&app, "config_get", "{}", &ws_path)
+    // config get 无 key → 可配置项目录
+    let r = call(&app, "config", r#"{"action":"get"}"#, &ws_path)
         .await
-        .expect("config_get 目录应成功");
+        .expect("config get 目录应成功");
     assert!(
         r.contains("theme") || r.contains("workspace"),
         "目录应含常见 key: {r}"
     );
 
-    // config_set theme → 持久化（theme 可逆，无副作用）
-    let original = call(&app, "config_get", r#"{"key":"theme"}"#, &ws_path)
-        .await
-        .ok();
-    let r = call(
+    // config set theme → 持久化（theme 可逆，无副作用）
+    let original = call(
         &app,
-        "config_set",
-        r#"{"key":"theme","value":"sweep_theme"}"#,
+        "config",
+        r#"{"action":"get","key":"theme"}"#,
         &ws_path,
     )
     .await
-    .expect("config_set theme 应成功");
-    assert!(!r.is_empty(), "config_set 应有输出: {r}");
+    .ok();
+    let r = call(
+        &app,
+        "config",
+        r#"{"action":"set","key":"theme","value":"sweep_theme"}"#,
+        &ws_path,
+    )
+    .await
+    .expect("config set theme 应成功");
+    assert!(!r.is_empty(), "config set 应有输出: {r}");
     // 恢复原值（避免影响同 identifier 的后续运行；目录隔离下主要防串扰断言）
     if let Some(orig) = original.filter(|s| !s.trim().is_empty() && !s.contains("null")) {
         let _ = call(
             &app,
-            "config_set",
-            &serde_json::json!({"key":"theme","value":orig.trim()}).to_string(),
+            "config",
+            &serde_json::json!({"action":"set","key":"theme","value":orig.trim()}).to_string(),
             &ws_path,
         )
         .await;
     }
+    // 缺省 action 报错
+    assert!(call(&app, "config", "{}", &ws_path).await.is_err());
 
-    // mcp_manage list
-    let r = call(&app, "mcp_manage", r#"{"action":"list"}"#, &ws_path)
+    // mcp list
+    let r = call(&app, "mcp", r#"{"action":"list"}"#, &ws_path)
         .await
-        .expect("mcp_manage list 应成功");
-    assert!(!r.is_empty(), "mcp_manage list 应有输出: {r}");
+        .expect("mcp list 应成功");
+    assert!(!r.is_empty(), "mcp list 应有输出: {r}");
 
-    // mcp_doc：sweep 环境无 MCP 服务器 → 确定性错误路径（真拉全文的 node 集成
-    // 测试在 mcp_doc.rs，那边才有可控 server 替身）
-    let err = call(&app, "mcp_doc", r#"{"server":"none","tool":"x"}"#, &ws_path)
-        .await
-        .expect_err("无 MCP 服务器时 mcp_doc 应报错");
+    // mcp doc：sweep 环境无 MCP 服务器 → 确定性错误路径（真拉全文的 node 集成
+    // 测试在 mcp_tool.rs，那边才有可控 server 替身）
+    let err = call(
+        &app,
+        "mcp",
+        r#"{"action":"doc","server":"none","tool":"x"}"#,
+        &ws_path,
+    )
+    .await
+    .expect_err("无 MCP 服务器时 mcp doc 应报错");
     assert!(
         err.contains("当前无 MCP 服务器"),
-        "mcp_doc 错误信息应可指导排查: {err}"
+        "mcp doc 错误信息应可指导排查: {err}"
     );
 
-    // skill_manage install → skill 加载 → remove 全链路
+    // skill install → list/load → remove 全链路
     let content = "---\nname: sweep-skill\ndescription: 巡检临时技能\n---\n# 巡检技能\n这是工具巡检安装的临时技能。";
     let r = call(
         &app,
-        "skill_manage",
+        "skill",
         &serde_json::json!({"action":"install","name":"sweep_skill","content":content}).to_string(),
         &ws_path,
     )
     .await
-    .expect("skill_manage install 应成功");
-    assert!(!r.is_empty(), "skill_manage install 应有输出: {r}");
+    .expect("skill install 应成功");
+    assert!(!r.is_empty(), "skill install 应有输出: {r}");
 
-    let r = call(&app, "skill", r#"{"name":"sweep_skill"}"#, &ws_path)
+    let r = call(&app, "skill", r#"{"action":"list"}"#, &ws_path)
         .await
-        .expect("skill 加载已安装技能应成功");
-    assert!(r.contains("巡检技能"), "skill 应返回技能内容: {r}");
+        .expect("skill list 应成功");
+    assert!(r.contains("sweep"), "skill list 应含刚安装的技能: {r}");
 
     let r = call(
         &app,
-        "skill_manage",
+        "skill",
+        r#"{"action":"load","name":"sweep_skill"}"#,
+        &ws_path,
+    )
+    .await
+    .expect("skill load 已安装技能应成功");
+    assert!(r.contains("巡检技能"), "skill load 应返回技能内容: {r}");
+    // load 缺 name → 明确报错（而非静默退化成 list）
+    assert!(call(&app, "skill", r#"{"action":"load"}"#, &ws_path)
+        .await
+        .is_err());
+
+    let r = call(
+        &app,
+        "skill",
         r#"{"action":"remove","name":"sweep_skill"}"#,
         &ws_path,
     )
     .await
-    .expect("skill_manage remove 应成功");
-    assert!(!r.is_empty(), "skill_manage remove 应有输出: {r}");
+    .expect("skill remove 应成功");
+    assert!(!r.is_empty(), "skill remove 应有输出: {r}");
     cleanup(&app);
 }
 
-// ── 6. 多模态组：read_image(1x1 PNG) / screenshot(真实主屏) / show_float ─────
+// ── 6. 多模态组：vision(read 2x2 PNG / screenshot 真实主屏) / show_float ─────
 
 /// 用 png crate 现编码 2x2 RGBA PNG（截图工具同依赖，保证字节流有效）
 fn tiny_png_bytes() -> Vec<u8> {
@@ -558,25 +536,31 @@ async fn sweep_multimodal_tools() {
     std::fs::write(&img_path, tiny_png_bytes()).expect("写入测试 PNG");
     let ws_path = ws.path().to_string_lossy().to_string();
 
-    // read_image：入场规范化 + 内容寻址引用
+    // vision read：入场规范化 + 内容寻址引用
     let r = call(
         &app,
-        "read_image",
-        &serde_json::json!({"file_path": img_path.to_string_lossy()}).to_string(),
+        "vision",
+        &serde_json::json!({"action": "read", "file_path": img_path.to_string_lossy()}).to_string(),
         &ws_path,
     )
     .await
-    .expect("read_image 应成功");
+    .expect("vision read 应成功");
     assert!(
         r.contains("[image:sha256:"),
-        "read_image 应返回 sha256 引用: {r}"
+        "vision read 应返回 sha256 引用: {r}"
     );
 
-    // screenshot：GDI 截主屏 → PNG 落盘（真实屏幕，桌面会话下确定性）
-    let r = call(&app, "screenshot", "{}", &ws_path)
+    // vision screenshot：GDI 截主屏 → PNG 落盘 + 直接入库（真实屏幕，桌面会话下确定性）
+    let r = call(&app, "vision", r#"{"action":"screenshot"}"#, &ws_path)
         .await
-        .expect("screenshot 应成功");
-    assert!(r.contains(".png"), "screenshot 应返回 PNG 路径: {r}");
+        .expect("vision screenshot 应成功");
+    assert!(r.contains(".png"), "vision screenshot 应返回 PNG 路径: {r}");
+    assert!(
+        r.contains("[image:sha256:"),
+        "vision screenshot 应直接返回图片引用（无需再读图）: {r}"
+    );
+    // 缺省 / 未知 action
+    assert!(call(&app, "vision", "{}", &ws_path).await.is_err());
 
     // show_float：首次 shown + 5s 内二次 blocked（复用 feature_verify 契约）
     use crate::ai_chat::tools::float_window::reset_rate_limit_for_test;
@@ -622,13 +606,13 @@ async fn sweep_graceful_degradation_tools() {
     .expect_err("无 RuntimeState 的 goal_control 应报错");
     assert_eq!(r, "RuntimeState 未初始化", "goal_control 降级: {r}");
 
-    // new_context_window：无 RuntimeState / 活跃线程 → 明确报错
-    let r = call(&app, "new_context_window", "{}", &ws_path)
+    // context_fold：无 RuntimeState / 活跃线程 → 明确报错（参数解析见 context_fold::tests）
+    let r = call(&app, "context_fold", r#"{"summary":"交接"}"#, &ws_path)
         .await
-        .expect_err("无 RuntimeState 的 new_context_window 应报错");
+        .expect_err("无 RuntimeState 的 context_fold 应报错");
     assert!(
         r.contains("RuntimeState") || r.contains("无活跃线程"),
-        "new_context_window 降级: {r}"
+        "context_fold 降级: {r}"
     );
 
     // im_send：渠道未绑定 owner → 干净报错（不进入 30s 等待）
@@ -695,19 +679,19 @@ async fn sweep_media_tools_guarded() {
     let ws = tempfile::tempdir().unwrap();
     let ws_path = ws.path().to_string_lossy().to_string();
 
-    // ① 默认关闭：三个工具都必须拒绝，且给出可操作的启用指引
-    for name in [
-        "media_generate_image",
-        "media_edit_image",
-        "media_generate_video",
+    // ① 默认关闭：媒体工具都必须拒绝，且给出可操作的启用指引
+    //    （media_image 用「不传 images / 传 1 张引用」两种形态各驱动一次）
+    for (name, args) in [
+        ("media_image", r#"{"prompt":"一只小熊猫"}"#),
+        (
+            "media_image",
+            r#"{"prompt":"改画","images":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+        ),
+        (
+            "media_generate_video",
+            r#"{"prompt":"一只小熊猫在雪地里打滚，镜头缓慢推近"}"#,
+        ),
     ] {
-        let args = if name == "media_edit_image" {
-            r#"{"prompt":"改画","images":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
-        } else if name == "media_generate_video" {
-            r#"{"prompt":"一只小熊猫在雪地里打滚，镜头缓慢推近"}"#
-        } else {
-            r#"{"prompt":"一只小熊猫"}"#
-        };
         let err = call(&app, name, args, &ws_path)
             .await
             .expect_err("媒体生成默认必须关闭（R7）");
@@ -731,28 +715,20 @@ async fn sweep_media_tools_guarded() {
     .expect("写入测试配置");
     let err = call(
         &app,
-        "media_edit_image",
+        "media_image",
         r#"{"prompt":"改画","images":"C:\\pics\\cat.png"}"#,
         &ws_path,
     )
     .await
     .expect_err("文件路径不是合法图片引用");
-    assert!(
-        err.contains("read_image"),
-        "要告诉模型怎么取合法引用: {err}"
-    );
+    assert!(err.contains("vision"), "要告诉模型怎么取合法引用: {err}");
     assert!(!err.contains("x.test"), "校验失败不得先打出站地址: {err}");
 
     // ③ 启用了但从未保存过密钥 → 必须是中文的「未配置」原因，且**一次出站都没有**
     //   （x.test 是保留域名，真出站必然失败；这里断言的是它在出站前就被拦下了）
-    let err = call(
-        &app,
-        "media_generate_image",
-        r#"{"prompt":"一只小熊猫"}"#,
-        &ws_path,
-    )
-    .await
-    .expect_err("未保存密钥时必须失败");
+    let err = call(&app, "media_image", r#"{"prompt":"一只小熊猫"}"#, &ws_path)
+        .await
+        .expect_err("未保存密钥时必须失败");
     assert!(err.contains("API Key"), "要说清缺的是密钥: {err}");
     assert!(
         !err.trim().starts_with('{'),
@@ -815,58 +791,36 @@ const SWEPT_BUILTIN_TOOLS: &[&str] = &[
     "bash",
     "grep",
     "glob",
-    // fs 批量 2（2026-09-13）
-    "delete_file",
-    "copy_files",
-    "list_files",
     // web（网络用例 #[ignore]，但至少被驱动；确定性校验由 fs/shell 组兜底）
     "websearch",
     "webfetch",
-    // todo/plan
+    // todo + 提问 + 记忆写入
     "todo",
-    "plan",
-    // 任务 + 提问
-    "task_create",
-    "task_list",
-    "task_get",
-    "task_output",
-    "task_stop",
-    "task_update",
     "ask",
-    // 批量 2
-    "apply_patch",
-    "skill",
     "memory_write",
-    "task_wait",
+    // 任务（原 8 个 task_* 合并；view 的窗口联动由 task_view 单测覆盖，这里驱动无档案错误路径）
+    "task",
     // L2 + 窗口
     "goal_control",
-    "new_context_window",
-    // 自我配置
-    "config_get",
-    "config_set",
-    "mcp_manage",
-    // 批 225：MCP 工具说明按需拉取。sweep 驱动的是无 MCP 服务器的确定性错误
-    // 路径——拉全文的 node 集成测试在 mcp_doc.rs（那边有可控 server 替身）。
-    "mcp_doc",
-    "skill_manage",
-    // 多模态 + 屏幕
-    "read_image",
-    "screenshot",
+    "context_fold",
+    // 自我配置：config(get/set) / mcp(list/doc) / skill(list/load/install/remove)。
+    // mcp doc 驱动的是无 MCP 服务器的确定性错误路径——拉全文的 node 集成测试在
+    // mcp_tool.rs（那边有可控 server 替身）。
+    "config",
+    "mcp",
+    "skill",
+    // 视觉（读图 + 截屏）+ 悬浮提示
+    "vision",
     "show_float",
-    // Shell 环境
+    // 命令行（bash/shell 互斥注入）+ 后台任务管理
     "shell",
-    "shell_env",
-    "bash_output",
-    "bash_list",
-    "bash_kill",
+    "exec_job",
     // IM
     "im_send",
-    "task_view",
-    // 2026-09-24：媒体生成。驱动用例 sweep_media_tools_guarded 跑的是**默认关闭闸门**
-    // 与**引用形状校验**两条确定性路径——不联网、不扣费。生成链路本身的可判定证据在
-    // media/service.rs 的 mock server 测试里（那边才有可控的供应商替身）。
-    "media_generate_image",
-    "media_edit_image",
+    // 2026-09-24：图像生成（文生图 / 改画 / 多图合成合一）。驱动用例 sweep_media_tools_guarded
+    // 跑的是**默认关闭闸门**与**引用形状校验**两条确定性路径——不联网、不扣费。生成链路本身的
+    // 可判定证据在 media/service.rs 的 mock server 测试里（那边才有可控的供应商替身）。
+    "media_image",
     // 2026-09-25：视频生成。同样只钉确定性路径（默认关闭 + 输入张数上限），
     // 前台预算转后台/退避/取消/冷启动恢复的可判定证据在 media/video.rs 的 mock 测试里。
     "media_generate_video",

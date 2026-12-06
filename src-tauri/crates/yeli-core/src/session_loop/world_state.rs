@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager};
 use crate::ai_chat::tools::todo::TodoStore;
 use crate::anima::commands::AnimaState;
 use crate::orchestrator::process_manager::{ProcessManager, TaskFactState, ThreadTaskFact};
+use crate::runtime::context::TokenUsage;
 use crate::runtime::session::Session;
 use crate::session_loop::goal_engine::{
     GoalEngine, GoalState, GoalStatus, InFlightKind, PauseReason,
@@ -275,12 +276,89 @@ pub(crate) fn owner_relation_row(guard: &rusqlite::Connection) -> Option<(f32, f
         })
 }
 
-/// 集中收集世界状态 → `<world>` 块（所有子源失败均静默跳过——世界块是增强不是依赖）。
+/// token 数 → 紧凑写法（`42.1k` / `200k` / `850`）。
+fn format_tokens(n: u64) -> String {
+    if n < 1000 {
+        return n.to_string();
+    }
+    let s = format!("{:.1}", n as f64 / 1000.0);
+    format!("{}k", s.strip_suffix(".0").unwrap_or(&s))
+}
+
+/// 回合耗时 → `3.2s` / `1m05s`。
+fn format_elapsed(ms: u64) -> String {
+    if ms < 60_000 {
+        format!("{:.1}s", ms as f64 / 1000.0)
+    } else {
+        format!("{}m{:02}s", ms / 60_000, ms / 1000 % 60)
+    }
+}
+
+/// 资源仪表一行（`<world>` 末尾；落在历史之后的 dynamic_tail，不碰稳定前缀缓存）：
+/// `资源仪表: 上下文 42.1k/200k (21%) · 缓存命中 84% · 上轮 3.2s`
+/// - 缓存段只在供应商返回了缓存读/写数据时出现；命中率 = 缓存读 / 本轮输入 token，
+///   输入 token 在 OpenAI 兼容协议里已含缓存读部分，分母取 `max(输入, 缓存读)` 并封顶 100%。
+/// - 耗时为 0（未知）时省略「上轮」段。
+/// 上下文占用 `used` 由调用方保证 > 0（空会话不出仪表）。
+fn meter_line(used: u64, window: u64, usage: &TokenUsage) -> String {
+    let pct = (used as f64 * 100.0 / window.max(1) as f64).round() as u64;
+    let mut parts = vec![format!(
+        "上下文 {}/{} ({pct}%)",
+        format_tokens(used),
+        format_tokens(window)
+    )];
+    let read = usage.last_cache_read_tokens;
+    let denom = usage.last_input_tokens.max(read);
+    if (read > 0 || usage.last_cache_write_tokens > 0) && denom > 0 {
+        let hit = ((read * 100 + denom / 2) / denom).min(100);
+        parts.push(format!("缓存命中 {hit}%"));
+    }
+    if usage.last_turn_elapsed_ms > 0 {
+        parts.push(format!(
+            "上轮 {}",
+            format_elapsed(usage.last_turn_elapsed_ms)
+        ));
+    }
+    format!("资源仪表: {}", parts.join(" · "))
+}
+
+/// 把仪表行并入 `<world>` 块末尾；核心块为空时仪表单独成块。
+fn attach_meter(core: String, meter: Option<String>) -> String {
+    let Some(meter) = meter else {
+        return core;
+    };
+    match core.strip_suffix("\n</world>") {
+        Some(body) => format!("{body}\n{meter}\n</world>"),
+        None => format!("<world>\n{meter}\n</world>"),
+    }
+}
+
+/// `<world>` 块 = 核心状态（`build_world_core`）+ 资源仪表。仪表**每回合必变**（上下文占用/耗时），
+/// 因此不进 WorldState 落盘的 hash 口径（`record_world_state_if_changed` 只取核心块），
+/// 否则每回合都会落一条 WorldStateItem 膨胀 rollout。
+/// 仅当存在会话且本会话已有消耗（`estimated_context_tokens() > 0`）时追加仪表。
+pub(crate) async fn build_world_block<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    sess: Option<&Session>,
+) -> String {
+    let core = build_world_core(app, sess).await;
+    let Some(sess) = sess else {
+        return core;
+    };
+    let meter = {
+        let ctx = sess.context().lock().await;
+        let used = ctx.estimated_context_tokens();
+        (used > 0).then(|| meter_line(used, ctx.context_window(), &ctx.usage()))
+    };
+    attach_meter(core, meter)
+}
+
+/// 集中收集世界状态 → `<world>` 核心块（所有子源失败均静默跳过——世界块是增强不是依赖）。
 /// 注入两条路径：用户回合（build_request Some 分支，插在稳定前缀之后）与隐藏/IM 回合
 /// （system_parts push）。
 /// `sess`: 发起回合的线程会话（目标行读其 goal_engine；None = 无会话上下文
 /// 【real_machine_verify 等测试路径】——目标行跳过）。
-pub(crate) async fn build_world_block<R: tauri::Runtime>(
+pub(crate) async fn build_world_core<R: tauri::Runtime>(
     app: &AppHandle<R>,
     sess: Option<&Session>,
 ) -> String {
@@ -651,5 +729,67 @@ mod tests {
         assert!(!h2.iter().any(|s| s.contains("想念")), "{h2:?}");
         // 中间态（无任何触发条件）→ 空，world 块不加行为提示行
         assert!(behavior_hints(0.1, 0.3, 0.5, Some(0.5), None).is_empty());
+    }
+
+    fn usage(input: u64, cache_read: u64, cache_write: u64, elapsed_ms: u64) -> TokenUsage {
+        TokenUsage {
+            last_input_tokens: input,
+            last_cache_read_tokens: cache_read,
+            last_cache_write_tokens: cache_write,
+            last_turn_elapsed_ms: elapsed_ms,
+            ..TokenUsage::default()
+        }
+    }
+
+    /// 基准格式：有缓存读数 → 三段齐全。
+    #[test]
+    fn meter_line_with_cache_hit() {
+        assert_eq!(
+            meter_line(42_100, 200_000, &usage(42_100, 35_400, 0, 3_200)),
+            "资源仪表: 上下文 42.1k/200k (21%) · 缓存命中 84% · 上轮 3.2s"
+        );
+    }
+
+    /// 供应商没返回缓存数据 → 省略缓存段；耗时为 0 → 省略上轮段。
+    #[test]
+    fn meter_line_without_cache_or_elapsed() {
+        assert_eq!(
+            meter_line(42_100, 200_000, &usage(42_100, 0, 0, 3_200)),
+            "资源仪表: 上下文 42.1k/200k (21%) · 上轮 3.2s"
+        );
+        assert_eq!(
+            meter_line(850, 200_000, &usage(850, 0, 0, 0)),
+            "资源仪表: 上下文 850/200k (0%)"
+        );
+        // 只写不读（首轮建缓存）：供应商有缓存记账，如实显示 0%。
+        assert!(meter_line(10_000, 200_000, &usage(10_000, 0, 9_000, 0)).contains("缓存命中 0%"));
+    }
+
+    /// 命中率封顶 100%（输入 token 不含缓存读的供应商也不会超 100%）；长耗时按分钟写。
+    #[test]
+    fn meter_line_caps_hit_rate_and_formats_long_elapsed() {
+        let line = meter_line(30_000, 200_000, &usage(5_000, 30_000, 0, 65_000));
+        assert!(line.contains("缓存命中 100%"), "{line}");
+        assert!(line.ends_with("上轮 1m05s"), "{line}");
+        assert_eq!(format_tokens(999), "999");
+        assert_eq!(format_tokens(1_000), "1k");
+        assert_eq!(format_tokens(128_000), "128k");
+    }
+
+    /// 仪表追加在 `<world>` 末尾；核心块为空时单独成块；无仪表（空会话）原样返回。
+    #[test]
+    fn attach_meter_places_line_at_world_tail() {
+        let core = "<world>\n当前时段白天\n待办: 1 项未完成\n</world>".to_string();
+        let meter = "资源仪表: 上下文 1k/200k (1%)".to_string();
+        assert_eq!(
+            attach_meter(core.clone(), Some(meter.clone())),
+            "<world>\n当前时段白天\n待办: 1 项未完成\n资源仪表: 上下文 1k/200k (1%)\n</world>"
+        );
+        assert_eq!(
+            attach_meter(String::new(), Some(meter)),
+            "<world>\n资源仪表: 上下文 1k/200k (1%)\n</world>"
+        );
+        assert_eq!(attach_meter(core.clone(), None), core, "空会话不出仪表");
+        assert_eq!(attach_meter(String::new(), None), "");
     }
 }

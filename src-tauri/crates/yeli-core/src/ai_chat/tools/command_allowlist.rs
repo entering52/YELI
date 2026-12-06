@@ -9,7 +9,7 @@
 // - **规范形单一来源**：`canonical_command_line` 是存储与比较两侧唯一的规范化入口。
 //   不用 `split_command_line` 结果重拼——引号会丢（`node -e "npm run dev"` 重拼后
 //   argv 变成 3 段，是另一条命令）。规范形**只用于存储/比较，绝不用于校验**：
-//   `bash_tools::parse_and_validate` 永远对原始命令串执行。
+//   `ExecPolicy`（exec_runtime/policy.rs）永远对原始命令串判定。
 // - **fail-closed**：文件缺失 → 未命中（正常态，不记日志）；读失败/非 UTF-8/超限 →
 //   `Unreadable`，调用方一律当未命中——坏文件永不构成放行。
 // - 写盘为**追加**（`OpenOptions::append`），刻意不用 tmp+rename：本文件被明确邀请

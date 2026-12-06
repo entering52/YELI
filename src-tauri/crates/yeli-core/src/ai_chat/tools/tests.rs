@@ -10,7 +10,7 @@ fn todo_status_copies_match_single_source() {
     let expect = todo::todo_status_enum();
     let defs = builtin_tool_definitions();
     let mut enum_sites = 0usize;
-    for name in ["todo", "task_list", "task_update"] {
+    for name in ["todo", "task"] {
         let def = defs
             .iter()
             .find(|d| d.name == name)
@@ -25,8 +25,8 @@ fn todo_status_copies_match_single_source() {
         }
     }
     assert_eq!(
-        enum_sites, 2,
-        "task_list / task_update 都该有 status enum —— 扫到 {enum_sites} 处说明 schema 结构变了"
+        enum_sites, 1,
+        "task 的 status 属性该有 enum（todo 的 status 在 items 内）—— 扫到 {enum_sites} 处说明 schema 结构变了"
     );
 }
 
@@ -50,41 +50,28 @@ fn todo_status_whitelist_has_no_handwritten_copies() {
 
 /// 迁移快照：原 tool_loop::tool_danger_level 名称白名单（Safe 集）+ goal_control
 /// （定义本就是 Safe，旧白名单漏列、依赖前端声明兜底——目录统一后不再有此空档）
-/// + new_context_window（迁移后新增，Safe：仅登记窗口标志）
+/// + context_fold（Safe：仅登记窗口折叠请求）。
+/// 2026-12-06：只读 / 写并存的工具合并为单一 action 工具后，目录级一律 Confirm（不再有单独的 Safe 任务/配置读取工具）。
 #[test]
 fn test_catalog_danger_matches_legacy_whitelist() {
+    // 合并工具（task/config/skill/mcp/vision）与 exec_job 的目录等级取最严的 Confirm，
+    // 只读/写的细分由 `effective_danger_level` 按 action 决定（见 test_effective_danger_level_merged_tools_by_action）
     let legacy_safe = [
         "memory",
-        "history",
         "read",
         "grep",
         "glob",
         "websearch",
         "todo",
-        "plan",
-        "task_list",
-        "task_get",
-        "task_output",
-        "skill",
         "memory_write",
-        "task_wait",
-        "config_get",
-        "read_image",
         "show_float",
         "live2d_act",
         "speak", // 2026-10-14 身体表达：只下发前端事件
         "send_sticker",
-        "shell_env",
-        "bash_output",
-        "bash_list",
         "goal_control",
-        "new_context_window",
-        // 2026-09-13 批量 2：list_files（只读列目录）归入 Safe 集
-        "list_files",
-        // mcp_doc 只读；desktop_task 按 2026-11-10 用户裁决免确认
-        "mcp_doc",
+        "context_fold",
+        // desktop_task 按 2026-11-10 用户裁决免确认
         "desktop_task",
-        "task_view",
         // 2026-11-27：主人的回答即确认，offered 闸拦「替主人决定」
         "evolution_decide",
     ];
@@ -102,24 +89,7 @@ fn test_catalog_danger_matches_legacy_whitelist() {
 /// 迁移快照：原 tool_loop::is_concurrency_safe 并行组
 #[test]
 fn test_catalog_concurrent_matches_legacy_classifier() {
-    let legacy_concurrent = [
-        "read",
-        "grep",
-        "glob",
-        "websearch",
-        "webfetch",
-        "memory",
-        "history",
-        "task_list",
-        "task_get",
-        "task_output",
-        "config_get",
-        "bash_output",
-        "bash_list",
-        "read_image",
-        // 2026-09-13 批量 2：list_files（只读列目录）→ 并行组
-        "list_files",
-    ];
+    let legacy_concurrent = ["read", "grep", "glob", "websearch", "webfetch", "memory"];
     for m in TOOL_CATALOG {
         assert_eq!(
             m.concurrent,
@@ -133,22 +103,18 @@ fn test_catalog_concurrent_matches_legacy_classifier() {
 /// 迁移快照：原 stream::REPORT_TURN_SAFE_TOOLS 汇报回合放行集
 #[test]
 fn test_catalog_report_safe_matches_legacy_const() {
+    // task / config / skill 是合并后的 action 工具：按名放行（汇报回合要能核对子代理任务、读配置与技能），
+    // 真正的放行在 dispatch 侧按 action 收窄到只读子集（见 test_report_turn_call_safe_narrows_merged_tools_by_action）
     let legacy_report_safe = [
         "read",
         "grep",
         "glob",
         "websearch",
-        "task_list",
-        "task_get",
-        "task_output",
-        "task_wait",
+        "task",
         "skill",
         "memory",
-        "history",
         "memory_write",
-        "config_get",
-        // 2026-09-13 批量 2：list_files 只读 → 汇报回合放行
-        "list_files",
+        "config",
     ];
     for m in TOOL_CATALOG {
         assert_eq!(
@@ -178,60 +144,255 @@ fn test_catalog_matches_builtin_definitions() {
     }
 }
 
-/// 日常集迁移快照：memory（单一回忆入口）+ websearch/todo/task_list/task_get/memory_write
+/// 日常集定型：固定 6 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
+/// + todo + ask + evolution_decide。websearch / task / vision 等不属于日常集。
 #[test]
-fn test_minimal_tool_set_matches_legacy_composition() {
-    let defs = minimal_tool_definitions();
-    let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-    for expected in [
-        "memory",
-        "websearch",
-        "todo",
-        "task_list",
-        "task_get",
-        "memory_write",
-        // ask 是日常档唯一的结构化提问通道；无条件门 + 不可 grant
-        // （见 test_report_safe_and_minimal_imply_safe_or_unconditional_gate）
-        "ask",
-        "task_view",
-        // 2026-11-27：主人在闲聊里答应/拒绝进化提案，她要能当场照办
-        "evolution_decide",
+fn test_minimal_tool_set_is_the_fixed_six() {
+    use crate::exec_runtime::ExecBackendKind;
+    for (kind, exec, other) in [
+        (ExecBackendKind::GitBash, "bash", "shell"),
+        (ExecBackendKind::PowerShell, "shell", "bash"),
     ] {
-        assert!(
-            names.contains(&expected),
-            "日常集应含 {expected}: {names:?}"
-        );
+        let defs = minimal_tool_definitions(kind);
+        let mut names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+        names.sort_unstable();
+        let mut expected = vec![
+            exec,
+            "memory",
+            "memory_write",
+            "todo",
+            "ask",
+            "evolution_decide",
+        ];
+        expected.sort_unstable();
+        assert_eq!(names, expected, "{kind:?} 日常集应恰为固定 6 件套");
+        assert!(!names.contains(&other), "{kind:?} 下 {other} 不得出现");
+        for dropped in ["websearch", "task", "vision", "config", "skill", "mcp"] {
+            assert!(
+                !names.contains(&dropped),
+                "{dropped} 不属于日常集: {names:?}"
+            );
+        }
     }
-    assert_eq!(names.len(), 9, "日常集为 9 个: {names:?}");
-    // 2026-12-04：memory + history 收口为单一回忆入口——模型只看得到 memory（history 是不再注入的兼容别名）
+}
+
+/// 互斥注入：对任意工具列表（含全量 builtin）应用 `select_exec_tool` 后，任一配置下只出现
+/// `bash` 或 `shell` 之一，绝不同时出现；其余工具一个不动。
+#[test]
+fn test_exec_tool_injection_is_mutually_exclusive() {
+    use crate::exec_runtime::ExecBackendKind;
+    let all = builtin_tool_definitions();
+    let all_names: Vec<String> = all.iter().map(|d| d.name.clone()).collect();
     assert!(
-        !names.contains(&"history"),
-        "history 不得再注入日常集: {names:?}"
+        all_names.contains(&"bash".to_string()) && all_names.contains(&"shell".to_string()),
+        "静态目录里两者都定义（注入时互斥）"
+    );
+    for (kind, keep, drop) in [
+        (ExecBackendKind::GitBash, "bash", "shell"),
+        (ExecBackendKind::PowerShell, "shell", "bash"),
+    ] {
+        let picked = select_exec_tool(all.clone(), kind);
+        let names: Vec<&str> = picked.iter().map(|d| d.name.as_str()).collect();
+        assert!(names.contains(&keep), "{kind:?} 应保留 {keep}");
+        assert!(!names.contains(&drop), "{kind:?} 不得同时暴露 {drop}");
+        assert_eq!(picked.len(), all.len() - 1, "只剔除另一个命令行工具");
+        // 审计后的所有消费面：日常集 / 本地日常（含委派）同样互斥
+        for set in [
+            minimal_tool_definitions(kind),
+            local_minimal_tools(&[], kind),
+        ] {
+            let n: Vec<&str> = set.iter().map(|d| d.name.as_str()).collect();
+            assert_eq!(
+                n.iter().filter(|x| **x == "bash" || **x == "shell").count(),
+                1,
+                "{kind:?}: {n:?}"
+            );
+        }
+    }
+    // 不含命令行工具的列表原样返回
+    let plain = vec![all.iter().find(|d| d.name == "read").cloned().unwrap()];
+    assert_eq!(
+        select_exec_tool(plain.clone(), ExecBackendKind::PowerShell).len(),
+        plain.len()
     );
 }
 
-/// 不变式：report_safe / minimal 必为 Safe 级——**例外只有无条件确认门族**。
+/// 本地日常回合 = 固定 6 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
+#[test]
+fn test_local_minimal_tools_adds_delegates_only() {
+    use crate::ai_chat::types::{DangerLevel, ToolDefinition};
+    use crate::exec_runtime::ExecBackendKind;
+    let mk = |name: &str| ToolDefinition {
+        name: name.into(),
+        description: String::new(),
+        input_schema: serde_json::json!({}),
+        output_schema: None,
+        danger_level: DangerLevel::Safe,
+    };
+    let front = vec![
+        mk("delegate_to_opencode"),
+        mk("delegate_to_codex"),
+        mk("delegate_to_codex"),
+        mk("memory"),
+        mk("read"),
+        mk("shell"),
+    ];
+    let tools = local_minimal_tools(&front, ExecBackendKind::GitBash);
+    let names: Vec<&str> = tools.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names.len(), 6 + 2, "6 件套 + 2 个委派: {names:?}");
+    assert!(names.contains(&"delegate_to_opencode") && names.contains(&"delegate_to_codex"));
+    assert!(
+        !names.contains(&"read") && !names.contains(&"shell"),
+        "{names:?}"
+    );
+    assert_eq!(
+        names.iter().filter(|n| **n == "memory").count(),
+        1,
+        "memory 不重复"
+    );
+    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 6 件套
+    assert_eq!(
+        local_minimal_tools(&[], ExecBackendKind::PowerShell).len(),
+        6
+    );
+}
+
+/// IM（QQ/微信）远程回合：仍是 Minimal 日常集，但不含任何命令行工具（也不带委派）。
+#[test]
+fn test_remote_minimal_tools_exclude_command_line() {
+    let defs = remote_minimal_tool_definitions();
+    let mut names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        vec!["ask", "evolution_decide", "memory", "memory_write", "todo"],
+        "IM 日常集 = 固定套 − 命令行"
+    );
+    assert!(!names.iter().any(|n| n.starts_with("delegate_to_")));
+}
+
+/// exec_job 按 action 分流危险等级：list/output → Safe，kill → Confirm；
+/// 缺省/未知 action/坏 JSON 一律 fail-closed 为 Confirm。其余工具等于目录等级。
+#[test]
+fn test_effective_danger_level_exec_job_by_action() {
+    for (args, want) in [
+        (r#"{"action":"list"}"#, DangerLevel::Safe),
+        (r#"{"action":"output","task_id":"t1"}"#, DangerLevel::Safe),
+        (r#"{"action":"kill","task_id":"t1"}"#, DangerLevel::Confirm),
+        ("{}", DangerLevel::Confirm),
+        (r#"{"action":"purge"}"#, DangerLevel::Confirm),
+        (r#"{"action":3}"#, DangerLevel::Confirm),
+        ("not json", DangerLevel::Confirm),
+        ("", DangerLevel::Confirm),
+    ] {
+        assert_eq!(
+            effective_danger_level("exec_job", args),
+            want,
+            "args={args:?}"
+        );
+    }
+    // 目录等级的工具不受参数影响
+    assert_eq!(
+        effective_danger_level("read", r#"{"action":"kill"}"#),
+        DangerLevel::Safe
+    );
+    assert_eq!(effective_danger_level("bash", "{}"), DangerLevel::Confirm);
+    assert_eq!(effective_danger_level("shell", "{}"), DangerLevel::Confirm);
+    assert_eq!(
+        effective_danger_level("no_such_tool", "{}"),
+        DangerLevel::Confirm
+    );
+}
+
+/// 命令行/后台任务工具已合并：旧名不得残留在目录或定义里（零兼容，不留别名）。
+#[test]
+fn test_legacy_exec_tool_names_are_gone() {
+    let defs = builtin_tool_definitions();
+    for legacy in ["shell_env", "bash_output", "bash_list", "bash_kill"] {
+        assert!(
+            tool_meta(legacy).is_none(),
+            "{legacy} 不应再在 TOOL_CATALOG"
+        );
+        assert!(
+            !defs.iter().any(|d| d.name == legacy),
+            "{legacy} 不应再有定义"
+        );
+    }
+    let exec_job = defs
+        .iter()
+        .find(|d| d.name == "exec_job")
+        .expect("exec_job 定义");
+    assert_eq!(
+        exec_job.input_schema["properties"]["action"]["enum"],
+        serde_json::json!(["list", "output", "kill"])
+    );
+    assert_eq!(
+        exec_job.input_schema["required"],
+        serde_json::json!(["action"])
+    );
+    assert!(
+        !tool_meta("exec_job").unwrap().minimal,
+        "exec_job 不进日常集"
+    );
+    for name in ["bash", "shell"] {
+        let d = defs.iter().find(|d| d.name == name).unwrap();
+        assert!(
+            d.input_schema["properties"].get("cwd").is_none(),
+            "{name}: cwd 由会话持久，不再有 cwd 参数"
+        );
+        assert_eq!(d.input_schema["properties"]["timeout_secs"]["minimum"], 1);
+        assert!(
+            d.description.contains("exec_job"),
+            "{name}: 转后台引导需指向 exec_job"
+        );
+        assert!(d.description.contains("90s"));
+    }
+}
+
+/// 不变式：report_safe / minimal 必为 Safe 级——**例外只有两类**：无条件确认门族（ask/im_send）与
+/// 命令行工具（bash/shell）。
 ///
 /// 原意是「汇报与陪聊不放行确认级工具，免得日常聊天时冷不丁弹窗打扰」。
 /// `ask` 不违背这个原意：它的弹窗**就是功能本身**（提问要人答），
-/// 且走无条件门 + 不可 session grant，不会被静默放行——打扰是有意的，不是副作用。
+/// 且走无条件门 + 不可 session grant，不会被静默放行。
+/// bash/shell 是日常集的「轻量命令行」槽位（用户已裁决进日常集）：它们不满足「无条件门」，
+/// 但必须满足「不可 session grant」（会话级放行 = 该会话内任意命令静默发生），
+/// 其边界是 dispatch 确认门 + `ExecPolicy` 快路径；IM 回合不注入它们（见 remote 一测）。
 ///
-/// 例外名单自身也受检：名字列在这里却不同时满足「无条件门 + 不可 grant」，
-/// 就说明例外被滥用成漏洞了。
+/// 例外名单自身也受检：名字列在这里却不同时满足其族的门条件，就说明例外被滥用成漏洞了。
 #[test]
 fn test_report_safe_and_minimal_imply_safe_or_unconditional_gate() {
     const UNCONDITIONAL_EXCEPTIONS: &[&str] = &["ask", "im_send"];
+    const COMMAND_LINE_EXCEPTIONS: &[&str] = &["bash", "shell"];
     for m in TOOL_CATALOG {
         if m.report_safe {
-            assert_eq!(
-                m.danger,
-                DangerLevel::Safe,
-                "{} report_safe 但非 Safe",
-                m.name
-            );
+            // 例外：按 action 分级的合并工具——目录等级取最严的 Confirm，
+            // 汇报回合只放行 report_safe_actions 里的只读 action，且它们必须真的是 Safe 级
+            match report_safe_actions(m.name) {
+                None => assert_eq!(
+                    m.danger,
+                    DangerLevel::Safe,
+                    "{} report_safe 但非 Safe",
+                    m.name
+                ),
+                Some(actions) => {
+                    for a in actions {
+                        let args = format!(r#"{{"action":"{a}"}}"#);
+                        assert_eq!(
+                            effective_danger_level(m.name, &args),
+                            DangerLevel::Safe,
+                            "{} 汇报回合放行的 action={a} 必须是 Safe 级",
+                            m.name
+                        );
+                    }
+                }
+            }
         }
         // 汇报回合不放行任何例外（report_safe 已单独断言为 Safe）
-        if m.minimal && !UNCONDITIONAL_EXCEPTIONS.contains(&m.name) {
+        if m.minimal
+            && !UNCONDITIONAL_EXCEPTIONS.contains(&m.name)
+            && !COMMAND_LINE_EXCEPTIONS.contains(&m.name)
+        {
             assert_eq!(m.danger, DangerLevel::Safe, "{} minimal 但非 Safe", m.name);
         }
         // 例外项必须真的持无条件门且不可 grant
@@ -244,16 +405,25 @@ fn test_report_safe_and_minimal_imply_safe_or_unconditional_gate() {
                 m.name
             );
         }
+        // 命令行例外：Confirm 级 + 不可 session grant + 不进汇报回合
+        if COMMAND_LINE_EXCEPTIONS.contains(&m.name) {
+            assert_eq!(m.danger, DangerLevel::Confirm, "{} 应为 Confirm", m.name);
+            assert!(!m.report_safe, "{} 不得进汇报回合", m.name);
+            assert!(
+                !confirm_gate_policy(m.name).session_grantable,
+                "{} 不得 session grant（会话级放行 = 任意命令静默发生）",
+                m.name
+            );
+        }
     }
 }
 
-/// 内置工具边界：memory/history 是回忆工具（claims 覆盖但非 builtin 路由）
+/// 内置工具边界：memory 是回忆工具（claims 覆盖但非 builtin 路由）
 #[test]
 fn test_is_builtin_tool_boundary() {
     assert!(is_builtin_tool("read"));
     assert!(is_builtin_tool("bash"));
     assert!(!is_builtin_tool("memory"));
-    assert!(!is_builtin_tool("history"));
     assert!(!is_builtin_tool("delegate_to_opencode"));
     assert!(!is_builtin_tool("mcp_some_tool"));
 }
@@ -278,11 +448,12 @@ fn test_catalog_irreversible_implies_confirm_danger() {
 /// ⚠️ **本集合与 D4 的"门集"是两个独立集合**（跨语义复用会静默扩大弹窗面）：
 /// - 本列 = 静态属性（`ToolMeta`，定义"什么操作不可逆"）；
 /// - D4 门集 = `confirm_gate_policy` 里"每次必弹"的名单（定义"哪些要拦"），
-///   按 D4 裁定**只含 `delete_file`**（`task_stop`/`bash_kill` 是急停安全阀）。
+///   按 D4 裁定**目前为空**（`task` 的 stop 是急停安全阀；`exec_job` 的 kill 由 args 决定，不在本列）。
 /// 给本列加一项**不会**自动让它需要确认；反之亦然。
 #[test]
 fn test_catalog_irreversible_snapshot() {
-    const EXPECTED: &[&str] = &["bash_kill", "delete_file", "task_stop"];
+    // 文件删除工具已移除（删除走 bash/shell 的确认门）；task 的 stop 是 action 级而非工具级
+    const EXPECTED: &[&str] = &[];
     // 排序后比较：本测试锁的是**集合**，不应因 catalog 里的排列顺序变化而误报
     let mut actual: Vec<&str> = TOOL_CATALOG
         .iter()
@@ -306,15 +477,16 @@ fn test_catalog_irreversible_snapshot() {
 /// 对"两边同时漏登记一个新工具"是盲的。本测试提供一个**必须显式改**的锚点：
 /// 加工具时被迫停下来问一句"五列都填了吗"。
 ///
-/// ⚠️ 它**不**断言 `builtin_tool_definitions`（那是 49 条，见 `stream.rs` 的
-/// `all.len() == 49` 锚——catalog 多出的 2 条是 memory/history 回忆工具，
+/// ⚠️ 它**不**断言 `builtin_tool_definitions`（那是 29 条，见 `stream.rs` 的
+/// `all.len() == 29` 锚——catalog 多出的 1 条是 memory 回忆工具，
 /// 由 runtime 侧注入而非前端定义表）。两个数字不同是**正确的**，勿"对齐"它们。
 #[test]
 fn test_catalog_len_snapshot() {
-    // 51 = 49 内置（含 2026-10-14 live2d_act / speak / send_sticker、
-    // 2026-09-24/25 媒体生成 3 条、批225 mcp_doc、2026-11-03 desktop_task、2026-11 task_view、
-    // 2026-11-27 evolution_decide）+ memory/history 回忆工具 2 条
-    const EXPECTED: usize = 51;
+    // 30 = 29 内置 + memory 回忆工具 1 条。2026-12-06 业务工具清算：删文件删除 / 复制 /
+    // 列目录 / 补丁 / plan / history 共 6 个工具，8 个任务工具 → task、配置读+写 → config、
+    // 技能库读+管理 → skill、MCP 管理+说明 → mcp、截屏+读图 → vision、
+    // 图像生成/改画 → media_image（共 -12）：48 - 6 - 12 = 30
+    const EXPECTED: usize = 30;
     assert_eq!(
         TOOL_CATALOG.len(),
         EXPECTED,

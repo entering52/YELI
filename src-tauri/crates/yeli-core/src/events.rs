@@ -98,7 +98,7 @@ pub const EVENT_ANIMA_RELATION_CHANGED: &str = "anima://relation-changed";
 // ── 插件系统（plugins/manager.rs 加载/卸载/日志转发）──
 pub const EVENT_PLUGIN_CHANGED: &str = "plugin://changed";
 pub const EVENT_PLUGIN_LOG: &str = "plugin://log";
-// ── PTY 终端（shell_env/pty.rs 输出流与退出通知）──
+// ── PTY 终端（exec_runtime/pty.rs 输出流与退出通知）──
 pub const EVENT_TERMINAL_OUTPUT: &str = "terminal://output";
 pub const EVENT_TERMINAL_EXIT: &str = "terminal://exit";
 // ── A2A 服务（a2a/mod.rs + server.rs 启停/异常退出广播；payload { running, port, error }）──
@@ -357,7 +357,7 @@ pub const EVENT_TASK_VIEW_RESULT: &str = "orchestrator://task-view-result";
 pub struct TaskViewRequest {
     pub request_id: String,
     pub task_id: String,
-    /// task_view 发出前已校验只有这两个值（ai_chat/tools/task_view.rs）⇒ TS 侧收窄成字面量联合
+    /// task action=view 发出前已校验只有这两个值（ai_chat/tools/task action=view.rs）⇒ TS 侧收窄成字面量联合
     #[ts(type = "\"live\" | \"native\"")]
     pub view: String,
 }

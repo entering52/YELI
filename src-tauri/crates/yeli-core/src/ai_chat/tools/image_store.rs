@@ -23,7 +23,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// 入场源字节上限（解码前；read_image 工具另有 5MB 文档化限制）
+/// 入场源字节上限（解码前；vision action=read 工具另有 5MB 文档化限制）
 const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 /// 规范化长边上限（像素）
 const NORM_MAX_DIMENSION: u32 = 2048;

@@ -3,7 +3,7 @@ use super::*;
 // ── 缺陷 H（realtest3）：Repair 回合硬超时与降级判定（纯函数） ──
 
 /// Repair 回合必须拿到**不可暂停**的硬墙钟——旧值 (600s, exempt=true) 下
-/// 修复回合可以靠 task_wait 等待无限续命，卡死整个回合队列（真机缺陷 H）。
+/// 修复回合可以靠 task action=wait 等待无限续命，卡死整个回合队列（真机缺陷 H）。
 #[test]
 fn goal_step_turn_limits_repair_gets_hard_wall() {
     let repair = goal_step_turn_limits(InFlightKind::Repair);
@@ -207,9 +207,6 @@ fn stationarity_excludes_readonly_and_keeps_mutative() {
         "grep",
         "glob",
         "websearch",
-        "task_list",
-        "task_get",
-        "task_output",
         "skill",
         "memory",
         "write",

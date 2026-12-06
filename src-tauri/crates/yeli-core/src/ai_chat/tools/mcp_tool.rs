@@ -1,3 +1,6 @@
+//! `mcp` 工具：管理 MCP 服务器条目（list/add/update/enable/disable/remove，实现在 `config_tool`）
+//! 并按需拉取 MCP 工具完整操作说明（`action=doc`，实现见下）。管理与查阅合并为同一工具，按 action 分级权限。
+//!
 //! MCP 工具完整操作说明的按需拉取通道（批 225，评审「没做到的」项①）。
 //!
 //! 背景：注入清单只给「名字 + 首段摘要（≤400 字符）」收口上下文膨胀（批 224），
@@ -7,7 +10,7 @@
 //! 工具拉取完整定义）：
 //! - 枚举缓存（McpToolCache，30s TTL）存**完整** description，router 注册注入时
 //!   才经 `shorten_mcp_description` 瘦身为首段摘要（截断标记指路本工具）；
-//! - mcp_doc 两级取数：缓存命中 → 直接回全文；miss → 现场 enumerate（spawn
+//! - mcp action=doc 两级取数：缓存命中 → 直接回全文；miss → 现场 enumerate（spawn
 //!   server + tools/list）并写回缓存。
 //!
 //! 安全边界：**只读**——只做 tools/list，永不 tools/call；查找面与注入面同源
@@ -16,7 +19,67 @@
 use serde_json::Value;
 use tauri::Manager as _;
 
-/// mcp_doc 核心查找（configs 由调用方喂入——对齐 run_mcp_tool 的测试形态，
+/// TOOL_CATALOG 登记项。目录等级取最严的 Confirm；实际等级由 `effective_danger_level` 按 action 细分
+/// （list / doc → Safe；add/update/enable/disable/remove → Confirm）。
+pub(super) const META: super::ToolMeta = super::ToolMeta {
+    name: "mcp",
+    danger: crate::ai_chat::types::DangerLevel::Confirm,
+    concurrent: false,
+    report_safe: false,
+    minimal: false,
+    builtin: true,
+    timeout_secs: super::TOOL_TIMEOUT_SLOW_SECS,
+    retry_on_timeout: false,
+    irreversible: false,
+};
+
+/// `mcp` 的全部 action（schema 枚举、错误提示与危险分级单测共用）。
+pub(crate) const MCP_ACTIONS: &[&str] = &[
+    "list", "doc", "add", "update", "enable", "disable", "remove",
+];
+
+/// 模型看见的 schema（builtin_tool_definitions 引用）。
+pub fn tool_definition() -> crate::ai_chat::types::ToolDefinition {
+    crate::ai_chat::types::ToolDefinition {
+        name: "mcp".into(),
+        description: "管理 MCP 服务器并查阅其工具说明（按条目操作），用 action 选择：list 查看现有服务器；doc 拉取某个 MCP 工具的完整操作说明（需 server+tool）——注入清单里的工具说明只保留首段摘要（≤400 字符），说明带「已截断」标记、或需要完整使用手册（分步用法/参数细节/注意事项）时调用，只读：仅查询工具清单，不执行任何工具；add 需要 name+command（如 npx/uvx 启动命令）及可选 args/env/danger(safe|confirm)；update 按 name 合并修改（只改传入的字段，env 仅在确需更换时传新值——list 显示的 env 已掩码，勿回传）；enable/disable 切换启停；remove 移除。修改后约 30 秒内生效（客户端缓存刷新）。add/update/enable/disable/remove 是改动共享/外部状态的操作，执行前向用户说明要改什么、有何影响；拿不准某个 MCP 工具的参数时，用 action=doc 拉取完整说明，不要凭名字猜".into(),
+        input_schema: serde_json::json!({"type":"object","properties":{
+            "action":{"type":"string","enum":MCP_ACTIONS},
+            "server":{"type":"string","description":"doc：MCP 服务器名（action=list 可查）"},
+            "tool":{"type":"string","description":"doc：工具名"},
+            "name":{"type":"string","description":"add/update/enable/disable/remove：服务器名"},
+            "command":{"type":"string"},
+            "args":{"type":"array","items":{"type":"string"}},
+            "env":{"type":"object","additionalProperties":{"type":"string"}},
+            "enabled":{"type":"boolean"},
+            "danger":{"type":"string","enum":["safe","confirm"]}
+        },"required":["action"]}),
+        output_schema: None,
+        danger_level: crate::ai_chat::types::DangerLevel::Confirm,
+    }
+}
+
+/// `mcp` 工具入口：`doc` 走本文件的说明拉取，其余 action 转给条目管理（`config_tool`）。
+pub(crate) async fn execute_mcp_tool<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: &str,
+    workspace: &str,
+) -> Result<String, String> {
+    let v: Value = serde_json::from_str(args).map_err(|e| format!("参数解析失败: {e}"))?;
+    match v["action"].as_str().map(str::trim).unwrap_or_default() {
+        "doc" => execute_mcp_doc_tool(app, args, workspace).await,
+        a if MCP_ACTIONS.contains(&a) => {
+            super::config_tool::execute_mcp_manage_tool(app, args).await
+        }
+        "" => Err(format!("缺少 action 参数（{}）", MCP_ACTIONS.join("/"))),
+        other => Err(format!(
+            "未知 action: {other}（允许 {}）",
+            MCP_ACTIONS.join("/")
+        )),
+    }
+}
+
+/// mcp action=doc 核心查找（configs 由调用方喂入——对齐 run_mcp_tool 的测试形态，
 /// 单测不依赖 ConfigManager/store 串行锁）。
 ///
 /// 返回指定 server+tool 的**完整** description；两级取数：
@@ -32,7 +95,7 @@ pub(crate) async fn mcp_doc_lookup<R: tauri::Runtime>(
     // 才发现名字对不上
     if !configs.iter().any(|c| c.enabled && c.name == server) {
         return Err(format!(
-            "没有启用中的 MCP 服务器 '{server}'（用 mcp_manage action=list 查看现有服务器）"
+            "没有启用中的 MCP 服务器 '{server}'（用 mcp action=list 查看现有服务器）"
         ));
     }
 
@@ -61,7 +124,7 @@ pub(crate) async fn mcp_doc_lookup<R: tauri::Runtime>(
         if names.is_empty() {
             format!(
                 "MCP 服务器 '{server}' 当前没有任何已注入工具（tools 白名单为空）。\
-                 需要该服务器的能力时，请用户在 MCP 设置里调整白名单（mcp_manage action=update）"
+                 需要该服务器的能力时，请用户在 MCP 设置里调整白名单（mcp action=update）"
             )
         } else {
             format!(
@@ -98,7 +161,7 @@ pub(crate) async fn mcp_doc_lookup<R: tauri::Runtime>(
     find_doc(&tools).ok_or_else(|| not_found_err(&tools))
 }
 
-/// mcp_doc 执行入口（execute_builtin_tool 分派臂）：解析参数 → 读配置 → 委托查找。
+/// mcp action=doc 执行入口（execute_builtin_tool 分派臂）：解析参数 → 读配置 → 委托查找。
 pub(crate) async fn execute_mcp_doc_tool<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     args: &str,
@@ -116,7 +179,7 @@ pub(crate) async fn execute_mcp_doc_tool<R: tauri::Runtime>(
         None => return Err("配置存储不可用（ConfigManager 初始化失败），无法读取 MCP 配置".into()),
     };
     if configs.is_empty() {
-        return Err("当前无 MCP 服务器。用 mcp_manage action=add 添加".into());
+        return Err("当前无 MCP 服务器。用 mcp action=add 添加".into());
     }
     mcp_doc_lookup(app, &configs, workspace, server, tool).await
 }
@@ -127,7 +190,7 @@ mod tests {
     use crate::ai_chat::types::DangerLevel;
     use crate::config::{McpConfig, McpToolCache};
 
-    /// echo 的 description 是三段长文——mcp_doc 的全部意义就是把第二段之后的手册
+    /// echo 的 description 是三段长文——mcp action=doc 的全部意义就是把第二段之后的手册
     /// 文按需拉回来（注入面只有首段摘要）。
     const DOC_TEST_SERVER_JS: &str = r#"const readline = require('readline');
 const rl = readline.createInterface({ input: process.stdin });
@@ -190,7 +253,7 @@ rl.on('line', (line) => {
         );
         assert!(
             out.contains("完整操作手册第二段"),
-            "mcp_doc 必须回传完整说明文（第二段手册文是注入摘要丢掉的部分）: {out}"
+            "mcp action=doc 必须回传完整说明文（第二段手册文是注入摘要丢掉的部分）: {out}"
         );
         assert!(
             !out.contains("说明已截断"),

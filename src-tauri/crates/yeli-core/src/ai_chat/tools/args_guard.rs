@@ -1,7 +1,7 @@
 // L3 Agent 核心 — 工具参数门（args guard，2026-10-24）
 // 职责：dispatch 前统一校验/修复模型发出的工具 arguments（JSON 字符串）。
 //
-// 动机（真机回归四起：memory_type 自造值 / cua 猜参数 / mcp_doc 死胡同 /
+// 动机（真机回归四起：memory_type 自造值 / cua 猜参数 / mcp 说明查询死胡同 /
 // media 未启用白调——见 wiki/fn/02-ai-chat.md 2026-10-23 行）：此前
 // ToolAccumulator 只做 text delta 拼接，参数零校验零修复；坏 JSON 或越界
 // 枚举值要等各执行器 `serde_json::from_str` / `v["x"].as_str()` 兜底报错，
@@ -363,8 +363,16 @@ mod tests {
 
     #[test]
     fn empty_args_become_empty_object_for_builtin() {
-        assert_eq!(guard_tool_args("bash_list", "").unwrap(), "{}");
-        assert_eq!(guard_tool_args("bash_list", "   \n\t ").unwrap(), "{}");
+        // 无 required 的内置工具：空 / 纯空白 → `{}`
+        assert_eq!(guard_tool_args("context_fold", "").unwrap(), "{}");
+        assert_eq!(guard_tool_args("context_fold", "   \n\t ").unwrap(), "{}");
+    }
+
+    #[test]
+    fn exec_job_action_enum_is_enforced_by_the_guard() {
+        // 越界枚举在参数门就被拦（不到执行器）；合法值原样通过
+        assert!(guard_tool_args("exec_job", r#"{"action":"purge"}"#).is_err());
+        assert!(guard_tool_args("exec_job", r#"{"action":"list"}"#).is_ok());
     }
 
     #[test]

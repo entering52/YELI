@@ -192,7 +192,7 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
             let mut results: HashMap<String, Value> = HashMap::new();
             for key in &keys {
                 // mcp.configs 掩码分支须先于 SENSITIVE_KEY_PREFIXES 拦截（与单 key
-                // ConfigGet 对齐）：C2 只要求 LLM config_get 整体拦截，前端回读需要
+                // ConfigGet 对齐）：C2 只要求 LLM config action=get 整体拦截，前端回读需要
                 // 掩码结构（env 占位符 __YELI_MASK__<hash> 由回写 merge_mcp_envs 还原）。
                 if key == "mcp.configs" {
                     let val = cfg.get_raw(key);

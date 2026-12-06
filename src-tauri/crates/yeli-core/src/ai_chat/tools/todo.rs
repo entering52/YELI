@@ -1,5 +1,5 @@
-// L3 Agent 核心 — todo/plan 会话内存态工具
-// 职责: 计划与待办的内存 CRUD + todo://changed 事件广播 + yeli.db 持久化（重启恢复）
+// L3 Agent 核心 — todo 会话内存态工具（计划步骤投影由 goal 引擎与 task 工具共用同一存储）
+// 职责: 计划步骤与待办的内存 CRUD + todo://changed 事件广播 + yeli.db 持久化（重启恢复）
 // 规则: R3.4.1 限制#62（会话短期态驻内存）, R2.7.1 限制#15, R8.6.4 限制#73,
 //       R2.5.4（DB 操作在 spawn_blocking）, R2.2.1（无 unwrap/expect）
 use rusqlite::Connection;
@@ -41,7 +41,7 @@ pub struct TodoItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "string | null")]
     pub exec_task_id: Option<String>,
-    /// 执行输出/结果摘要（惰性回填：task_output/task_get 访问时从 ProcessManager 取回）
+    /// 执行输出/结果摘要（惰性回填：task action=output/get 访问时从 ProcessManager 取回）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "string | null")]
     pub output: Option<String>,
@@ -266,7 +266,7 @@ pub async fn todo_edit<R: tauri::Runtime>(
                 .filter(|i| !i.is_empty())
                 .ok_or("缺少 id 参数")?;
             let matched = |t: &TodoItem| t.id == id || (id.len() >= 4 && t.id.starts_with(&id));
-            // 绑定运行中子代理 → 先取消进程（对齐 task_stop 语义），再移除条目
+            // 绑定运行中子代理 → 先取消进程（对齐 task action=stop 语义），再移除条目
             let snap = store.snapshot().await;
             if let Some(it) = snap
                 .todos
@@ -471,7 +471,7 @@ pub(crate) async fn apply_action(
             let items = v["items"].as_array().ok_or("缺少 items 参数")?;
             let mut state = store.inner.lock().await;
             // P0-1 ①：todos + steps 双数组更新（agent 回合内同步计划步骤状态；
-            // todo update 与 task_update 同为 TodoStore 反向信号通道）。
+            // todo update 与 task action=update 同为 TodoStore 反向信号通道）。
             // 2026-08-22 缺陷修复：旧实现仅精确 id 匹配——模型按工具描述回传 8 位短 id
             // 时静默不命中，却返回「已更新待办」（complete 已修过的同类假成功）。
             // 对齐 complete/delete：≥4 位短 id 前缀 + 标题精确匹配 + 0 命中报错。
@@ -519,7 +519,7 @@ pub(crate) async fn apply_action(
             // 旧实现无 delete 动作，模型只能 hallucinate「已移除」，todo list 再查
             // 已完成条目仍在。现提供真正的删除（todos + steps 双数组）。
             // 绑定运行中子代理（exec_task_id + in_progress）的条目不可直接删除——
-            // 会孤儿化进程，先 task_stop（报错引导）。
+            // 会孤儿化进程，先 task action=stop（报错引导）。
             let items = v["items"].as_array().ok_or("缺少 items 参数")?;
             let mut state = store.inner.lock().await;
             let mut removed = 0usize;
@@ -551,7 +551,7 @@ pub(crate) async fn apply_action(
             }
             if blocked > 0 {
                 return Err(format!(
-                    "有 {} 项绑定运行中子代理，不可直接删除（请先 task_stop 停止）",
+                    "有 {} 项绑定运行中子代理，不可直接删除（请先用 task 工具 action=stop 停止）",
                     blocked
                 ));
             }
@@ -575,159 +575,6 @@ pub(crate) async fn apply_action(
         ("todo", "list") => {
             let snap = store.snapshot().await;
             format_todo_list(&snap)
-        }
-        ("plan", "create") => {
-            // 覆盖旧计划前拦截运行中子代理（对齐 plan clear）：create 直接替换
-            // state.steps 会孤儿化绑定进程——先 task_stop 再重建。
-            {
-                let snap = store.snapshot().await;
-                if snap
-                    .steps
-                    .iter()
-                    .any(|t| t.exec_task_id.is_some() && t.status == "in_progress")
-                {
-                    return Err(
-                        "当前计划有绑定运行中子代理的步骤，请先 task_stop 停止再创建新计划"
-                            .to_string(),
-                    );
-                }
-            }
-            let plan = &v["plan"];
-            let title = plan["title"].as_str().unwrap_or("未命名计划").to_string();
-            let goal = plan["goal"].as_str().map(String::from);
-            let steps: Vec<TodoItem> = plan["steps"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .enumerate()
-                        .filter_map(|(i, st)| {
-                            st["title"].as_str().map(|t| TodoItem {
-                                id: uuid::Uuid::new_v4().to_string(),
-                                title: t.to_string(),
-                                status: "pending".to_string(),
-                                order: i as u32,
-                                exec_task_id: None,
-                                output: None,
-                                remind_at: None,
-                                reminded_at: None,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut state = store.inner.lock().await;
-            state.plan_title = Some(title.clone());
-            state.plan_goal = goal.clone();
-            state.steps = steps.clone();
-            format!("计划「{}」已创建，共 {} 步", title, steps.len())
-        }
-        ("plan", "list") => {
-            let snap = store.snapshot().await;
-            format_todo_list(&snap)
-        }
-        ("plan", "complete") => {
-            // 同 todo complete：0 匹配时报错而非静默成功；支持 title 匹配（id 优先）。
-            // e2e 实测：format_todo_list 步骤行只显示「序号. 标题」，模型拿不到 uuid 时
-            // 自然回传序号（"1"/"2"）——按 order 序号匹配；纯数字短串不再走 uuid 前缀
-            // （1~3 位撞 hex 前缀会误中随机步骤）。
-            let plan = &v["plan"];
-            let id = plan["id"].as_str().unwrap_or_default().trim().to_string();
-            let title = plan["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|t| !t.is_empty());
-            // 纯数字 → 步骤序号（order+1）；否则 ≥4 位才做 uuid 前缀匹配
-            let ordinal = id.parse::<usize>().ok().filter(|n| *n >= 1);
-            let id_prefix = if ordinal.is_none() && id.len() >= 4 {
-                Some(id.as_str())
-            } else {
-                None
-            };
-            let mut state = store.inner.lock().await;
-            let mut hit = false;
-            for (idx, t) in state.steps.iter_mut().enumerate() {
-                let ord_match = ordinal.is_some_and(|n| n == idx + 1);
-                let id_match = id_prefix.is_some_and(|p| t.id.starts_with(p));
-                let title_match = title.is_some_and(|ti| t.title.trim() == ti);
-                if ord_match || id_match || title_match {
-                    t.status = "completed".to_string();
-                    hit = true;
-                }
-            }
-            if !hit {
-                return Err("未找到匹配的计划步骤（可先调用 plan list 查看现有步骤）".to_string());
-            }
-            "计划步骤已完成".to_string()
-        }
-        ("plan", "delete") => {
-            // 删除计划步骤（匹配规则同 complete：序号 / ≥4 位短 id / 标题精确匹配）。
-            // 绑定运行中子代理的步骤不可直接删除（先 task_stop）。
-            let plan = &v["plan"];
-            let id = plan["id"].as_str().unwrap_or_default().trim().to_string();
-            let title = plan["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|t| !t.is_empty());
-            let ordinal = id.parse::<usize>().ok().filter(|n| *n >= 1);
-            let id_prefix = if ordinal.is_none() && id.len() >= 4 {
-                Some(id.as_str())
-            } else {
-                None
-            };
-            let mut state = store.inner.lock().await;
-            let mut blocked = false;
-            for (idx, t) in state.steps.iter().enumerate() {
-                let ord_match = ordinal.is_some_and(|n| n == idx + 1);
-                let id_match = id_prefix.is_some_and(|p| t.id.starts_with(p));
-                let title_match = title.is_some_and(|ti| t.title.trim() == ti);
-                if (ord_match || id_match || title_match)
-                    && t.exec_task_id.is_some()
-                    && t.status == "in_progress"
-                {
-                    blocked = true;
-                }
-            }
-            if blocked {
-                return Err(
-                    "该步骤绑定运行中子代理，不可直接删除（请先 task_stop 停止）".to_string(),
-                );
-            }
-            let before = state.steps.len();
-            // 倒序收集待删下标（序号匹配依赖原始下标，不能边遍历边删）
-            let mut to_remove: Vec<usize> = Vec::new();
-            for (idx, t) in state.steps.iter().enumerate() {
-                let ord_match = ordinal.is_some_and(|n| n == idx + 1);
-                let id_match = id_prefix.is_some_and(|p| t.id.starts_with(p));
-                let title_match = title.is_some_and(|ti| t.title.trim() == ti);
-                if ord_match || id_match || title_match {
-                    to_remove.push(idx);
-                }
-            }
-            let removed = to_remove.len();
-            if removed == 0 {
-                return Err("未找到匹配的计划步骤（可先调用 plan list 查看现有步骤）".to_string());
-            }
-            for &idx in to_remove.iter().rev() {
-                state.steps.remove(idx);
-            }
-            debug_assert_eq!(before.saturating_sub(state.steps.len()), removed);
-            format!("已删除 {} 个计划步骤", removed)
-        }
-        ("plan", "clear") => {
-            // 清空整个计划（标题/目标/全部步骤）。有运行中子代理的步骤时拒绝。
-            let mut state = store.inner.lock().await;
-            if state
-                .steps
-                .iter()
-                .any(|t| t.exec_task_id.is_some() && t.status == "in_progress")
-            {
-                return Err("计划中有绑定运行中子代理的步骤，请先 task_stop 停止".to_string());
-            }
-            let count = state.steps.len();
-            state.plan_title = None;
-            state.plan_goal = None;
-            state.steps.clear();
-            format!("计划已清空（移除 {} 个步骤）", count)
         }
         _ => return Err(format!("不支持的操作: {} / {}", name, action)),
     };

@@ -1,4 +1,4 @@
-// L3 Agent 核心 — 媒体生成工具（media_generate_image / media_edit_image / media_generate_video）
+// L3 Agent 核心 — 媒体生成工具（media_image 文生图/改画/多图合成 / media_generate_video）
 //
 // 职责边界：**本文件不碰 HTTP、不碰供应商字段**。参数解析 → 配置/密钥解析 →
 // 预算闸 → 交给 media::service（图像）/ media::video（视频）编排 → 拼文本信封。
@@ -38,12 +38,12 @@ const MAX_REFERENCES_IN_ENVELOPE: usize = 8;
 /// 字面量，谁改文案谁静默破坏校验。改前缀必须同时想过 drainer 的回报回合与模型读法。
 pub(crate) const ENVELOPE_DONE_PREFIX: &str = "已生成 ";
 
-/// 超预算转后台的信封首两行前缀。与 bash/shell 同族（`shell_env/service.rs:68`），
+/// 超预算转后台的信封首两行前缀。与 bash/shell 同族（`exec_runtime/runtime.rs` 的 `format_backgrounded`），
 /// 模型在别的工具上已经学过这套读法：见到它就该继续说话，而不是等、也不是再调一次。
 pub(crate) const ENVELOPE_BACKGROUNDED_PREFIX: &str = "已转后台\nbackground_task_id: ";
 
 /// media 工具未启用时在描述尾部追加状态提示（2026-10-23，真机回归：模型调
-/// `media_generate_image` 后才从错误里得知「未启用」，白费一轮）。注入面是模型
+/// `media_image` 后才从错误里得知「未启用」，白费一轮）。注入面是模型
 /// 感知工具状态的唯一渠道——未启用写进描述，模型可直接告知用户去设置开启；
 /// 启用时描述不动。ConfigManager 降级态不加注：无法判定状态，宁可让模型试调
 /// 拿执行器的明确指引，也不写可能过期的状态。调用点：agent_loop 注入循环。
@@ -55,7 +55,7 @@ pub(crate) fn annotate_disabled_media_tool<R: tauri::Runtime>(
         return;
     };
     let group = match def.name.as_str() {
-        "media_generate_image" | "media_edit_image" => MediaGroup::Image,
+        "media_image" => MediaGroup::Image,
         "media_generate_video" => MediaGroup::Video,
         _ => return,
     };
@@ -68,6 +68,25 @@ pub(crate) fn annotate_disabled_media_tool<R: tauri::Runtime>(
             "（当前未启用：调用只会返回启用指引——直接告诉用户去 设置 → 媒体生成 → {label} \
              打开开关并配置供应商即可，不必试调）"
         ));
+    }
+}
+
+/// `media_image` 的模型可见定义（文生图 / 改画 / 多图合成合一，按 `images` 张数区分）。
+pub(crate) fn image_tool_definition() -> crate::ai_chat::types::ToolDefinition {
+    crate::ai_chat::types::ToolDefinition {
+        name: "media_image".into(),
+        description: "生成或改画图片：不传 images 是文生图，传 1 张是以它为基础改画/重绘（图生图），传 2 张以上是多图合成。输入图只接受 [image:sha256:…] 引用（用户上传的图与上一轮生成的图都可以；先用 vision action=read 取得引用），不接受文件路径。需要先在 设置 → 媒体生成 启用并配置供应商，未启用时本工具会直接返回启用指引。默认一次 1 张（最多 8 张），生成物原样保存到本地媒体库不落压缩版。返回文本信封含 [image:sha256:…] 引用，后续回合可直接引用或用 vision action=read 查看".into(),
+        input_schema: serde_json::json!({"type":"object","properties":{
+            "prompt":{"type":"string","description":"画面描述；传了 images 时为要如何改变/组合这些图（必填，具体比抽象效果好）"},
+            "images":{"oneOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}],"description":"输入图 sha256 引用：省略=文生图，1 张=改画，≥2 张=合成"},
+            "count":{"type":"number","description":"出图张数 1-8，默认 1"},
+            "aspect_ratio":{"type":"string","enum":["1:1","4:3","3:4","16:9","9:16","3:2","2:3","21:9"],"description":"画面比例（省略用供应商默认）"},
+            "resolution":{"type":"string","enum":["1K","2K","4K"],"description":"分辨率档位（省略用供应商默认）"},
+            "model":{"type":"string","description":"覆盖本次模型名；省略则用设置里的模型或预设建议值"},
+            "extra":{"type":"object","description":"供应商专属参数，原样并入请求体顶层（仅在确知该供应商支持时使用）"}
+        },"required":["prompt"]}),
+        output_schema: None,
+        danger_level: crate::ai_chat::types::DangerLevel::Confirm,
     }
 }
 
@@ -84,16 +103,13 @@ pub(crate) async fn execute_media_tool<R: tauri::Runtime>(
         return run_video_generation(app, &parsed, session_id).await;
     }
     let capability = match name {
-        "media_generate_image" => MediaCapability::TextToImage,
-        "media_edit_image" => {
-            // 同一工具承载「图生图」与「多图合成」：差异只是输入图张数，
-            // 对模型是同一件事（"照这些图做一张"），拆两个工具只会让它选错。
-            if input_refs(&parsed)?.len() > 1 {
-                MediaCapability::ImageCompose
-            } else {
-                MediaCapability::ImageEdit
-            }
-        }
+        // 同一工具承载「文生图 / 图生图 / 多图合成」：差异只是输入图张数（与视频同风格），
+        // 对模型是同一件事（"照这些图做一张"），拆成多个工具只会让它选错。
+        "media_image" => match input_refs(&parsed)?.len() {
+            0 => MediaCapability::TextToImage,
+            1 => MediaCapability::ImageEdit,
+            _ => MediaCapability::ImageCompose,
+        },
         other => return Err(format!("未知媒体工具: {other}")),
     };
     run_generation(app, capability, &parsed).await
@@ -341,7 +357,9 @@ fn image_envelope(
     if let Some(revised) = revised_prompt {
         envelope.push_str(&format!("供应商改写了提示词：{revised}\n"));
     }
-    envelope.push_str("可用 read_image 或直接引用上面的 [image:sha256:…] 在后续回合查看这些图。");
+    envelope.push_str(
+        "可用 vision action=read 或直接引用上面的 [image:sha256:…] 在后续回合查看这些图。",
+    );
     envelope
 }
 
@@ -371,7 +389,7 @@ fn video_envelope(model: &str, stored: &[store::StoredMedia]) -> String {
 }
 
 /// 超预算转后台的信封。首两行沿用 bash/shell 的形状（`已转后台` + `background_task_id:`，
-/// 见 shell_env/service.rs:68）——模型在别的工具上已经学过这套读法，换一套说法只会让它多猜一次。
+/// 见 exec_runtime/runtime.rs 的 `format_backgrounded`）——模型在别的工具上已经学过这套读法，换一套说法只会让它多猜一次。
 ///
 /// 前缀常量 `ENVELOPE_BACKGROUNDED_PREFIX` 与 `runtime/agent_loop.rs` 的输出契约校验**同源**：
 /// 本工具的形状不再只靠单测守着，跑错形状会在运行时留一条 warn。
@@ -450,7 +468,7 @@ fn normalize_ref(raw: &str) -> Result<String, String> {
         return Ok(format!("sha256:{t}"));
     }
     Err(format!(
-        "图片引用必须是 sha256:… 形式（先用 read_image 取得引用），收到: {raw}"
+        "图片引用必须是 sha256:… 形式（先用 vision action=read 取得引用），收到: {raw}"
     ))
 }
 
@@ -575,7 +593,10 @@ mod tests {
     fn file_paths_are_deliberately_not_accepted_as_image_inputs() {
         // 收路径会绕过附件门禁，且模型拼的绝对路径换工作区就失效（设计稿 §5.1）
         let e = normalize_ref("D:\\Files\\x.png").unwrap_err();
-        assert!(e.contains("read_image"), "错误要说清怎么拿到合法引用: {e}");
+        assert!(
+            e.contains("vision action=read"),
+            "错误要说清怎么拿到合法引用: {e}"
+        );
     }
 
     #[test]
@@ -777,11 +798,11 @@ mod tests {
     fn envelopes_satisfy_the_runtime_output_contract() {
         let cases: Vec<(&str, String)> = vec![
             (
-                "media_generate_image",
+                "media_image",
                 image_envelope("m", &stored_n(false, 1), None),
             ),
             (
-                "media_edit_image",
+                "media_image",
                 image_envelope(
                     "m",
                     &stored_n(false, MAX_REFERENCES_IN_ENVELOPE + 3),
@@ -818,7 +839,7 @@ mod tests {
             // 校验器若用 `contains("[image:")` 就会在这里假绿（实测过）。
             (
                 "已生成 1 张图片（模型 m，尺寸未知，image/png，共 4096 字节）。\n\
-                 可用 read_image 或直接引用上面的 [image:sha256:…] 在后续回合查看这些图。",
+                 可用 vision action=read 或直接引用上面的 [image:sha256:…] 在后续回合查看这些图。",
                 "引用行丢失（散文里的示意 [image:] 不得顶替）",
             ),
             (
@@ -826,13 +847,9 @@ mod tests {
                 "task_id 为空",
             ),
         ] {
-            // 三个工具名各自都要落进这条臂——只测一个名的话，另外两个改名后
+            // 两个工具名各自都要落进这条臂——只测一个名的话，另一个改名后
             // 校验臂会静默失配（`_ => None` 让正锚永远绿，那才是真正的假绿来源）。
-            for tool in [
-                "media_generate_image",
-                "media_edit_image",
-                "media_generate_video",
-            ] {
+            for tool in ["media_image", "media_generate_video"] {
                 assert!(
                     v(tool, env).is_some(),
                     "{tool}: {why} 未被契约校验拦住: {env:?}"
@@ -847,7 +864,7 @@ mod tests {
         .is_none());
         assert!(
             v(
-                "media_generate_image",
+                "media_image",
                 "已转后台\nbackground_task_id: mt-1\n仍在生成"
             )
             .is_none(),

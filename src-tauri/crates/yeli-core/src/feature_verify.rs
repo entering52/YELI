@@ -317,7 +317,7 @@ async fn evolution_harvest_cycle_and_adopt() {
 
 #[tokio::test]
 async fn pty_terminal_spawn_write_and_kill_real() {
-    use crate::shell_env::PtyService;
+    use crate::exec_runtime::PtyService;
 
     let app = mock_app("com.yeli.verify.pty", false);
     let pty = PtyService::new();

@@ -123,7 +123,7 @@ async fn test_e2e_user_send_message_delegation() {
     // 2026-08-11 task/todo 工具加入后 dispatch_tool 会访问 TodoStore，
     // 本 e2e 此前未 manage → state() called before manage() panic
     handle.manage(crate::ai_chat::tools::todo::TodoStore::new());
-    // P0（2026-08-22）delegate_to_* 直连 task_create → ProcessManager spawn 路径
+    // P0（2026-08-22）delegate_to_* 直连 task action=create → ProcessManager spawn 路径
     handle.manage(crate::orchestrator::process_manager::ProcessManager::new());
     // 真实 workspace（tempdir）：空 workspace 会被 validate_cwd 拒绝 →
     // spawn 失败走「委托任务启动失败」Err 路径，断言的 DelegateRequest/ack 不会出现

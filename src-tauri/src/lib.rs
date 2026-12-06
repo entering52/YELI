@@ -210,10 +210,10 @@ async fn ordered_shutdown(app: &AppHandle) {
     if let Some(pm) = app.try_state::<std::sync::Arc<plugins::PluginManager>>() {
         pm.shutdown_all().await;
     }
-    if let Some(shell_svc) = app.try_state::<std::sync::Arc<shell_env::ShellService>>() {
-        shell_svc.shutdown().await;
+    if let Some(exec_rt) = app.try_state::<std::sync::Arc<exec_runtime::ExecRuntime>>() {
+        exec_rt.shutdown().await;
     }
-    if let Some(pty) = app.try_state::<shell_env::PtyService>() {
+    if let Some(pty) = app.try_state::<exec_runtime::PtyService>() {
         pty.kill_all().await;
     }
 
@@ -343,7 +343,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(crate::a2a::A2aService::new()))
         // L2：GoalStep 可暂停计时器注册表（task_wait_exempt；线程串行下至多一个活跃）
         .manage(session_loop::types::TurnTimerRegistry::default())
-        // 双 lane 抢占：当前回合取消令牌（task_wait 等待循环感知用户消息抢占/取消）
+        // 双 lane 抢占：当前回合取消令牌（task action=wait 等待循环感知用户消息抢占/取消）
         .manage(session_loop::types::TurnCancelRegistry::default())
         // L2：回合内实际调用工具名序列注册表（I1 stationarity 采集）
         .manage(session_loop::types::ToolCallRegistry::default())
@@ -569,7 +569,7 @@ pub fn run() {
 fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let app_handle = app.clone();
     // 图片规范化存储根（2026-08-22 附件链路）：启动即初始化，后续
-    // read_image 工具 / ImageAdmit / ImageRefPath RPC 正常路径直接可用。
+    // vision action=read 工具 / ImageAdmit / ImageRefPath RPC 正常路径直接可用。
     // 解析失败不阻断启动——各调用方仍有幂等兜底 init_root。
     if let Ok(data_dir) = app.path().app_data_dir() {
         crate::ai_chat::tools::image_store::init_root(&data_dir);
@@ -731,9 +731,9 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
             runtime::hooks::PluginTurnHookBridge::new(app.clone()),
         ));
     }
-    // Shell/PTY 服务（bash/shell 工具 + TerminalPanel RPC 的后端）
-    app.manage(std::sync::Arc::new(shell_env::ShellService::new()));
-    app.manage(shell_env::PtyService::new());
+    // 命令执行运行时/PTY 服务（bash/shell/exec_job 工具 + TerminalPanel RPC 的后端）
+    app.manage(std::sync::Arc::new(exec_runtime::ExecRuntime::new()));
+    app.manage(exec_runtime::PtyService::new());
 
     // 启动加载已启用且权限齐全的插件（异步——spawn backend 含进程启动与
     // NDJSON 握手，不阻塞 setup；单个失败在 load_all 内部仅日志）
@@ -764,7 +764,7 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
     }
 
     // 项目携带 skill 安装（打包自带，缺省写入 {appData}/skills/；已存在则不覆盖
-    // —— 用户/skill_manage 的修改优先）。当前：screenshot（屏幕感知工作流）。
+    // —— 用户/skill 的修改优先）。当前：screenshot（屏幕感知工作流）。
     {
         const BUNDLED_SKILLS: &[(&str, &str)] =
             &[("screenshot", include_str!("skills/screenshot.md"))];
@@ -1127,10 +1127,10 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
         env_cache.spawn_sampler(&app_handle);
     }
 
-    // mouse_tracking.enabled 的统一运行时收敛点：agent 经 config_set 直改本 key
+    // mouse_tracking.enabled 的统一运行时收敛点：agent 经 config action=set 直改本 key
     // 时绕过 toggle_mouse_tracking（只落盘不启停 poller），导致配置与运行态漂移、
     // 且 input://mouse-move-toggle 不广播使各窗口开关 UI 滞留旧值。此处监听
-    // config://changed：任意写路径（设置页开关 / agent config_set）都重读配置、
+    // config://changed：任意写路径（设置页开关 / agent config action=set）都重读配置、
     // 幂等同步 poller 并广播 toggle 事件。设置页开关路径下运行态已一致 → no-op，
     // toggle 事件同值回环（前端幂等）无害。
     let cfg_listen_app = app_handle.clone();

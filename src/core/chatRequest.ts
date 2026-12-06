@@ -31,13 +31,13 @@ const MEMORY_TOOL_DEFINITION: FunctionToolDef = {
   },
 }
 
-// 注：builtin 工具（read/write/bash/...共 37 个）由 Rust 单真相源注入
-// （ai_chat/tools/mod.rs:913 builtin_tool_definitions → runtime/agent_loop.rs:351 注入），
-// 前端不逐字镜像——旧 AGENT_TOOL_DEFINITIONS 已漂移过半（缺 task_*/ask/apply_patch/
-// shell_env 等 19 个），2026-08-19 删除。前端只声明 memory（本文件），danger 由 dangerForTool 白名单标注。
+// 注：builtin 工具（read/write/bash/...）由 Rust 单真相源注入
+// （ai_chat/tools/mod.rs builtin_tool_definitions → runtime/agent_loop.rs 注入），
+// 前端不逐字镜像——旧 AGENT_TOOL_DEFINITIONS 已漂移过半，2026-08-19 删除。前端只声明
+// memory（本文件，仅工作模式）与本机可用的 delegate_to_*（两个模式都传），danger 由 dangerForTool 白名单标注。
 
-// 与 Rust tool_loop::tool_danger_level 名称白名单保持同步
-const SAFE_TOOL_NAMES = ['memory', 'history', 'read', 'grep', 'glob', 'websearch', 'todo', 'plan', 'task_list', 'task_get', 'task_output', 'skill', 'memory_write', 'task_wait', 'config_get', 'read_image', 'show_float', 'send_sticker']
+// 与 Rust TOOL_CATALOG 的 Safe 集保持同步（task/config/skill/mcp/vision 等合并工具按 action 分级，由 Rust effective_danger_level 裁决，这里不列）
+const SAFE_TOOL_NAMES = ['memory', 'read', 'grep', 'glob', 'websearch', 'todo', 'memory_write', 'show_float', 'send_sticker']
 function dangerForTool(name: string): 'safe' | 'confirm' | 'forbidden' {
   if (SAFE_TOOL_NAMES.includes(name)) return 'safe'
   return 'confirm'
@@ -99,16 +99,16 @@ export async function buildChatRequest(opts: ChatRequestOptions): Promise<ChatRe
   }
 
   let tools: ToolDefinition[] = []
-  // 日常模式：工具集由 Rust 侧统一收窄（minimal_tool_definitions，
-  // 单一真相源——前端不镜像定义，避免重蹈 AGENT_TOOL_DEFINITIONS 漂移覆辙），
-  // 此处跳过前端注入（delegation/memory）防双份；Rust turn_executor 置 curated。
-  const toolsSkipped = opts.agentMode !== 'full'
-  if (opts.includeTools !== false && !toolsSkipped) {
-    const delegationTools = await getDelegationTools()
-    const allTools = [...delegationTools]
+  // 日常模式：工具集由 Rust 侧统一收窄（minimal_tool_definitions 固定 6 件套，单一真相源——
+  // 前端不镜像定义，避免重蹈 AGENT_TOOL_DEFINITIONS 漂移覆辙），Rust turn.rs 置 curated。
+  // 但**委派工具 delegate_to_* 两个模式都传**：它们是按本机可用性动态生成的，Rust 侧没有静态定义，
+  // 日常档收窄时会把它们保留、丢弃其余前端工具（tools::local_minimal_tools）。
+  // memory 只在工作模式声明：日常档的 memory 由 Rust 注入，前端再声明会双份。
+  if (opts.includeTools !== false) {
+    const allTools = [...(await getDelegationTools())]
     // memory 执行在 Rust（anima 召回 + 对话原文融合），与前端 FTS5 可用性无关——
     // 此前 isFts5Available() 门控是前端执行时代的遗留，FTS5 不可用时错误禁用召回。
-    allTools.push(MEMORY_TOOL_DEFINITION)
+    if (opts.agentMode === 'full') allTools.push(MEMORY_TOOL_DEFINITION)
     tools = allTools.map((t) => ({
       name: t.function.name,
       description: t.function.description,
@@ -124,7 +124,7 @@ export async function buildChatRequest(opts: ChatRequestOptions): Promise<ChatRe
   // 顺序放置——前端不拼动态块，Rust 也不再靠内容分拣前端块。
   const messages: ChatRequestMessage[] = [
     {
-      role: 'system', content: `<env>\n工作目录: ${opts.workspacePath || ''}\n操作系统: Windows\n</env>`,
+      role: 'system', content: `<env>\n工作目录: ${opts.workspacePath || ''}\n</env>`,
     },
     { role: 'system', content: systemPrompt },   // persona（含出处标注，稳定）
   ]
@@ -162,8 +162,8 @@ export async function buildChatRequest(opts: ChatRequestOptions): Promise<ChatRe
     workspace_path: opts.workspacePath || '',
     temperature: opts.persona?.temperature ?? null,
     round: 0,
-    // 模式标记：Rust turn_executor 据此处理——minimal（含未传默认）替换为
-    // minimal_tool_definitions + curated；full 走全量注入
+    // 模式标记：Rust turn.rs 据此处理——minimal（含未传默认）收窄为固定 6 件套 +
+    // 本机 delegate_to_* + curated；full 走全量注入
     agent_mode: opts.agentMode ?? 'minimal',
   }
 }

@@ -175,14 +175,14 @@ export function useAgentSpace() {
     }
   }
 
-  /** 内置 task_view 的窗口侧执行：先落实时页，native 再按 hint 打开；必须回执一次 */
+  /** 内置 task action=view 的窗口侧执行：先落实时页，native 再按 hint 打开；必须回执一次 */
   async function handleTaskView(payload: TaskViewRequest) {
     const { request_id, task_id, view } = payload
     let opened = false
     let note = ''
     try {
       if (!request_id || !task_id || (view !== 'live' && view !== 'native')) {
-        note = '无效的 task_view 请求（缺 request_id/task_id 或 view 非法）'
+        note = '无效的 task 查看请求（缺 request_id/task_id 或 view 非法）'
       } else {
         const live = await selectLiveTask(task_id)
         if (view === 'native') {
@@ -589,7 +589,7 @@ export function useAgentSpace() {
     listeners.track(
       subscribeToTaskStatus((event) => {
         // 委托执行卡条目：agent-space 窗口无前端 spawn 写入方（delegationStore 为 per-window 内存态），
-        // 从 ProcessManager 全局事件自建条目（前端 delegateTask 与 LLM task_create 两源同一 ProcessManager）。
+        // 从 ProcessManager 全局事件自建条目（前端 delegateTask 与 LLM task action=create 两源同一 ProcessManager）。
         // started → add（去重）；终态 → updateStatus。task_id 与 TodoStore.exec_task_id 同体系，
         // 委托卡据此显示绑定 todo 标题（todo ↔ 委托栏打通）。
         if (event.status === 'started') {
@@ -645,7 +645,7 @@ export function useAgentSpace() {
     // 实时记录流 + 会话档案订阅（与任务状态订阅同一登记器，窗口关闭统一释放）
     listeners.track(subscribeToTaskTranscript((event) => delegationStore.appendTranscript(event)))
     listeners.track(subscribeToTaskSession((record) => delegationStore.upsertRecord(record)))
-    // 对话 task_view → 预热窗口打开实时/原生视图并回执；窗口由 Rust 负责 show/focus
+    // 对话 task action=view → 预热窗口打开实时/原生视图并回执；窗口由 Rust 负责 show/focus
     listeners.track(listen<TaskViewRequest>(EVENT.TASK_VIEW, (e) => { void handleTaskView(e.payload) }))
     void loadRecords()
 

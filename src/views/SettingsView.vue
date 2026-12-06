@@ -251,6 +251,12 @@ async function doExportMemories() {
 // 驱动器，常开（chat.mode 两档：日常/工作 覆盖了差异化场景）。
 const agentConfirmWrites = ref(false)
 
+// ── 命令行后端（exec.backend：git-bash 默认 | powershell）──
+// 决定 AI 用哪个终端执行命令：Rust 侧据此互斥注入 bash（Git Bash）或 shell（PowerShell）工具，
+// 同一回合绝不同时暴露。下一回合生效，无需重启。
+type ExecBackendValue = 'git-bash' | 'powershell'
+const execBackend = ref<ExecBackendValue>('git-bash')
+
 // ── 桌宠交互（mouse_tracking.enabled，2026-08-22）──
 // Rust toggle_mouse_tracking 单一入口：启停全局 poller + 持久化 + 广播
 // input://mouse-move-toggle（hub/deskpet 的 Live2DManager 实时生效，无需重开窗口）
@@ -369,6 +375,11 @@ async function saveAgentTools(key: string, val: boolean | string | number): Prom
   }
 }
 
+/** 命令行后端切换：保存失败回滚 ref（UI 与存储一致） */
+function onExecBackendChange(value: ExecBackendValue) {
+  saveWithRollback<ExecBackendValue>('exec.backend', value, execBackend)
+}
+
 /** 手动同步开关 ref（:checked 单向绑定不自更新）+ 落库 */
 function onAgentToolChange(key: 'tools.confirmWrites', event: Event) {
   const checked = (event.target as HTMLInputElement).checked
@@ -478,6 +489,7 @@ onMounted(async () => {
   const cfg = await useRustConfig().getBatch([
     'theme',
     'tools.confirmWrites',
+    'exec.backend',
     'chat.showToolTrace',
     'chat.thinkingDisplay',
     'chat.showThinking',      // 旧开关迁移：readThinkingDisplay 同款回退链
@@ -498,6 +510,8 @@ onMounted(async () => {
 
   // Agent 工具开关：读类降级 null → 默认值兜底，不中止（R5.4.1）
   agentConfirmWrites.value = (cfg['tools.confirmWrites'] as boolean | null) ?? false
+  execBackend.value =
+    ((cfg['exec.backend'] as string | null) ?? 'git-bash') === 'powershell' ? 'powershell' : 'git-bash'
 
   // 聊天显示开关（读类降级同上；未配置 → 默认显示轨迹 + 思考展开；三态含旧开关迁移）
   chatShowToolTrace.value = (cfg['chat.showToolTrace'] as boolean | null) ?? true
@@ -629,6 +643,17 @@ onUnmounted(() => {
                 <input type="checkbox" :checked="agentConfirmWrites" @change="onAgentToolChange('tools.confirmWrites', $event)" />
                 <span class="slider"></span>
               </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
+                <span class="setting-label">命令行后端</span>
+                <div class="setting-desc">AI 执行命令时使用的终端。Git Bash 支持完整 POSIX 语法（需已安装 Git for Windows）；PowerShell 使用系统自带的 Windows PowerShell。下一回合生效。</div>
+              </div>
+              <div class="seg-group">
+                <button class="seg-btn" :class="{ active: execBackend === 'git-bash' }" @click="onExecBackendChange('git-bash')">Git Bash</button>
+                <button class="seg-btn" :class="{ active: execBackend === 'powershell' }" @click="onExecBackendChange('powershell')">PowerShell</button>
+              </div>
             </div>
 
             <div class="section-note">联网搜索会将查询发送到 Exa 服务。</div>

@@ -16,8 +16,8 @@ use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::events::EVENT_HISTORY_UPDATED;
+use crate::exec_runtime::truncate::floor_char_boundary;
 use crate::session_loop::types::TurnParts;
-use crate::shell_env::truncate::floor_char_boundary;
 
 /// chat_history 建表 DDL（全列，含 tool_entries/parts/turn_id/meta——v7 最终 schema）。
 /// 单一真相来源：本模块的 ensure 与 `db_merge`（旧库合并的目标表 / 迁移）共用这一份。

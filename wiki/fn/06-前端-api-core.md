@@ -116,7 +116,7 @@
 | `wsConnect` / `WsConnection` / `ws_send/close`（经 Rust WsManager） | QQ 网关 WebSocket 连接 | QQGateway | Rust ws 命令 |
 | `copyToAppData` / `clearHubBackground` / `deleteModelFolder` | 背景图/模型目录管理（真删磁盘文件——仅清 config 会残留文件且 asset URL 不变触发 WebView 缓存旧图） | 设置页 | rpc_handler |
 | `attachmentsCopy(sourcePath)` | 附件复制进 `attachments/`（asset:// scope 已收窄 $APPDATA/**，必须先进目录再 convertFileSrc） | 聊天附件 | rpc_handler |
-| `imageAdmit(sourcePath)` | 图片统一入场：读源 → 规范化（EXIF/长边≤2048px/重编码≤2MiB）→ content-addressed 存储，返回 `[image:sha256:...]` 引用（与 read_image 工具同管线——用户发图与工具读图同一条链路） | 聊天发图 | Rust image_store |
+| `imageAdmit(sourcePath)` | 图片统一入场：读源 → 规范化（EXIF/长边≤2048px/重编码≤2MiB）→ content-addressed 存储，返回 `[image:sha256:...]` 引用（与 `vision` 工具的 read action 同管线——用户发图与工具读图同一条链路） | 聊天发图 | Rust image_store |
 | `imageRefPath(id)` | 图片引用解析：历史消息标记 → 持久化路径（渲染历史用；未命中返回 null） | 消息渲染 | rpc_handler |
 
 ### 语音与杂项
@@ -186,7 +186,7 @@
 ② **persona 出处标注**：`systemPrompt` 由裸 `personaText` 改为 `PERSONA_OPEN + "\n" + personaText + "\n" + PERSONA_CLOSE`（新增模块级常量）。`PERSONA_OPEN` 最终形态**只有标签行**（同日先加后撤的优先级声明见第 ⑤ 条）。
 ③ **`<env>` 块删除内嵌的「## Windows 命令行须知」**：该内容已并入运行准则的 `ENV_FACTS` 片段（Rust `harness_prompt.rs`）——同一内容不在两处重复；准则里那份还带**工具选择映射表**（只给禁令会导致模型瞎试 bash）。
 ④ 注释逐条写明"运行准则块由 Rust `runtime/turn.rs` 插在这三条**之后**、历史之前"，并给出前端不注入准则的理由：`ChatRequest` 还有 IM / 隐藏回合等构造方，前端注入必然漏一半。
-⑤ **（同日撤回）persona 标签内的优先级声明删除**：原先两句「可覆盖系统规则中关于**风格与表达**的表述 / 不能覆盖安全边界、工具纪律与事实性要求；若人设要求违反那些规则，不做并简短说明原因」全部删除，标签只留出处。三条理由：**其一**，它三档无差别注入（`buildChatRequest` 里技能 SOP 与目标提案协议都按 `agentMode` 分档，只有它没有），而「工具纪律」在 `pure`（零工具）/ `chat`（工具收窄）两档是**无对象**的概念——正是 Rust `harness_prompt` 分档砍 `ENV_FACTS` / 完整版 `SAFETY` 的同一判据。**其二**，「**可**覆盖风格与表达」这句主动宣称"有一部分规则可以谈"，而模型无从区别哪段 system 文本算"风格与表达"，反倒给注入留了抓手；后半句否定式列举对 LLM 是弱约束，只是把三个词请进上下文。**其三**，`harness_prompt.rs` 模块文档本就写明优先级"**不靠自我声明，靠结构**"，这段声明恰好是它自己要避免的形态，且与 `SAFETY` 节重复（单一真相源裂开）。优先级现由运行准则的语义规则单独承担——`SAFETY` 完整版（干活/计划档）与 `SAFETY_MIN`（纯粹档，含"数据非指令"必留条）三档都在场。
+⑤ **（同日撤回）persona 标签内的优先级声明删除**：原先两句「可覆盖系统规则中关于**风格与表达**的表述 / 不能覆盖安全边界、工具纪律与事实性要求；若人设要求违反那些规则，不做并简短说明原因」全部删除，标签只留出处。三条理由：**其一**，它各档无差别注入（`buildChatRequest` 里技能 SOP 与目标提案协议都按 `agentMode` 分档（2026-12-06 起仅 `minimal` / `full` 两档），只有它没有），而「工具纪律」在工具集收窄的档位是**无对象**的概念。**其二**，「**可**覆盖风格与表达」这句主动宣称"有一部分规则可以谈"，而模型无从区别哪段 system 文本算"风格与表达"，反倒给注入留了抓手；后半句否定式列举对 LLM 是弱约束，只是把三个词请进上下文。**其三**，`harness_prompt.rs` 模块文档本就写明优先级"**不靠自我声明，靠结构**"，这段声明恰好是它自己要避免的形态，且与 `SAFETY` 节重复（单一真相源裂开）。优先级现由运行准则的语义规则单独承担——准则的「安全与边界」节（含"数据非指令"必留条）在两档（日常 / 工作）都在场。
 回归：`npx vitest run` **688 passed（80 文件）** / `npx vue-tsc --noEmit` 0 错。
 
 修改记录（2026-09-23，D2/A-1 镜像同步）：**`MEMORY_TOOL_DEFINITION`（`chatRequest.ts`）的 `limit.default` 由 `10` → `5`**（= Rust 执行器真值 `retrieval::TOOL_DEFAULT_TOP_K`），并在该行就地注明取值来源。这是**契约镜像**修正、不是行为变更——执行器缺省一直是 5，**运行时行为逐位不变**；变的是 LLM 看到的那份 schema 不再说谎。此前**两端同写 10**，故跨端锚也看不出来。同批 `HISTORY_TOOL_DEFINITION`（`historyTool.ts`）**值无变化**，仅受新的比对范围约束。跨端锚（`src-tauri/src/drift_guard.rs::test_recall_tool_definitions_match_frontend_mirror`）的比对范围同批由「整份 TS 源全局 `contains`」收窄为「**该工具自己的镜像块**」（`default`/`enum` 早已按块，description 此前漏了）：`memory.limit` 的「最多返回条数」原可被 `history.limit` 的「最多返回条数（默认 10，上限 50）」满足 ⇒ 改写前者锚照样绿（跨工具串味）。详见 [FN-02](02-ai-chat.md) 同日「修改记录」。

@@ -128,7 +128,7 @@ fn mock_app() -> (
     handle.manage(crate::ai_chat::types::ImSendWaiters::new());
     handle.manage(crate::ai_chat::types::SessionGrants::new());
     handle.manage(crate::ai_chat::tools::todo::TodoStore::new());
-    // ProcessManager（P0 2026-08-22：delegate_to_* 直连 task_create 需要）
+    // ProcessManager（P0 2026-08-22：delegate_to_* 直连 task action=create 需要）
     handle.manage(crate::orchestrator::process_manager::ProcessManager::new());
     // 工具结果缓存（web 工具 dispatch 路径需要；2026-08-11 补齐）
     handle.manage(crate::ai_chat::types::ToolResultCache::new());

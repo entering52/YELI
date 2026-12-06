@@ -333,7 +333,7 @@ pub fn window_restore_position(
 
 /// 幂等同步鼠标 poller 运行态到目标值（不落盘、不广播）。
 /// toggle 命令与 config://changed 监听共用：任意写路径（设置页开关 / agent
-/// config_set）都经此收敛运行态，消除「配置与 poller 漂移」。
+/// config action=set）都经此收敛运行态，消除「配置与 poller 漂移」。
 pub fn apply_mouse_tracking_runtime(app: &AppHandle, enabled: bool) {
     let running = app.state::<Arc<AtomicBool>>().inner().clone();
     let handle_state = app
@@ -366,7 +366,7 @@ pub fn apply_mouse_tracking_runtime(app: &AppHandle, enabled: bool) {
 #[tauri::command]
 pub fn toggle_mouse_tracking(app: AppHandle, enabled: bool) -> Result<(), String> {
     // Persist to config — 无条件落盘：即使运行态恰好一致也写入，
-    // 自愈 running 标志与配置的漂移（如 agent 经 config_set 直改本 key）
+    // 自愈 running 标志与配置的漂移（如 agent 经 config action=set 直改本 key）
     if let Some(config) = app.try_state::<ConfigManager>() {
         config
             .set_raw("mouse_tracking.enabled", serde_json::json!(enabled))

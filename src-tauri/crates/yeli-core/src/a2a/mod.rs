@@ -448,7 +448,7 @@ fn revoke_notes(
     (doubt, running)
 }
 
-/// 设置访问令牌（存 keyring/DPAPI，不进 store ⇒ 前端无法经 config_get 读出）。
+/// 设置访问令牌（存 keyring/DPAPI，不进 store ⇒ 前端无法经 config action=get 读出）。
 ///
 /// - 传空串 = **删除**令牌：正在运行的服务不受影响（它已持有启动时的令牌），
 ///   但下次启用会被 [`preflight`] 拒绝。这是有意的——"撤销一次授权"不该把

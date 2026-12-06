@@ -190,7 +190,7 @@ impl NotificationDrainer {
                     .or_else(|| payload.result.as_ref().map(|r| r.summary.clone()))
                     .unwrap_or_default();
                 format!(
-                    "你之前派发的委托任务（task_id: {}）已完成。结果摘要：{result_summary}。请审阅并向用户汇报结果；如需详情可用 task_get 查询。",
+                    "你之前派发的委托任务（task_id: {}）已完成。结果摘要：{result_summary}。请审阅并向用户汇报结果；如需详情可用 task 工具（action=get）查询。",
                     payload.task_id
                 )
             }
@@ -203,7 +203,7 @@ impl NotificationDrainer {
                     .or_else(|| payload.summary.clone())
                     .unwrap_or_default();
                 format!(
-                    "你之前派发的委托任务（task_id: {}）失败了。错误信息：{error}。请向用户说明情况，并给出建议；如需详情可用 task_get 查询。",
+                    "你之前派发的委托任务（task_id: {}）失败了。错误信息：{error}。请向用户说明情况，并给出建议；如需详情可用 task 工具（action=get）查询。",
                     payload.task_id
                 )
             }
@@ -289,7 +289,7 @@ pub(crate) async fn publish_task_status<R: tauri::Runtime>(
                 }
             } else {
                 crate::emit_log(app, "warn", "Runtime", &format!(
-                    "task-status 汇报已抑制：session {} 缺少原始线程、线程不可投递或队列拒收（task {}）；任务状态仍可查询（task still observable via task_get/task_list）",
+                    "task-status 汇报已抑制：session {} 缺少原始线程、线程不可投递或队列拒收（task {}）；任务状态仍可查询（task still observable via task action=get/list）",
                     payload.session_id, payload.task_id
                 ));
             }
@@ -307,14 +307,14 @@ pub(crate) async fn publish_task_status<R: tauri::Runtime>(
 
 /// 委托终态 → TodoStore 主动回填（2026-10-18，交付信任 eval 实测缺陷）。
 ///
-/// 背景：任务项原先只在 `task_get` / `task_output` 被调用时**惰性回填**。但委托完成后的
+/// 背景：任务项原先只在 `task action=get` / `task action=output` 被调用时**惰性回填**。但委托完成后的
 /// 后台汇报回合经常只 `read` 产物文件、不查任务项 —— 于是文件已交付、终态事件已
 /// `completed`，任务项却永远停在 `in_progress`，用户无法从工作区任务列表验收结果。
 ///
 /// 口径：
 /// - 只处理终态事件（started/running 不动）；
 /// - 只把 `in_progress` 推到终态，不覆盖用户手动改过的 completed/cancelled/failed；
-/// - output 仅在为空时写入，避免覆盖 `task_output` 已回填的更详细结果。
+/// - output 仅在为空时写入，避免覆盖 `task action=output` 已回填的更详细结果。
 async fn apply_terminal_status<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     payload: &TaskStatusEvent,
@@ -432,7 +432,7 @@ mod tests {
         assert!(tmpl.contains("已完成"), "template: {tmpl}");
         assert!(
             tmpl.contains("task_id: T1"),
-            "模板应带 task_id（LLM 可 task_get 查询）: {tmpl}"
+            "模板应带 task_id（LLM 可 task action=get 查询）: {tmpl}"
         );
         assert!(tmpl.contains("修复了登录页 flex 布局"), "含结果摘要");
     }
@@ -610,7 +610,7 @@ mod tests {
             .expect("task item")
     }
 
-    /// 后台汇报回合不一定调 task_get/task_output —— 终态必须自己落任务项，
+    /// 后台汇报回合不一定调 task action=get/output —— 终态必须自己落任务项，
     /// 否则文件已交付、任务列表却永远停在 in_progress（用户无法验收）。
     #[tokio::test]
     async fn terminal_status_backfills_in_progress_item() {

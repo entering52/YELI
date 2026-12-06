@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildChatRequest, type ChatRequestOptions } from '@/core/chatRequest'
+import { getDelegationTools } from '@/core/persona/delegationBridge'
 import { DEFAULT_PERSONA_PROMPT } from '@/core/persona/default'
 
 vi.mock('@/core/persona/delegationBridge', () => ({ getDelegationTools: vi.fn(async () => []) }))
@@ -38,11 +39,55 @@ describe('chat request persona', () => {
     const systems = request!.messages.filter(m => m.role === 'system')
     expect(systems).toHaveLength(2)
     expect(systems[0].content).toContain('<env>')
+    // 操作系统由 Rust 运行准则「运行环境」节统一声明，前端 <env> 只留工作目录
+    expect(systems[0].content).toContain('工作目录')
+    expect(systems[0].content).not.toContain('操作系统')
     expect(systems.map(m => m.content).join('\n')).not.toMatch(/当前时间|GOAL_PROPOSAL|目标提案协议/)
   })
 
   it('preserves an explicit system prompt override', async () => {
     const request = await buildChatRequest({ ...options, systemPromptOverride: '测试专用提示' })
     expect(request!.messages[1].content).toBe('测试专用提示')
+  })
+})
+
+describe('chat request tools', () => {
+  const delegate = {
+    type: 'function' as const,
+    function: {
+      name: 'delegate_to_opencode',
+      description: '委托给 opencode',
+      parameters: { type: 'object', properties: { goal: { type: 'string' } }, required: ['goal'] },
+    },
+  }
+
+  it('minimal mode still sends locally available delegate_to_* tools but not memory (Rust injects it)', async () => {
+    vi.mocked(getDelegationTools).mockResolvedValueOnce([delegate])
+    const request = await buildChatRequest({ ...options, agentMode: 'minimal' })
+    expect(request!.agent_mode).toBe('minimal')
+    expect(request!.tools.map(t => t.name)).toEqual(['delegate_to_opencode'])
+    expect(request!.tools[0].danger_level).toBe('confirm')
+  })
+
+  it('defaults to minimal and sends no tools when no delegate agent is available', async () => {
+    const request = await buildChatRequest({ ...options })
+    expect(request!.agent_mode).toBe('minimal')
+    expect(request!.tools).toEqual([])
+  })
+
+  it('full mode sends delegate tools plus memory', async () => {
+    vi.mocked(getDelegationTools).mockResolvedValueOnce([delegate])
+    const request = await buildChatRequest({ ...options, agentMode: 'full' })
+    expect(request!.tools.map(t => t.name)).toEqual(['delegate_to_opencode', 'memory'])
+    expect(request!.tools.find(t => t.name === 'memory')!.danger_level).toBe('safe')
+  })
+
+  it('includeTools=false sends no tools in either mode', async () => {
+    vi.mocked(getDelegationTools).mockResolvedValue([delegate])
+    for (const agentMode of ['minimal', 'full'] as const) {
+      const request = await buildChatRequest({ ...options, agentMode, includeTools: false })
+      expect(request!.tools).toEqual([])
+    }
+    vi.mocked(getDelegationTools).mockResolvedValue([])
   })
 })

@@ -44,18 +44,17 @@
 /// 会**改动文件系统**的工具名（判定"有没有尝试改动"的唯一真相源）。
 ///
 /// ⚠️ 这是**独立于 `ToolMeta.irreversible` 的另一个维度**，两者不可互相派生：
-/// - `irreversible` = "该操作**无逆操作**"（`delete_file` / `task_stop` / `bash_kill`）；
+/// - `irreversible` = "该操作**无逆操作**"（工具级静态标记，与参数无关）；
 /// - 本列 = "该操作**会写盘**"（`write` / `edit` 可被再覆盖，故 irreversible=false，但它们是典型的改动）。
 /// 拿 `irreversible` 当本列用会漏掉 `write`/`edit`（最常需要验证的两类），
-/// 反而把 `task_stop`/`bash_kill`（不写文件）算成改动 —— 两个方向都错。
+/// 反而可能把不写文件的工具算成改动 —— 两个方向都错。
 ///
 /// 只收**确实是文件内容变更**的工具。有意**不收**：
-/// - `read` / `grep` / `glob` / `list_files`：只读；
+/// - `read` / `grep` / `glob`：只读；
 /// - `bash` / `shell`：既是**改动**来源也是**验证**来源，语义由参数决定，
 ///   只按名字无法区分 → 归入 `VERIFICATION_TOOLS` 一侧（见该常量的偏差说明）；
-/// - `task_create` / `task_stop` / `todo` 等：改的是任务状态，不是文件。
-pub(crate) const MUTATION_TOOLS: &[&str] =
-    &["write", "edit", "delete_file", "copy_files", "apply_patch"];
+/// - `task` / `todo` 等：改的是任务状态，不是文件。
+pub(crate) const MUTATION_TOOLS: &[&str] = &["write", "edit"];
 
 /// 视为"做过验证"的工具名。
 ///
@@ -118,13 +117,13 @@ mod tests {
             "改完跑了 bash 就**不得**报——否则这是噪音信号"
         );
         assert_eq!(
-            unverified_mutation_warning(&names(&["apply_patch", "shell"])),
+            unverified_mutation_warning(&names(&["edit", "shell"])),
             None
         );
 
         // ③ 只读、无验证 → None（只读回合本来就没什么可验证的）
         assert_eq!(
-            unverified_mutation_warning(&names(&["read", "grep", "glob", "list_files"])),
+            unverified_mutation_warning(&names(&["read", "grep", "glob"])),
             None
         );
 
@@ -149,7 +148,7 @@ mod tests {
     fn test_mutation_and_verification_tools_snapshot() {
         assert_eq!(
             MUTATION_TOOLS,
-            &["write", "edit", "delete_file", "copy_files", "apply_patch"],
+            &["write", "edit"],
             "改动类名单变化必须是有意的（并复核：是否真的写盘？是否与 irreversible 混用？）"
         );
         assert_eq!(

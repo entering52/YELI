@@ -1,4 +1,4 @@
-// L3 Agent 核心 — 自我配置原子工具（config_get / config_set / mcp_manage / skill_manage）
+// L3 Agent 核心 — 自我配置原子工具（`config` 读写配置 / `mcp` 管理 MCP 条目 / `skill` 的 install·remove）
 // 职责: 让 agent 成为一等配置公民——读配置目录、写白名单 key、按条目管理 MCP、安装技能文件。
 // 设计原则（对齐 QwenPaw materialize_skill）: agent 的配置写路径必须与前端 RPC 走同一
 // ConfigManager 服务路径（校验 + save_atomic + config://changed 广播），绝不绕过。
@@ -14,10 +14,10 @@ use crate::config::{validate_mcp_command, ConfigManager, McpConfig, SENSITIVE_KE
 // 技能域配置键的单一真相源（skill_evolution 与前端同源引用，勿在本文件写字面量）
 use super::skill_tool::{SKILLS_FILES_KEY, SKILLS_LIST_KEY, SKILL_DIRS_KEY};
 
-/// config_set 的 agent 可写 key 白名单（单一真相源，config_get 目录输出同源引用）。
+/// config action=set 的 agent 可写 key 白名单（单一真相源，config action=get 目录输出同源引用）。
 /// 不在白名单 = 拒绝写入。敏感 key（凭据类）结构上不可能命中本表（双保险见 execute 校验链）。
 /// 注意 `mcp.configs` 刻意不在表内——整组覆写会把 list 返回的掩码 env 写回真实配置，
-/// MCP 增删改必须走 mcp_manage 按条目操作。
+/// MCP 增删改必须走 mcp 按条目操作。
 ///
 /// 两层结构：EXACT 精确匹配 + PREFIX 真前缀族（须后接子名，如 `adapter.codex.path`）。
 /// 精确层防 `workspace.path.evil` 这类前缀附加伪 key 混入。
@@ -40,7 +40,7 @@ pub(crate) const AGENT_WRITABLE_KEY_PREFIXES: &[&str] = &[
 /// 必须为 bool 值的 key（写前类型校验，防 LLM 传字符串 "true"）
 const BOOL_KEYS: &[&str] = &["mouse_tracking.enabled"];
 
-/// 配置目录：config_get 无 key 时输出（key — 说明 [可写标记]）。
+/// 配置目录：config action=get 无 key 时输出（key — 说明 [可写标记]）。
 /// (key, 说明, agent 可写)——可写列与 AGENT_WRITABLE_KEY_PREFIXES 保持一致。
 const CONFIG_KEY_CATALOG: &[(&str, &str, bool)] = &[
     ("workspace.path", "工作目录——agent 文件工具的允许根之一，修改后下一回合热生效", true),
@@ -61,7 +61,7 @@ const CONFIG_KEY_CATALOG: &[(&str, &str, bool)] = &[
     ("anima.embedding.model", "记忆嵌入模型名", true),
     ("anima.embedding.modelDir", "记忆嵌入模型目录", true),
     ("anima.embedding.autoReembed", "嵌入模型变更后自动重嵌入（bool）", true),
-    ("mcp.configs", "MCP 服务器列表——增删改请用 mcp_manage 工具（env 有掩码保护，整组覆写会破坏数据）", false),
+    ("mcp.configs", "MCP 服务器列表——增删改请用 mcp 工具（env 有掩码保护，整组覆写会破坏数据）", false),
     ("session.activeId", "当前会话 id", false),
     ("tts.enabled", "TTS 开关", false),
     ("im.qq", "QQ 凭据（敏感）", false),
@@ -88,7 +88,57 @@ pub(crate) fn is_agent_writable(key: &str) -> bool {
         .any(|p| key.starts_with(p) && key.len() > p.len())
 }
 
-/// config_get：`{key?}` — 无 key 返回配置目录；有 key 返回当前值（敏感前缀拒绝）。
+/// TOOL_CATALOG 登记项（读 / 写配置合并为单一 `config`）。
+/// 目录等级取最严的 Confirm；实际等级由 `effective_danger_level` 按 action 细分（get → Safe）。
+pub(super) const META: super::ToolMeta = super::ToolMeta {
+    name: "config",
+    danger: crate::ai_chat::types::DangerLevel::Confirm,
+    concurrent: false,
+    // 汇报回合按名放行，dispatch 再按 action 收窄到只读子集（见 `tools::report_safe_actions`）
+    report_safe: true,
+    minimal: false,
+    builtin: true,
+    timeout_secs: super::TOOL_TIMEOUT_FAST_SECS,
+    retry_on_timeout: false,
+    irreversible: false,
+};
+
+/// `config` 的全部 action（schema 枚举与错误提示共用）。
+pub(crate) const CONFIG_ACTIONS: &[&str] = &["get", "set"];
+
+/// 模型看见的 schema（builtin_tool_definitions 引用）。
+pub fn tool_definition() -> crate::ai_chat::types::ToolDefinition {
+    crate::ai_chat::types::ToolDefinition {
+        name: "config".into(),
+        description: "读写应用配置，用 action 选择：get 读取——无 key 时返回全部可配置项目录（含说明、当前值摘要与可写标记），有 key 时返回该配置的当前值，敏感项（API 密钥、IM 凭据）不可读；set 写入——仅白名单 key（workspace.path 工作目录、persona 人设、theme 主题、providers.activeId 当前模型、mouse_tracking.enabled、adapter.*.path、voice.sherpa.*、anima.* 等，完整清单用 action=get 查看），写入即持久化并广播，前端界面自动刷新，路径类配置下一回合热生效，工作目录必须是已存在的目录。敏感配置（密钥/凭据/providers.list/mcp.configs）与权限、工具审批类配置不可写——MCP 请用 mcp 工具。修改前先 get 读取当前值与可写范围；set 是改动共享状态的操作，执行前向用户说明改什么、有何影响；被拒绝后不要换方式绕过".into(),
+        input_schema: serde_json::json!({"type":"object","properties":{
+            "action":{"type":"string","enum":CONFIG_ACTIONS,"description":"get=读取；set=写入"},
+            "key":{"type":"string","description":"配置 key，如 workspace.path / theme / providers.activeId；get 省略则返回目录，set 必填"},
+            "value":{"description":"set 的配置值（类型依 key 而定：路径/名称为字符串，开关为布尔）"}
+        },"required":["action"]}),
+        output_schema: None,
+        danger_level: crate::ai_chat::types::DangerLevel::Confirm,
+    }
+}
+
+/// `config` 工具入口：按 `action` 分流到读 / 写。
+pub(crate) async fn execute_config_tool<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: &str,
+) -> Result<String, String> {
+    let v: Value = serde_json::from_str(args).map_err(|e| format!("参数解析失败: {}", e))?;
+    match v["action"].as_str().map(str::trim).unwrap_or_default() {
+        "get" => execute_config_get_tool(app, args).await,
+        "set" => execute_config_set_tool(app, args).await,
+        "" => Err(format!("缺少 action 参数（{}）", CONFIG_ACTIONS.join("/"))),
+        other => Err(format!(
+            "未知 action: {other}（允许 {}）",
+            CONFIG_ACTIONS.join("/")
+        )),
+    }
+}
+
+/// config action=get：`{key?}` — 无 key 返回配置目录；有 key 返回当前值（敏感前缀拒绝）。
 /// Safe 只读工具（dispatch 白名单已接线）。
 pub(crate) async fn execute_config_get_tool<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -99,11 +149,12 @@ pub(crate) async fn execute_config_get_tool<R: tauri::Runtime>(
     let key = v["key"].as_str().map(str::trim).unwrap_or("");
 
     if key.is_empty() {
-        let mut out = String::from("可配置项目录（config_set 仅允许写入标记 [可写] 的 key）：\n");
+        let mut out =
+            String::from("可配置项目录（config action=set 仅允许写入标记 [可写] 的 key）：\n");
         for (k, desc, writable) in CONFIG_KEY_CATALOG {
             // C2 修复：敏感 key 在目录预览中也不回显当前值（防凭据前 80 字节泄漏）。
             let cur_short = if is_sensitive_key(k) {
-                "（敏感，不可读取；MCP 清单请用 mcp_manage list）".to_string()
+                "（敏感，不可读取；MCP 清单请用 mcp action=list）".to_string()
             } else {
                 let cur = cm.get_raw(k);
                 let cur_str = if cur.is_null() {
@@ -155,7 +206,7 @@ pub(crate) async fn execute_config_get_tool<R: tauri::Runtime>(
     Ok(format!("{} = {}", key, s))
 }
 
-/// config_set：`{key, value}` — 白名单校验 + 特殊语义校验后写入。
+/// config action=set：`{key, value}` — 白名单校验 + 特殊语义校验后写入。
 /// Confirm 工具（用户在确认门看到具体 key/value 再批准）。
 pub(crate) async fn execute_config_set_tool<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -327,7 +378,7 @@ fn mcp_remove(mut configs: Vec<McpConfig>, name: &str) -> Result<Vec<McpConfig>,
 
 // format_mcp_list 迁至 mcp_policy（本文件钉在行数棘轮上）；掩码展示语义不变
 
-/// mcp_manage：`{action: list|add|update|enable|disable|remove, name?, command?, args?, env?, enabled?, danger?, tools?}`
+/// mcp：`{action: list|add|update|enable|disable|remove, name?, command?, args?, env?, enabled?, danger?, tools?}`
 /// Confirm 工具。写后 set_mcp_configs 自动广播 config://changed（前端 MCP 面板刷新，
 /// MCP 客户端 30s TTL 缓存内重建连接）。
 pub(crate) async fn execute_mcp_manage_tool<R: tauri::Runtime>(
@@ -492,7 +543,7 @@ pub(crate) fn validate_skill_name(name: &str) -> Result<(), String> {
 
 const SKILL_CONTENT_LIMIT: usize = 64 * 1024;
 
-/// skill_manage：`{action: install|remove, name, content?}` — install 写
+/// skill：`{action: install|remove, name, content?}` — install 写
 /// {appData}/skills/{name}.md（与 skill 工具同源目录，frontmatter 格式），remove 删除。
 /// Confirm 工具。装完即可被 skill 工具加载；写后广播 skills.files 变更
 /// （设置窗口 Skill 管理页热刷新文件源列表）。
@@ -639,7 +690,7 @@ mod tests {
         }
     }
 
-    /// 白名单里的每一项都必须出现在目录里：agent 只有 `config_get`（无 key）那一次看清单的机会，
+    /// 白名单里的每一项都必须出现在目录里：agent 只有 `config action=get`（无 key）那一次看清单的机会，
     /// 漏一条 = 那个键 agent 永远不知道能写。这比多列一条更糟，因为它不报错。
     #[test]
     fn test_catalog_lists_the_whole_whitelist() {
@@ -679,7 +730,7 @@ mod tests {
         }
     }
 
-    /// L2 写入保护（具身阶段 2 · PR3）：环境感知全族 key 不可经 agent config_set
+    /// L2 写入保护（具身阶段 2 · PR3）：环境感知全族 key 不可经 agent config action=set
     /// 写入——屏幕观察（perception.screen.enabled）只能用户 UI 开启。
     /// 回归锚定：防止未来有人把 "perception." 加进 AGENT_WRITABLE_KEY_PREFIXES。
     #[test]

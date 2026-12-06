@@ -1,4 +1,4 @@
-// src/api/pty.ts — PTY 终端 RPC 封装（镜像 Rust shell_env/pty.rs）
+// src/api/pty.ts — PTY 终端 RPC 封装（镜像 Rust exec_runtime/pty.rs）
 // 职责: TerminalPanel 控制面（spawn/write/resize/kill/list/readFrom）；
 //       数据面输出流走 terminal://output 事件（onTerminalOutput 订阅）
 // 权限: ACL 仅 agent-space / console-room 窗口

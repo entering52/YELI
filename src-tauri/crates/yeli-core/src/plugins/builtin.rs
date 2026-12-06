@@ -1,9 +1,9 @@
 // L3 Agent 核心 — 内置工具提供者（BuiltinProvider）
-// 职责: 把原 tool_loop::dispatch_tool 的内置 match 块（memory/history/delegate/builtin
+// 职责: 把原 tool_loop::dispatch_tool 的内置 match 块（memory/delegate/builtin
 //       原子工具）迁移包装为 ToolProvider，经 ToolRegistry 统一分发（R3.3.1）。
 // 规则: R3.3.1, R8.6.4
 //
-// claims() 覆盖说明：memory（单一回忆入口，recall_tool_definitions 注入源在别处）、history（兼容别名）与
+// claims() 覆盖说明：memory（单一回忆入口，recall_tool_definitions 注入源在别处）与
 // delegate_to_*（前缀动态名，不可静态声明）不在 list_tools() 里，但由内置通道执行。
 
 use std::marker::PhantomData;
@@ -35,25 +35,20 @@ pub async fn execute_builtin_dispatch<R: tauri::Runtime>(
             )
             .await
         }
-        // 兼容别名：不再注入给模型，但旧会话记录 / 模型沿用旧习惯的 history 调用仍能执行
-        "history" => {
-            crate::runtime::agent_loop::execute_anima_history_tool(app, args, &request.session_id)
-                .await
-        }
         n if n.starts_with("delegate_to_") => {
             // 非 Normal 回合拒绝：隐藏回合是「汇报结果」用途，若允许再派发委托会
             // 形成 派发→完成汇报→再派发 的循环；GoalStep 无前端流消费者。
             if !matches!(request.turn_kind, TurnKind::Normal) {
                 return Err(format!(
-                    "工具 '{}' 在步骤/隐藏回合中不可用。请改用 task_create 工具创建子代理任务",
+                    "工具 '{}' 在步骤/隐藏回合中不可用。请改用 task 工具（action=create）创建子代理任务",
                     n
                 ));
             }
             // P0（2026-08-22）：ID 断裂修复 —— 此前本分支自生成 task_id A 发
             // DelegateRequest，前端 delegateTask 再创建前端任务（ID C）→ ProcessManager
-            // 用 C 派发；LLM 持有的 A 与 TaskStatusEvent 的 C 永不一致，task_get 查
-            // 任何一边都「任务不存在」。现在直连 task_create（TodoStore 登记 +
-            // ProcessManager spawn，与 task_create 工具同一条代码路径）：
+            // 用 C 派发；LLM 持有的 A 与 TaskStatusEvent 的 C 永不一致，task action=get 查
+            // 任何一边都「任务不存在」。现在直连 task action=create（TodoStore 登记 +
+            // ProcessManager spawn，与 task action=create 工具同一条代码路径）：
             // ack 的 task_id = TodoStore id = TaskStatusEvent id，全链路可查。
             let v: serde_json::Value =
                 serde_json::from_str(args).map_err(|e| format!("参数解析失败: {e}"))?;
@@ -81,25 +76,26 @@ pub async fn execute_builtin_dispatch<R: tauri::Runtime>(
                 }
             }
             let create_args = serde_json::json!({
+                "action": "create",
                 "title": v["title"].as_str().unwrap_or(&goal),
                 "goal": instructions,
                 "adapter": adapter,
                 "exec": true,
             })
             .to_string();
-            let out = crate::ai_chat::tools::task_tools::execute_task_tool(
+            let out = crate::ai_chat::tools::task_tools::execute_task_action(
                 app,
-                "task_create",
+                "create",
                 &create_args,
                 &request.session_id,
                 &workspace,
             )
             .await?;
             let parsed: serde_json::Value =
-                serde_json::from_str(&out).map_err(|e| format!("task_create 结果解析失败: {e}"))?;
+                serde_json::from_str(&out).map_err(|e| format!("task create 结果解析失败: {e}"))?;
             let task_id = parsed["task_id"]
                 .as_str()
-                .ok_or("task_create 缺少 task_id")?
+                .ok_or("task create 缺少 task_id")?
                 .to_string();
             if parsed["status"].as_str() == Some("failed") {
                 return Err(format!(
@@ -122,7 +118,7 @@ pub async fn execute_builtin_dispatch<R: tauri::Runtime>(
             .map_err(|e| format!("emit DelegateRequest failed: {}", e))?;
             // 异步委托（spec 2026-08-03）：不等待结果，回合立即结束；
             // 完成/失败由 orchestrator TaskStatusEvent 推送
-            //（NotificationDrainer 合成隐藏汇报回合，task_get 可查详情）
+            //（NotificationDrainer 合成隐藏汇报回合，task action=get 可查详情）
             Ok(crate::runtime::agent_loop::delegation_ack_message(&task_id))
         }
         _ if crate::ai_chat::tools::is_builtin_tool(name) => {
@@ -176,7 +172,6 @@ impl<R: tauri::Runtime> ToolProvider<R> for BuiltinProvider<R> {
 
     fn claims(&self, name: &str) -> bool {
         name == "memory"
-            || name == "history"
             || name.starts_with("delegate_to_")
             || crate::ai_chat::tools::is_builtin_tool(name)
     }
@@ -203,7 +198,7 @@ mod tests {
         assert!(p.claims("bash"));
         // 可执行但不可注入（claims 覆盖）
         assert!(p.claims("memory"));
-        assert!(p.claims("history"));
+        assert!(!p.claims("history"), "history 别名已删除，不再认领");
         assert!(p.claims("delegate_to_researcher"));
         // 未知
         assert!(!p.claims("nope"));
@@ -216,7 +211,7 @@ mod tests {
         let tools = p.list_tools();
         assert!(!tools.is_empty());
         assert!(tools.iter().any(|t| t.name == "read"));
-        // 注入集不含 memory/history（由 recall_tool_definitions 单独注入）
+        // 注入集不含 memory（由 recall_tool_definitions 单独注入）
         assert!(!tools.iter().any(|t| t.name == "memory"));
     }
 }

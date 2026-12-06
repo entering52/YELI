@@ -60,7 +60,7 @@ export async function getDelegationTools(): Promise<FunctionToolDef[]> {
 }
 
 // ─── 事件处理（委托状态变更 → persona 层响应）──────────────────
-// 注：委托工具的执行已收口 Rust（builtin.rs delegate_to_* 分支直连 task_create，
+// 注：委托工具的执行已收口 Rust（builtin.rs delegate_to_* 分支直连 task action=create，
 // 统一 TodoStore 登记 + ProcessManager spawn；2026-08-22 P0 ID 断裂修复的一部分）。
 // 前端旧执行路径 executeDelegationTool 已删除——唯一保留的是工具定义注入
 //（getDelegationTools）与状态事件消费（handleDelegationEvent）。

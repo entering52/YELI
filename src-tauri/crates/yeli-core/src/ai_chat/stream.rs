@@ -876,7 +876,7 @@ fn plan_image_offload_with(
     offload
 }
 
-/// read_image 图片标记展开：消息文本含 `[image:sha256:<hex>]` 引用时，把该消息
+/// vision action=read 图片标记展开：消息文本含 `[image:sha256:<hex>]` 引用时，把该消息
 /// 序列化为多模态 content 数组（text 块 + image 块）。base64 在此惰性解析
 /// （对齐 deepseek-harness：引用进历史、字节不落库）。image_block 闭包由
 /// OpenAI / Anthropic 构建器各自提供 wire 格式。无标记 → None（保持纯文本）。
@@ -2125,9 +2125,9 @@ pub async fn run_chat_stream<R: tauri::Runtime>(
 
     if let Some(max_duration) = effective_limits.as_ref().and_then(|tl| tl.max_duration) {
         // L2（G8）：GoalStep `task_wait_exempt=true` —— 不能用整回合 tokio::time::timeout
-        // （task_wait 等子代理可能数分钟，60s/10min 必然误杀）。改为「可暂停计时器」：
+        // （task action=wait 等子代理可能数分钟，60s/10min 必然误杀）。改为「可暂停计时器」：
         // run_chat_stream 注册计时器（不整回合 timeout），tool_loop 在回合边界检查
-        // `is_expired()`，task_wait 工具在执行期间 pause/resume 计时。
+        // `is_expired()`，task action=wait 工具在执行期间 pause/resume 计时。
         let task_wait_exempt = effective_limits
             .as_ref()
             .map(|tl| tl.task_wait_exempt)
@@ -2135,7 +2135,7 @@ pub async fn run_chat_stream<R: tauri::Runtime>(
         if task_wait_exempt {
             let req_id = request.request_id.clone();
             // C1 修复：必须用 register_with_session 建立 session→turn 映射，
-            // 否则 task_tools 的 pause_for_session 查不到映射 → task_wait 豁免整体失效。
+            // 否则 task_tools 的 pause_for_session 查不到映射 → task action=wait 豁免整体失效。
             // M1 修复：register_with_guard —— inner panic 时计时器仍随 guard Drop 注销。
             let session_id = request.session_id.clone();
             let timer = crate::session_loop::types::PausableTimer::new(max_duration);

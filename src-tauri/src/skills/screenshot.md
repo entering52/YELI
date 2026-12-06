@@ -1,4 +1,4 @@
-# 屏幕感知（screenshot + read_image 工作流）
+# 屏幕感知（vision 工具）
 
 ## 何时使用
 
@@ -9,18 +9,17 @@
 
 ## 标准流程
 
-1. 调用 `screenshot` 工具截取主屏（可省略参数，默认保存到应用数据目录）
-2. 调用 `read_image` 工具，`file_path` 传第 1 步返回的路径
-3. 图片会以多模态方式进入本轮上下文，直接描述看到的内容
+1. 调用 `vision` 工具，`action=screenshot` 截取主屏（可省略其它参数，默认保存到应用数据目录）
+2. 截图直接入库并返回 `[image:sha256:…]` 引用，图片以多模态方式进入本轮上下文——**无需再读图**，直接描述看到的内容
 
 ```
-screenshot  →  得到路径 {appData}/screenshots/shot_<时间戳>.png
-read_image  →  { "file_path": "<上述路径>" }  →  获得画面视觉理解
+vision  →  { "action": "screenshot" }  →  得到路径 {appData}/screenshots/shot_<时间戳>.png + 图片引用，即得画面视觉理解
+vision  →  { "action": "read", "file_path": "<已有图片路径>" }  →  读取工作区里已有的图片
 ```
 
 ## 注意事项
 
 - 截图包含用户隐私，仅用于用户当前请求，不要主动外传内容
 - 连续观察画面变化时，两次截图之间应有实际操作间隔
-- read_image 支持 PNG/JPEG/WebP/GIF，单图上限 5MB
-- 需要"对比改动前后"时：改动前截一张 → 执行改动 → 再截一张 → 分别 read_image 对比
+- `action=read` 支持 PNG/JPEG/WebP/GIF，单图上限 5MB
+- 需要"对比改动前后"时：改动前截一张 → 执行改动 → 再截一张 → 对比两张画面

@@ -322,7 +322,7 @@ fn test_is_report_turn_kind_matrix() {
 #[test]
 fn test_filter_builtin_tools_for_turn_matrix() {
     let all = crate::ai_chat::tools::builtin_tool_definitions();
-    assert_eq!(all.len(), 49, "新增或删除工具时同步注入矩阵与工具巡检");
+    assert_eq!(all.len(), 29, "新增或删除工具时同步注入矩阵与工具巡检");
 
     // Normal / GoalStep → 全量注入
     for kind in [TurnKind::Normal, TurnKind::GoalStep] {
@@ -334,34 +334,31 @@ fn test_filter_builtin_tools_for_turn_matrix() {
     for kind in [TurnKind::HiddenReport, TurnKind::GoalCompletionReport] {
         let filtered = filter_builtin_tools_for_turn(all.clone(), &kind);
         let names: Vec<&str> = filtered.iter().map(|t| t.name.as_str()).collect();
-        // Safe 子集中存在于 builtin_tool_definitions 的工具（memory/history 不在其中）
+        // Safe 子集中存在于 builtin_tool_definitions 的工具（memory 不在其中）。
+        // task / config / skill 按名注入，dispatch 侧再按 action 收窄到只读子集
         for safe in [
             "read",
             "grep",
             "glob",
             "websearch",
-            "task_list",
-            "task_get",
-            "task_output",
-            "task_wait",
+            "task",
+            "config",
             "skill",
             "memory_write",
         ] {
             assert!(names.contains(&safe), "{kind:?} 应注入 {safe}: {names:?}");
         }
-        // 写/执行/委托/ask/webfetch/任务写操作/im_send 全部过滤
+        // 写/执行/委托/ask/webfetch/mcp/vision/媒体生成/im_send 全部过滤
         for blocked in [
             "write",
             "edit",
             "bash",
             "webfetch",
             "todo",
-            "plan",
-            "task_create",
-            "task_stop",
-            "task_update",
+            "mcp",
+            "vision",
+            "media_image",
             "ask",
-            "apply_patch",
             "im_send",
         ] {
             assert!(

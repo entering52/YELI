@@ -39,17 +39,19 @@ flowchart LR
 
 前端命令：`PluginList / PluginInstallFromDir / PluginApprove / PluginSetEnabled / PluginUninstall`；事件：`plugin://changed`、`plugin://log`。示例插件见 `plugins/example-echo/`。
 
-## shell_env/ — Shell 执行与 PTY
+## exec_runtime/ — 命令执行运行时与 PTY
 
-`bash`/`shell` 工具与终端面板的后端。
+`bash` / `shell` / `exec_job` 工具与终端面板的后端。三层：`ExecBackend`（Git Bash / PowerShell，**不再有 cmd**）/ `ExecPolicy`（单程序白名单免确认）/ `ExecSessionState`（持久 cwd）；由配置键 `exec.backend` 选择后端并互斥注入工具。
 
 | 文件 | 职责 |
 |------|------|
-| `executor.rs` | 命令执行器（超时/截断/流式输出）|
-| `service.rs` | **`ShellService`**：组合 executor/env_store/background，`run_program` 入口 |
-| `session.rs` | 会话 shell（跨工具调用保持 cwd/env 状态）|
-| `env_store.rs` | 会话环境变量存储（子进程环境块注入，避开 cmd 解析阶段展开问题）|
-| `background.rs` | 后台任务（前台预算超时自动转后台）|
+| `backend.rs` | **`ExecBackend`** trait + `GitBashBackend`（默认）/ `PowerShellBackend`；Git Bash 探测；`resolve_backend_kind` 读 `exec.backend` |
+| `policy.rs` | **`ExecPolicy`**：单程序白名单免确认快路径、「始终允许此命令」落盘校验 |
+| `state.rs` | **`ExecSessionState`**：按会话持久 cwd（不持久环境变量）|
+| `runtime.rs` | **`ExecRuntime`**：组合后端/状态/执行器/后台表，`run` 入口 + `job_*` |
+| `marker.rs` | cwd marker 回收协议 |
+| `executor.rs` | 命令执行器（超时转后台/30KB 头尾截断/GBK 回退解码/密钥环境变量清洗）|
+| `background.rs` | 后台任务（前台预算超时自动转后台；kill 连进程树）|
 | `pty.rs` | **`PtyService`**：PTY 终端会话（spawn/write/resize/kill/list/readFrom；输出流走 `terminal://output` 事件）|
 | `truncate.rs` | 输出截断策略 |
 

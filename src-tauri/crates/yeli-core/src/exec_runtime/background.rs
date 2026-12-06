@@ -1,5 +1,5 @@
-//! Shell 环境 — 后台任务表
-//! 职责: 超时转后台进程的注册/查询/终止（滚动缓冲防内存膨胀）
+//! 命令执行运行时 — 后台任务表
+//! 职责: 超时转后台进程的注册/查询/终止（滚动缓冲防内存膨胀），由 exec_job 工具消费
 //!
 //! 与 orchestrator::ProcessManager 的区别：
 //! ProcessManager 管委托子代理（agent 进程树，有 TaskBriefing 语义）；
@@ -119,7 +119,8 @@ impl BackgroundTasks {
         Some((tail, entry.meta.clone(), total))
     }
 
-    /// 终止后台任务
+    /// 终止后台任务（Windows 上连同子进程树一起杀：Git Bash 的 bash.exe 是启动器，
+    /// 只杀它会留下真正干活的子进程）
     pub async fn kill(&self, task_id: &str) -> Result<(), String> {
         let mut guard = self.inner.lock().await;
         let entry = guard
@@ -127,6 +128,9 @@ impl BackgroundTasks {
             .find(|e| e.meta.task_id == task_id)
             .ok_or_else(|| format!("后台任务不存在: {}", task_id))?;
         if let Some(mut child) = entry.child.take() {
+            if let Some(pid) = child.id() {
+                kill_process_tree(pid).await;
+            }
             let _ = child.kill().await;
         }
         entry.meta.status = BackgroundStatus::Killed;
@@ -156,6 +160,9 @@ impl BackgroundTasks {
         let mut guard = self.inner.lock().await;
         for entry in guard.iter_mut() {
             if let Some(mut child) = entry.child.take() {
+                if let Some(pid) = child.id() {
+                    kill_process_tree(pid).await;
+                }
                 let _ = child.start_kill();
             }
             if entry.meta.status == BackgroundStatus::Running {
@@ -185,6 +192,24 @@ fn evict_if_full(entries: &mut Vec<BackgroundEntry>) {
         entries.remove(pos);
     } else {
         entries.remove(0);
+    }
+}
+
+/// Windows：`taskkill /T /F` 连子进程树一起终止；其它平台无操作（由 `Child::kill` 兜底）。
+/// 尽力而为：失败只留 warn，不阻断终止流程。
+async fn kill_process_tree(pid: u32) {
+    if !cfg!(windows) {
+        return;
+    }
+    let mut cmd = tokio::process::Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    if let Err(e) = cmd.status().await {
+        tracing::warn!("taskkill 进程树终止失败（pid={pid}）: {e}");
     }
 }
 

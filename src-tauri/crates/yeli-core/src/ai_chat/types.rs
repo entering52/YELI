@@ -513,7 +513,7 @@ impl SessionGrants {
 // L3 Agent 核心 — 工具结果缓存（中间件缓存：幂等外部调用结果 TTL 复用）
 // 规则: R3.2.3 限制#34
 // 只缓存 websearch/webfetch（幂等外部数据调用）；read/grep/glob 与写/执行/任务/
-// 记忆（write/edit/bash/apply_patch/task_*/memory_write/ask）等副作用工具禁止入缓存。
+// 记忆（write/edit/bash/task/memory_write/ask）等副作用工具禁止入缓存。
 // 内存态，重启丢失（对齐 McpToolCache）。
 pub struct ToolResultCache {
     cache: StdMutex<HashMap<String, (Instant, String)>>,

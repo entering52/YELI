@@ -267,7 +267,7 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
             rows,
         } => {
             let pty = app
-                .try_state::<crate::shell_env::PtyService>()
+                .try_state::<crate::exec_runtime::PtyService>()
                 .ok_or_else(|| AppError::Internal("终端服务不可用".into()))?;
             let info = pty
                 .spawn(
@@ -283,14 +283,14 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
         }
         FrontendCmd::PtyWrite { id, data } => {
             let pty = app
-                .try_state::<crate::shell_env::PtyService>()
+                .try_state::<crate::exec_runtime::PtyService>()
                 .ok_or_else(|| AppError::Internal("终端服务不可用".into()))?;
             pty.write(&id, &data).await.map_err(AppError::Internal)?;
             Ok(Value::Null)
         }
         FrontendCmd::PtyResize { id, cols, rows } => {
             let pty = app
-                .try_state::<crate::shell_env::PtyService>()
+                .try_state::<crate::exec_runtime::PtyService>()
                 .ok_or_else(|| AppError::Internal("终端服务不可用".into()))?;
             pty.resize(&id, cols.max(2), rows.max(1))
                 .await
@@ -299,7 +299,7 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
         }
         FrontendCmd::PtyKill { id } => {
             let pty = app
-                .try_state::<crate::shell_env::PtyService>()
+                .try_state::<crate::exec_runtime::PtyService>()
                 .ok_or_else(|| AppError::Internal("终端服务不可用".into()))?;
             pty.kill(&id).await.map_err(AppError::Internal)?;
             pty.evict_exited().await;
@@ -307,14 +307,14 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
         }
         FrontendCmd::PtyList => {
             let pty = app
-                .try_state::<crate::shell_env::PtyService>()
+                .try_state::<crate::exec_runtime::PtyService>()
                 .ok_or_else(|| AppError::Internal("终端服务不可用".into()))?;
             let list = pty.list().await;
             Ok(serde_json::to_value(list).unwrap_or(Value::Null))
         }
         FrontendCmd::PtyReadFrom { id, cursor } => {
             let pty = app
-                .try_state::<crate::shell_env::PtyService>()
+                .try_state::<crate::exec_runtime::PtyService>()
                 .ok_or_else(|| AppError::Internal("终端服务不可用".into()))?;
             let (base, data) = pty
                 .read_from(&id, cursor)

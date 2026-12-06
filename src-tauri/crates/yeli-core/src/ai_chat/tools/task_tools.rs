@@ -1,4 +1,4 @@
-// L3 Agent 核心 — 任务管理原子工具
+// L3 Agent 核心 — 任务管理原子工具（单一 `task` 工具，action 区分操作）
 // 职责: 基于 TodoStore 的 harness 任务模型（可选子代理执行）
 // 规则: R3.4.1 限制#62, R2.7.1 限制#15, R3.3.4 限制#34
 use std::path::PathBuf;
@@ -7,8 +7,65 @@ use std::time::{Duration, Instant};
 use tauri::Manager;
 
 use super::todo::{format_todo_list, TodoItem, TodoStore};
+use crate::ai_chat::types::{DangerLevel, ToolDefinition, TurnKind};
 use crate::orchestrator::process_manager::ProcessManager;
 use crate::orchestrator::worker::{DelegationResult, DelegationStatus, TaskBriefing};
+
+/// TOOL_CATALOG 登记项（定义放本文件：mod.rs 受文件行数棘轮约束只许变小）。
+/// 原 8 个 `task_*` 工具合并为单一 `task`：目录等级取最严的 Confirm 作兜底，
+/// 实际等级由 `effective_danger_level` 按 `action` 细分（list/get/output/wait/view → Safe）；
+/// 合并后不再整体并行 / 汇报放行（同一工具名下混有写操作，无法按名静态判定）。
+pub(super) const META: super::ToolMeta = super::ToolMeta {
+    name: "task",
+    danger: DangerLevel::Confirm,
+    concurrent: false,
+    // 汇报回合按名放行，dispatch 再按 action 收窄到只读子集（见 `tools::report_safe_actions`）
+    report_safe: true,
+    minimal: false,
+    builtin: true,
+    // wait 最长 240s 自管等待（调度器不包裹）；其余 action 内部均为秒级
+    timeout_secs: super::TOOL_TIMEOUT_SELF_MANAGED,
+    retry_on_timeout: false,
+    irreversible: false,
+};
+
+/// 全部 action（schema 枚举、错误提示与危险分级单测共用这一份清单）。
+pub(crate) const TASK_ACTIONS: &[&str] = &[
+    "create", "list", "get", "output", "update", "stop", "wait", "view",
+];
+
+/// 模型看见的 schema（builtin_tool_definitions 引用）。
+pub fn tool_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: "task".into(),
+        description: "任务管理（子代理委托任务与 todo 待办、计划步骤共用同一任务清单），用 action 选择操作：\
+create 创建并可选执行一个任务（子代理）并返回 task_id——title 必填，exec=true（默认）立即启动子代理执行并标记 in_progress，exec=false 仅登记为 pending 待办；\
+list 列出全部任务（计划步骤 + todo 待办 + 委托任务统一展示）——输出首行「汇总」统计未完成数量，判断是否还有剩余任务以汇总行为准，[x] 条目是已完成的历史记录，可选 status 过滤；\
+get 查询单个任务的状态与输出（需 task_id）；\
+output 获取任务执行输出（完成时取回最终结果；运行中读取与 Agent 空间同源的最近文本和工具进度，需 task_id）；\
+update 更新任务标题或状态（status: pending/in_progress/completed/failed/cancelled，需 task_id）；\
+stop 停止任务并标记为取消（绑定子代理时一并取消其进程，需 task_id）；\
+wait 等待一个或多个任务完成（需 task_ids，mode=any/all，timeout_secs 默认 30 秒、上限 240 秒，超时返回部分结果）；\
+view 用户要求查看具体执行时，直接调出指定任务的原生 Agent 界面（需 task_id，默认 view=native，不让用户先去 Agent 空间找标签；仅明确要求看日志时用 view=live；不支持同会话实时附着时如实说明，绝不另起任务冒充；不重新派发任务；收到打开回执才能说已打开；只问进度用 get）。\
+task_id 支持 list 输出中的完整 id 或 8 位短 id（≥4 位前缀即有效）".into(),
+        input_schema: serde_json::json!({"type":"object","properties":{
+            "action":{"type":"string","enum":TASK_ACTIONS,"description":"操作类型"},
+            "task_id":{"type":"string","description":"get/output/update/stop/view 的目标：完整任务 id 或 list 输出的 8 位短 id"},
+            "task_ids":{"type":"array","items":{"type":"string"},"description":"wait 的目标任务列表"},
+            "title":{"type":"string","description":"create 必填；update 时为新标题"},
+            "goal":{"type":"string","description":"create：交给子代理的目标描述"},
+            "adapter":{"type":"string","description":"create：执行器名称；只选择本回合检测为可用的本机 CLI，不依据历史记录猜测安装状态"},
+            "workspace":{"type":"string","description":"create：子代理工作目录（缺省为当前工作区）"},
+            "timeout_secs":{"type":"number","description":"create：子代理超时（默认 300）；wait：等待上限（默认 30，钳制 1-240）"},
+            "exec":{"type":"boolean","description":"create：是否立即启动子代理（默认 true）"},
+            "status":{"type":"string","enum":super::todo::todo_status_enum(),"description":"list：按状态过滤；update：新状态"},
+            "mode":{"type":"string","enum":["any","all"],"description":"wait：任一完成即返回 / 全部完成才返回（默认 all）"},
+            "view":{"type":"string","enum":["live","native"],"default":"native","description":"view：打开原生界面或实时日志"}
+        },"required":["action"]}),
+        output_schema: None,
+        danger_level: DangerLevel::Confirm,
+    }
+}
 
 /// 解析工具参数 JSON
 fn parse_args(args: &str) -> Result<serde_json::Value, String> {
@@ -20,7 +77,7 @@ use progress::recent_progress;
 pub(crate) use progress::{annotate_available_agents, available_agents};
 
 /// 统一 id 匹配谓词（2026-08-22）：完整 id 精确匹配 → ≥4 位短 id 前缀匹配。
-/// format_todo_list 展示 8 位短 id，模型回传短 id 时 task_get 等工具应能命中
+/// format_todo_list 展示 8 位短 id，模型回传短 id 时 task action=get 等工具应能命中
 ///（旧实现仅精确匹配，短 id 一律「任务不存在」）。1~3 位不做前缀匹配——
 /// 撞 uuid hex 前缀会误中随机条目。
 fn id_matches(t: &TodoItem, id: &str) -> bool {
@@ -28,8 +85,8 @@ fn id_matches(t: &TodoItem, id: &str) -> bool {
     t.id == id || (id.len() >= 4 && t.id.starts_with(id))
 }
 
-/// 统一查找（todos + steps 双数组）：task_get/task_output/task_stop/task_update/
-/// task_wait 共用。计划步骤与待办同体系——旧实现部分工具只查 todos，plan 步骤查不到。
+/// 统一查找（todos + steps 双数组）：task action=get/output/stop/update/
+/// task action=wait 共用。计划步骤与待办同体系——旧实现部分工具只查 todos，plan 步骤查不到。
 pub(super) fn find_item<'a>(s: &'a super::todo::TodoState, id: &str) -> Option<&'a TodoItem> {
     s.todos
         .iter()
@@ -89,7 +146,7 @@ pub(crate) fn summarize_result(r: &DelegationResult) -> String {
     out
 }
 
-/// 惰性取回（task_output/task_get 共用）：子代理已结束（不在活跃列表）时
+/// 惰性取回（task action=output/get 共用）：子代理已结束（不在活跃列表）时
 /// `collect_result(2s)` 取回结果并回填 TodoItem.output（status 仍 in_progress 则按
 /// DelegationStatus 映射终态：Success→completed / Failure|Timeout→failed / Cancelled→cancelled）。
 /// 返回回填后的输出文本；子代理仍活跃 / 结果暂不可用返回 None。
@@ -128,17 +185,17 @@ async fn try_backfill_output<R: tauri::Runtime>(
     }
 }
 
-/// task_wait 超时钳制：默认 30s，钳制 [1, 240]。
-/// 2026-08-24 上限 60 → 240：task_wait 为串行工具（concurrent=false），不受滑动窗口组
+/// task action=wait 超时钳制：默认 30s，钳制 [1, 240]。
+/// 2026-08-24 上限 60 → 240：task action=wait 为串行工具（concurrent=false），不受滑动窗口组
 /// 120s 硬超时约束；GoalStep 回合 task_wait_exempt 已暂停 max_duration 计时。此前上限
-/// 60s 迫使模型对长委托任务反复「task_wait 超时 → 反馈轮（完整 LLM 调用）→ 再
-/// task_wait」，每轮白付一次 LLM 往返（数秒到数十秒），子代理委托整体耗时被拉长
+/// 60s 迫使模型对长委托任务反复「task action=wait 超时 → 反馈轮（完整 LLM 调用）→ 再
+/// task action=wait」，每轮白付一次 LLM 往返（数秒到数十秒），子代理委托整体耗时被拉长
 /// 数倍——单次等待拉长后 LLM 往返次数成倍减少。
 fn clamp_timeout_secs(raw: Option<u64>) -> u64 {
     raw.unwrap_or(30).clamp(1, 240)
 }
 
-/// task_wait 单任务等待结果（中间态，汇总后给 LLM）
+/// task action=wait 单任务等待结果（中间态，汇总后给 LLM）
 struct WaitResult {
     id: String,
     status: String,
@@ -146,7 +203,7 @@ struct WaitResult {
     missing: bool,
 }
 
-/// task_wait 单任务当前状态：返回 (status, output, terminal)。
+/// task action=wait 单任务当前状态：返回 (status, output, terminal)。
 /// terminal = 无需再等待（无 exec 立即终态；有 exec 且已不在活跃列表 = 已结束）。
 /// 有 exec 且已结束 → 惰性回填 output（复用 try_backfill_output，不重复实现 collect_result）。
 async fn wait_task_state<R: tauri::Runtime>(
@@ -186,7 +243,7 @@ async fn wait_task_state<R: tauri::Runtime>(
     (status, out, true)
 }
 
-/// task_wait 汇总输出：逐任务 task_id: status + output（LLM 可读）；超时前缀提示
+/// task action=wait 汇总输出：逐任务 task_id: status + output（LLM 可读）；超时前缀提示
 fn format_wait_results(results: &[WaitResult], timed_out: bool) -> String {
     let mut out = String::new();
     if timed_out {
@@ -205,19 +262,43 @@ fn format_wait_results(results: &[WaitResult], timed_out: bool) -> String {
     out
 }
 
-/// 任务工具入口（dispatch_tool 经 execute_builtin_tool 路由）。
-/// 全部操作 TodoStore；task_create/task_stop/task_output 可选联动 ProcessManager。
-pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
+/// `task` 工具入口（dispatch_tool 经 execute_builtin_tool 路由）：按 `action` 分流。
+/// `view` 走 Agent 空间窗口联动（仅用户对话回合），其余 action 操作 TodoStore，
+/// create/stop/output 可选联动 ProcessManager。
+pub(crate) async fn execute_task<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
-    name: &str,
+    args: &str,
+    session_id: &str,
+    workspace: &str,
+    turn_kind: &TurnKind,
+) -> Result<String, String> {
+    let v = parse_args(args)?;
+    let action = v["action"].as_str().map(str::trim).unwrap_or_default();
+    match action {
+        "view" => super::task_view::execute(app, args, turn_kind).await,
+        a if TASK_ACTIONS.contains(&a) => {
+            execute_task_action(app, a, args, session_id, workspace).await
+        }
+        "" => Err(format!("缺少 action 参数（{}）", TASK_ACTIONS.join("/"))),
+        other => Err(format!(
+            "未知 action: {other}（允许 {}）",
+            TASK_ACTIONS.join("/")
+        )),
+    }
+}
+
+/// 非 view 的任务操作。全部操作 TodoStore；create/stop/output 可选联动 ProcessManager。
+pub(crate) async fn execute_task_action<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    action: &str,
     args: &str,
     session_id: &str,
     workspace: &str,
 ) -> Result<String, String> {
     let v = parse_args(args)?;
-    match name {
-        // ── task_create: 建 TodoItem（exec=true 时 spawn 子代理并绑 exec_task_id）──
-        "task_create" => {
+    match action {
+        // ── task action=create: 建 TodoItem（exec=true 时 spawn 子代理并绑 exec_task_id）──
+        "create" => {
             let title = v["title"].as_str().ok_or("缺少 title 参数")?.to_string();
             let goal = v["goal"].as_str().map(String::from);
             let exec = v["exec"].as_bool().unwrap_or(true);
@@ -253,7 +334,7 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                         exec_task_id: exec.then(|| id.clone()),
                         output: None,
                         // 跟随提醒模块新增字段（todo.rs TodoItem）的机械补齐：
-                        // task_create 无提醒入参，新建即未武装提醒。
+                        // task action=create 无提醒入参，新建即未武装提醒。
                         remind_at: None,
                         reminded_at: None,
                     });
@@ -305,8 +386,8 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                 Ok(serde_json::json!({"task_id": id, "status": "pending"}).to_string())
             }
         }
-        // ── task_list: 复用 format_todo_list 语义（含 plan + todos），可选 status 过滤 ──
-        "task_list" => {
+        // ── task action=list: 复用 format_todo_list 语义（含 plan + todos），可选 status 过滤 ──
+        "list" => {
             let store = app.state::<TodoStore>();
             let mut snap = store.snapshot().await;
             if let Some(status) = v["status"].as_str() {
@@ -315,23 +396,30 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
             }
             Ok(format_todo_list(&snap))
         }
-        // ── task_get: 查单任务；有 exec_task_id 且子代理已结束 → 先惰性回填 output ──
+        // ── task action=get: 查单任务；有 exec_task_id 且子代理已结束 → 先惰性回填 output ──
         // 2026-08-22：查找范围扩展 todos + steps（plan 步骤同样可查）+ 短 id 前缀匹配
-        "task_get" => {
+        "get" => {
             let id = v["task_id"].as_str().ok_or("缺少 task_id 参数")?;
             let store = app.state::<TodoStore>();
             {
                 let snap = store.snapshot().await;
                 let item = find_item(&snap, id).ok_or_else(|| {
-                    format!("任务不存在: {}（可先调用 task_list 查看任务 id）", id)
+                    format!(
+                        "任务不存在: {}（可先调用 task action=list 查看任务 id）",
+                        id
+                    )
                 })?;
                 if let Some(exec_id) = item.exec_task_id.clone() {
                     let _ = try_backfill_output(app, &store, id, &exec_id).await;
                 }
             }
             let snap = store.snapshot().await;
-            let item = find_item(&snap, id)
-                .ok_or_else(|| format!("任务不存在: {}（可先调用 task_list 查看任务 id）", id))?;
+            let item = find_item(&snap, id).ok_or_else(|| {
+                format!(
+                    "任务不存在: {}（可先调用 task action=list 查看任务 id）",
+                    id
+                )
+            })?;
             let mut output = item.output.clone().unwrap_or_default();
             if item.status == "in_progress" {
                 if let Some(exec_id) = &item.exec_task_id {
@@ -343,13 +431,17 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                 item.title, item.status, output
             ))
         }
-        // ── task_output: 惰性取回执行输出（完成则回填最终结果）──
-        "task_output" => {
+        // ── task action=output: 惰性取回执行输出（完成则回填最终结果）──
+        "output" => {
             let id = v["task_id"].as_str().ok_or("缺少 task_id 参数")?;
             let store = app.state::<TodoStore>();
             let snap = store.snapshot().await;
-            let item = find_item(&snap, id)
-                .ok_or_else(|| format!("任务不存在: {}（可先调用 task_list 查看任务 id）", id))?;
+            let item = find_item(&snap, id).ok_or_else(|| {
+                format!(
+                    "任务不存在: {}（可先调用 task action=list 查看任务 id）",
+                    id
+                )
+            })?;
             let (exec_id, last_output) = (item.exec_task_id.clone(), item.output.clone());
             drop(snap);
             let Some(exec_id) = exec_id else {
@@ -393,13 +485,17 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                 )),
             }
         }
-        // ── task_stop: 有 exec_task_id → cancel 子代理；TodoItem 标 cancelled ──
-        "task_stop" => {
+        // ── task action=stop: 有 exec_task_id → cancel 子代理；TodoItem 标 cancelled ──
+        "stop" => {
             let id = v["task_id"].as_str().ok_or("缺少 task_id 参数")?;
             let store = app.state::<TodoStore>();
             let snap = store.snapshot().await;
-            let item = find_item(&snap, id)
-                .ok_or_else(|| format!("任务不存在: {}（可先调用 task_list 查看任务 id）", id))?;
+            let item = find_item(&snap, id).ok_or_else(|| {
+                format!(
+                    "任务不存在: {}（可先调用 task action=list 查看任务 id）",
+                    id
+                )
+            })?;
             let exec_id = item.exec_task_id.clone();
             drop(snap);
             let msg = if let Some(exec_id) = exec_id {
@@ -426,10 +522,10 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                 .await;
             Ok(msg)
         }
-        // ── task_update: 更新 title/status（status 白名单校验）──
-        // P0-1 ①：查找范围扩展 todos + steps——GoalStep 回合内 agent 用 task_update 把
+        // ── task action=update: 更新 title/status（status 白名单校验）──
+        // P0-1 ①：查找范围扩展 todos + steps——GoalStep 回合内 agent 用 task action=update 把
         // 当前计划步骤标记 completed/failed，引擎回合结束据此判定步骤成败（反向信号通道）。
-        "task_update" => {
+        "update" => {
             let id = v["task_id"].as_str().ok_or("缺少 task_id 参数")?;
             let title = v["title"].as_str();
             let status = v["status"].as_str();
@@ -442,7 +538,7 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                 let snap = store.snapshot().await;
                 if find_item(&snap, id).is_none() {
                     return Err(format!(
-                        "任务不存在: {}（可先调用 task_list 查看任务 id）",
+                        "任务不存在: {}（可先调用 task action=list 查看任务 id）",
                         id
                     ));
                 }
@@ -470,8 +566,8 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                 .await;
             Ok(format!("任务已更新: {}", id))
         }
-        // ── task_wait: 等待一个或多个任务完成（mode=any 任一完成返 / mode=all 全部完成返）──
-        "task_wait" => {
+        // ── task action=wait: 等待一个或多个任务完成（mode=any 任一完成返 / mode=all 全部完成返）──
+        "wait" => {
             let task_ids: Vec<String> = v["task_ids"]
                 .as_array()
                 .ok_or("缺少 task_ids 参数")?
@@ -492,7 +588,7 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
             let timeout_secs = clamp_timeout_secs(v["timeout_secs"].as_u64());
 
             let store = app.state::<TodoStore>();
-            // L2（G8）：GoalStep `task_wait_exempt` —— task_wait 等待子代理的时间不计入
+            // L2（G8）：GoalStep `task_wait_exempt` —— task action=wait 等待子代理的时间不计入
             // max_duration。pause_for_session 暂停当前 session 的回合计时器（多会话并发架构）。
             let registry = app.try_state::<crate::session_loop::types::TurnTimerRegistry>();
             if let Some(reg) = &registry {
@@ -557,14 +653,18 @@ pub(crate) async fn execute_task_tool<R: tauri::Runtime>(
                     if let Some(reg) = &registry {
                         reg.resume_for_session(session_id);
                     }
-                    return Err("task_wait 被中止：回合已取消（用户抢占或显式取消）".to_string());
+                    return Err(
+                        "task action=wait 被中止：回合已取消（用户抢占或显式取消）".to_string()
+                    );
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         }
-        _ => Err(format!("未知任务工具: {}", name)),
+        _ => Err(format!("未知任务操作: {}", action)),
     }
 }
 
+#[cfg(test)]
+mod action_tests;
 #[cfg(test)]
 mod tests;

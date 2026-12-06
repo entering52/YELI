@@ -173,7 +173,7 @@ const DISPOSALS = [
   //   三条**不能**登记、已改成留痕的站点不在这里：snapshot 的"剪到空后删条目文件"与 thread_store 的
   //   "线程级联删除 rollout 段/压缩副本" ⇒ 那些位置调用方随后就按"已删除"往下走（`crate::fs_discard::remove_file_logged`）。
   { file: 'src-tauri/crates/yeli-core/src/ai_chat/tools/image_store.rs', fam: 'fs-remove', kind: 'OTHER', n: 1, why: 'rename 失败分支里清自己的 tmp；该分支随后按"并发写者已落盘"或真错误返回，tmp 残留只是多一个文件' },
-  { file: 'src-tauri/crates/yeli-core/src/ai_chat/tools/mcp_doc.rs', fam: 'fs-remove', kind: 'OTHER', n: 4, why: '第二百二十五批新增：四条 mcp_doc 拉取通道测试的收尾（批 26x 补了"空白名单必须明说没有已注入工具"那条），删各用例自己在 temp_dir 造的 mock MCP server 脚本，残留只是 %TEMP% 多一个文件，不进产物' },
+  { file: 'src-tauri/crates/yeli-core/src/ai_chat/tools/mcp_tool.rs', fam: 'fs-remove', kind: 'OTHER', n: 4, why: '第二百二十五批新增：四条 mcp action=doc 拉取通道测试的收尾（批 26x 补了"空白名单必须明说没有已注入工具"那条），删各用例自己在 temp_dir 造的 mock MCP server 脚本，残留只是 %TEMP% 多一个文件，不进产物' },
   { file: 'src-tauri/crates/yeli-core/src/ai_chat/tools/tool_sweep.rs', fam: 'fs-remove', kind: 'OTHER', n: 1, why: '整文件是测试夹具模块（父侧按 cfg(test) 声明），删的是本次造的临时目录' },
   // 批 303 补登记：CUA 批（§7.296–§7.302）给 desktop_task.rs 的 e2e 用例加的收尾，收口批漏了这一行 ⇒
   // test:db 在 HEAD 上就是红的（本批开工前实测 rust-silent-write 6 pass / 1 fail）。同类：cfg(test) 模块里

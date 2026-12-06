@@ -53,30 +53,14 @@ fn path_fields(tool: &str, args: &str) -> Vec<String> {
     };
     match tool {
         // 单一 `path` 参数族
-        "read" | "write" | "edit" | "delete_file" | "list_files" | "glob" | "grep"
-        | "screenshot" => str_field("path").into_iter().collect(),
-        // read_image 的参数名是 `file_path`（不是 `path`）——照抄现有实现，勿"统一"
-        "read_image" => str_field("file_path").into_iter().collect(),
-        // 批量复制/移动：items[].source ∪ items[].target
-        "copy_files" => v
-            .get("items")
-            .and_then(|x| x.as_array())
-            .map(|a| {
-                a.iter()
-                    .flat_map(|it| [it.get("source"), it.get("target")])
-                    .filter_map(|x| x.and_then(|s| s.as_str()))
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default(),
-        // apply_patch：路径藏在 diff 正文里（`--- a/x` / `+++ b/x` / rename）
-        "apply_patch" => v
-            .get("patch")
-            .and_then(|x| x.as_str())
-            .map(crate::ai_chat::tools::fs_tools::patch_paths)
-            .unwrap_or_default(),
+        "read" | "write" | "edit" | "glob" | "grep" => str_field("path").into_iter().collect(),
+        // vision 按 action 取不同参数名：read 是 `file_path`，screenshot 是 `path`
+        // （参数名沿用合并前的 读图 / 截屏 约定，勿"统一"）
+        "vision" => match str_field("action").as_deref() {
+            Some("read") => str_field("file_path").into_iter().collect(),
+            Some("screenshot") => str_field("path").into_iter().collect(),
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
     }
 }
@@ -158,12 +142,10 @@ mod tests {
                 "edit",
                 r#"{"path":"a.txt","old_string":"a","new_string":"b"}"#,
             ),
-            ("delete_file", r#"{"path":"a.txt"}"#),
-            ("list_files", r#"{"path":"."}"#),
             ("glob", r#"{"pattern":"**/*.rs","path":"src"}"#),
             ("grep", r#"{"pattern":"fn ","path":"src"}"#),
-            ("screenshot", r#"{"path":"shot.png"}"#),
-            ("read_image", r#"{"file_path":"a.png"}"#),
+            ("vision", r#"{"action":"screenshot","path":"shot.png"}"#),
+            ("vision", r#"{"action":"read","file_path":"a.png"}"#),
         ];
         for (tool, args) in cases {
             assert!(!path_fields(tool, args).is_empty(), "{tool} 应提取出路径");
@@ -172,7 +154,7 @@ mod tests {
         for (tool, args) in [
             ("webfetch", r#"{"url":"https://example.com/a"}"#),
             ("websearch", r#"{"query":"C:\\Users\\x"}"#),
-            ("task_get", r#"{"task_id":"t-1"}"#),
+            ("task", r#"{"action":"get","task_id":"t-1"}"#),
             ("bash", r#"{"command":"cat C:\\x"}"#),
             ("shell", r#"{"command":"cat /etc/passwd"}"#),
             ("memory_write", r#"{"content":"C:\\x"}"#),
@@ -186,6 +168,10 @@ mod tests {
         assert!(path_fields("read", "not json").is_empty());
         assert!(path_fields("read", r#"{"other":1}"#).is_empty());
         assert!(path_fields("read", r#"{"path":"  "}"#).is_empty());
+        // vision：未知/缺省 action 不提取；参数名与 action 不匹配也不提取
+        assert!(path_fields("vision", r#"{"file_path":"a.png"}"#).is_empty());
+        assert!(path_fields("vision", r#"{"action":"zoom","path":"a.png"}"#).is_empty());
+        assert!(path_fields("vision", r#"{"action":"read","path":"a.png"}"#).is_empty());
         let _ = w;
     }
 
@@ -232,43 +218,6 @@ mod tests {
         // `..` 逃逸必须判越界（否则 gate 与执行器判据不一致）
         let esc = out_of_workspace(&w, appdir.path(), "read", &args("../../escape.txt"));
         assert_eq!(esc.len(), 1, "`..` 逃逸应判越界");
-    }
-
-    /// `copy_files` 的 source ∪ target 都要判；同一路径去重。
-    #[test]
-    fn test_copy_files_both_ends() {
-        let wsdir = ws();
-        let appdir = ws();
-        let w = wsdir.path().to_string_lossy().to_string();
-        let out = appdir.path().parent().unwrap().join("out.txt");
-        let args = serde_json::json!({
-            "items": [
-                { "source": "in.txt", "target": out.to_string_lossy() },
-                { "source": "in2.txt", "target": out.to_string_lossy() },
-            ]
-        })
-        .to_string();
-        let oo = out_of_workspace(&w, appdir.path(), "copy_files", &args);
-        assert_eq!(oo.len(), 1, "两条 target 同路径应去重为 1");
-    }
-
-    /// apply_patch 的路径从 diff 正文提取（新增/删除/重命名三条路径来源）。
-    #[test]
-    fn test_apply_patch_paths_from_diff() {
-        let wsdir = ws();
-        let appdir = ws();
-        let w = wsdir.path().to_string_lossy().to_string();
-        let outside = appdir.path().parent().unwrap().join("evil.txt");
-        let patch = format!(
-            "--- /dev/null\n+++ {}\n@@ -0,0 +1,1 @@\n+hi\n",
-            outside.to_string_lossy()
-        );
-        let args = serde_json::json!({ "patch": patch }).to_string();
-        let oo = out_of_workspace(&w, appdir.path(), "apply_patch", &args);
-        assert_eq!(oo.len(), 1, "diff 里的区外新增路径应被提取");
-        // 非法补丁 → 提取为空（不阻断：执行器仍会硬拒）
-        let bad = serde_json::json!({ "patch": "not a patch" }).to_string();
-        assert!(out_of_workspace(&w, appdir.path(), "apply_patch", &bad).is_empty());
     }
 
     /// PathGrant 只放宽不收紧：空 grant = 全部拒绝；授予后可访问精确路径与其子树；

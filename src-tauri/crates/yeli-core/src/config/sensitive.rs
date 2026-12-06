@@ -5,7 +5,7 @@ use serde_json::Value;
 
 // --- Sensitive keys (R3: 密钥只在 Rust 内存) ---
 
-/// Keys that MUST NOT be returned to the frontend via `config_get`.
+/// Keys that MUST NOT be returned to the frontend via `config action=get`.
 /// Each entry is a prefix match — any key starting with one of these is blocked.
 pub const SENSITIVE_KEY_PREFIXES: &[&str] = &[
     "providers.list", // contains api_key in ProviderConfig array
@@ -14,8 +14,8 @@ pub const SENSITIVE_KEY_PREFIXES: &[&str] = &[
     "im.qq",     // QQ bot credentials
     "im.wechat", // WeChat bot credentials
     // C2 修复：MCP env 中含 API token 等凭据——get_mcp_configs 的掩码只保护
-    // mcp_manage list 展示层，config_get 直读存储 JSON 必须同样拦截。
-    // agent 需读 MCP 清单时走 mcp_manage list（掩码版本）。
+    // mcp action=list 展示层，config action=get 直读存储 JSON 必须同样拦截。
+    // agent 需读 MCP 清单时走 mcp action=list（掩码版本）。
     "mcp.configs",
 ];
 

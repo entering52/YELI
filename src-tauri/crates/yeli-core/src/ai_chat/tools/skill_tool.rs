@@ -38,7 +38,7 @@ pub const SKILL_DIRS_KEY: &str = "skills.dirs";
 pub const SKILLS_LIST_KEY: &str = "skills.list";
 
 /// 技能文件变更广播 key（`config://changed` payload 的 `key` 字段）。
-/// config_tool 的 skill_manage 安装技能文件后发它，前端据此热重载文件源列表——
+/// config_tool 的 skill 安装技能文件后发它，前端据此热重载文件源列表——
 /// 两侧漂移同样会**静默失联**（列表不刷新且无报错），故一并收进本真相源。
 pub const SKILLS_FILES_KEY: &str = "skills.files";
 
@@ -331,6 +331,39 @@ fn aggregate_skills(app_data: &Path, extra_dirs: &[PathBuf]) -> Vec<SkillEntry> 
     skills
 }
 
+/// TOOL_CATALOG 登记项（`skill` + `skill` 合并为单一 `skill`）。目录等级取最严的 Confirm；
+/// 实际等级由 `effective_danger_level` 按 action 细分（list / load → Safe；install / remove → Confirm）。
+pub(super) const META: super::ToolMeta = super::ToolMeta {
+    name: "skill",
+    danger: crate::ai_chat::types::DangerLevel::Confirm,
+    concurrent: false,
+    // 汇报回合按名放行，dispatch 再按 action 收窄到只读子集（见 `tools::report_safe_actions`）
+    report_safe: true,
+    minimal: false,
+    builtin: true,
+    timeout_secs: super::TOOL_TIMEOUT_SLOW_SECS,
+    retry_on_timeout: false,
+    irreversible: false,
+};
+
+/// `skill` 的全部 action（schema 枚举、错误提示与危险分级单测共用）。
+pub(crate) const SKILL_ACTIONS: &[&str] = &["list", "load", "install", "remove"];
+
+/// 模型看见的 schema（builtin_tool_definitions 引用）。
+pub fn tool_definition() -> crate::ai_chat::types::ToolDefinition {
+    crate::ai_chat::types::ToolDefinition {
+        name: "skill".into(),
+        description: "技能库，用 action 选择：list 列出可用技能；load 按 name 加载某个技能的完整内容进上下文；install 安装或覆盖更新技能文件（{应用数据}/skills/<name>.md，装完即可 load），需要 name（仅字母/数字/_/-）+ content（SKILL.md 全文：frontmatter 元数据 + 正文，frontmatter 建议含 name/description/trigger）；remove 按 name 删除已安装的技能。技能是你自我扩展能力的方式——把反复使用的工作方法沉淀为技能".into(),
+        input_schema: serde_json::json!({"type":"object","properties":{
+            "action":{"type":"string","enum":SKILL_ACTIONS},
+            "name":{"type":"string","description":"load/install/remove 的技能名"},
+            "content":{"type":"string","description":"install 时的 SKILL.md 完整内容"}
+        },"required":["action"]}),
+        output_schema: None,
+        danger_level: crate::ai_chat::types::DangerLevel::Confirm,
+    }
+}
+
 /// 技能工具核心逻辑（额外目录显式注入——测试传空列表保证封闭性，不依赖真实
 /// ~/.agents 或 ConfigStore）。
 fn execute_skill_core(
@@ -350,21 +383,40 @@ fn execute_skill_core(
     }
 }
 
-/// 技能工具入口：`{name?: string}` — 有 name 取单技能完整内容，无 name 列出全部。
+/// `skill` 工具入口：按 `action` 分流——`list` 列出全部、`load` 取单技能完整内容（只读，无写路径，
+/// 目录即边界）；`install` / `remove` 写 `{appData}/skills/`（实现在 `config_tool`，走确认门）。
 /// 技能源（优先级从高到低）：
 /// - `{appData}/skills/`（用户技能，扁平 *.md + <name>/SKILL.md 布局）
 /// - 已加载插件的 skill 目录（manifest.skills 声明 + skill:install 已授权）
 /// - ~/.agents/skills/（agentskills.io 惯例，npx skills add -g 安装位置）
 /// - 用户自定义目录（skills.dirs 配置）。
-///
-/// 只读，无写路径，无需路径门禁（目录即边界）。
 pub(crate) async fn execute_skill_tool<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     args: &str,
     app_data: &Path,
 ) -> Result<String, String> {
-    let extra_dirs = collect_extra_skill_dirs(app);
-    execute_skill_core(args, app_data, &extra_dirs)
+    let v: serde_json::Value =
+        serde_json::from_str(args).map_err(|e| format!("参数解析失败: {}", e))?;
+    match v["action"].as_str().map(str::trim).unwrap_or_default() {
+        "list" => execute_skill_core("{}", app_data, &collect_extra_skill_dirs(app)),
+        "load" => {
+            let name = v["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .ok_or("load 需要 name 参数（action=list 可查看可用技能）")?;
+            let core_args = serde_json::json!({ "name": name }).to_string();
+            execute_skill_core(&core_args, app_data, &collect_extra_skill_dirs(app))
+        }
+        "install" | "remove" => {
+            super::config_tool::execute_skill_manage_tool(app, args, app_data).await
+        }
+        "" => Err(format!("缺少 action 参数（{}）", SKILL_ACTIONS.join("/"))),
+        other => Err(format!(
+            "未知 action: {other}（允许 {}）",
+            SKILL_ACTIONS.join("/")
+        )),
+    }
 }
 
 // ─── 跨 IPC：设置页技能列表 ──────────────────────────────────

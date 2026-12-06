@@ -109,7 +109,7 @@ watch(() => currentEditAi.value?.baseUrl, () => {
 
 const loadAiProviders = async () => {
   // ponytail: use getProviders() which calls config_get_providers (strips apiKey),
-  // not config_get which blocks "providers.list" via SENSITIVE_KEY_PREFIXES
+  // not config action=get which blocks "providers.list" via SENSITIVE_KEY_PREFIXES
   const savedList = await useRustConfig().getProviders().catch(() => [] as ProviderInfo[])
   if (savedList && savedList.length > 0) {
     aiProviders.value = savedList.map((p: ProviderInfo) => ({

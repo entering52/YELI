@@ -1,6 +1,6 @@
 use super::input_history::turn_input_item;
 use super::*;
-use crate::runtime::history::ResponseItem;
+use crate::runtime::{history::ResponseItem, protocol::ThreadEvent};
 use crate::session_loop::types::TurnSource;
 
 #[tokio::test]

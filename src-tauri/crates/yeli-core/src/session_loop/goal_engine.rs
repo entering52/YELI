@@ -922,7 +922,7 @@ fn normalize_error(error: &str) -> String {
 }
 
 /// 普通步骤回合的指令：目标上下文块（goal 描述 + 当前步骤 + rollup 前序摘要）
-/// + 完成信号协议（P0-1）：步骤 id + task_update 标记 completed/failed + 「无法完成：」前缀约定。
+/// + 完成信号协议（P0-1）：步骤 id + task action=update 标记 completed/failed + 「无法完成：」前缀约定。
 ///   引擎据此把「agent 自述失败」识别为 Failure（此前任何 reply_text 都判 Success，
 ///   步骤内真实困难永远传不到失败/修复机制——Y13 模板文本也会被误记 completed）。
 fn build_step_instruction(active: &GoalState, step: &TodoItem) -> String {
@@ -945,8 +945,8 @@ fn build_step_instruction(active: &GoalState, step: &TodoItem) -> String {
 - 动手前先做前置检查（glob/read 确认目标文件/目录是否存在、数量多少）；若步骤前提不成立（目录为空、无匹配文件、无需处理），直接总结「无需处理：<原因>」并标记 completed，不要为空操作跑完整流程。\n\
 - 当前环境是 Windows：列目录/找文件用 glob，读文件用 read，搜内容用 grep——不要用 ls/dir/cat 等 shell 命令（会直接失败）。\n\
 - 命令或工具失败时先读错误信息换正确做法，同一命令最多尝试 2 次；确需 shell 操作（删除/移动目录）用 powershell -Command \"…\"。\n");
-    out.push_str("完成后：用一句话总结执行结果，并调用 task_update 把当前步骤标记为 completed（task_id 为上面的步骤 id）。\n");
-    out.push_str("若无法完成：总结必须以「无法完成：」开头说明原因，并把步骤标记为 failed（task_update status=failed）。\n");
+    out.push_str("完成后：用一句话总结执行结果，并调用 task 工具（action=update）把当前步骤标记为 completed（task_id 为上面的步骤 id）。\n");
+    out.push_str("若无法完成：总结必须以「无法完成：」开头说明原因，并把步骤标记为 failed（task action=update status=failed）。\n");
     out.push_str("若过程中有值得长期记住的发现（用户偏好、项目事实、决策），用 memory_write 工具沉淀（步骤回合本身不写长期记忆）。\n");
     out.push_str("除非用户明确要求，不得暂停、取消或跳过当前目标。");
     out
@@ -1428,7 +1428,7 @@ mod tests {
                     "指令应含步骤 id: {instruction}"
                 );
                 assert!(
-                    instruction.contains("task_update"),
+                    instruction.contains("action=update"),
                     "指令应含完成信号协议: {instruction}"
                 );
                 assert!(
@@ -1441,7 +1441,7 @@ mod tests {
     }
 
     /// P0-1：build_step_instruction 含步骤 id + 完成/失败信号协议（agent 可据此
-    /// 用 task_update 报告步骤成败——引擎反向信号通道）+ memory_write 沉淀提示。
+    /// 用 task action=update 报告步骤成败——引擎反向信号通道）+ memory_write 沉淀提示。
     #[test]
     fn test_build_step_instruction_signal_protocol() {
         let mut e = engine_with_active("g1", &["写代码"]);
@@ -1454,8 +1454,8 @@ mod tests {
             "指令应含步骤 id: {instruction}"
         );
         assert!(
-            instruction.contains("task_update"),
-            "指令应含 task_update 协议"
+            instruction.contains("action=update"),
+            "指令应含 task action=update 协议"
         );
         assert!(
             instruction.contains("无法完成："),

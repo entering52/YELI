@@ -3,7 +3,7 @@
 //
 // 职责：回合循环（session_loop）、工具循环（ai_chat/tool_loop）、委托编排
 // （orchestrator/ProcessManager）、记忆灵魂（anima）、压缩（compaction）、
-// 插件（plugins）、IM 网关（im）、A2A 服务（a2a）、Shell/PTY（shell_env）等
+// 插件（plugins）、IM 网关（im）、A2A 服务（a2a）、命令执行运行时/PTY（exec_runtime）等
 // 宿主无关的 agent 业务。Tauri AppHandle 作为宿主上下文传入（事件发射 +
 // 状态容器），不持有窗口/webview 语义——app 壳（yeli crate）负责组装与 UI。
 //
@@ -23,6 +23,7 @@ pub mod dpapi;
 pub mod embodiment;
 pub mod error;
 pub mod events;
+pub mod exec_runtime;
 pub mod fs_discard;
 pub mod git_history;
 pub mod im;
@@ -36,7 +37,6 @@ pub mod plugins;
 pub mod runtime;
 pub mod session_loop;
 pub mod shell;
-pub mod shell_env;
 pub mod token_counter;
 // native-audio（sherpa-onnx STT/TTS）可选化：default 开启（app 壳行为不变）；
 // `--no-default-features` 测试构建完全脱离该 native 静态库链路（0xC0000139 隔离）。

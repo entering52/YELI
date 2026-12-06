@@ -1,10 +1,10 @@
-//! Shell 环境 — 一次性执行器
+//! 命令执行运行时 — 一次性执行器
 //! 职责: 子进程执行 + 输出解码（UTF-8→GBK 回退）+ 头尾保留截断 + 超时转后台
 //!
-//! 修复的旧缺陷（bash_tools 时代）:
+//! 修复的旧缺陷（原单程序 bash 工具时代）:
 //! 1. 30s 硬超时即杀 → cargo build 类长任务必失败 → 超时不 kill，转后台返回 task_id
 //! 2. 无截断 → MB 级输出直接灌进 LLM 上下文 → 头尾保留 + 总量标注
-//! 3. from_utf8_lossy → Windows cmd（GBK）输出乱码 → 严格 UTF-8 失败回退 GBK
+//! 3. from_utf8_lossy → Windows 控制台程序（GBK）输出乱码 → 严格 UTF-8 失败回退 GBK
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,8 +35,8 @@ pub fn is_secret_env_name(name: &str) -> bool {
 }
 
 /// 清洗后的进程环境（剔除密钥类变量；保留 PATH 等常规变量）。
-/// 注意：会话显式 env（ExecSpec.envs，用户/LLM 经 shell_env 配置）在清洗
-/// **之后**注入——显式意图优先，用户给会话配 API key 跑脚本是合法用法。
+/// 注意：会话显式 env（ExecSpec.envs，后端注入的固定变量）在清洗
+/// **之后**注入——显式意图优先。
 fn scrubbed_env() -> Vec<(String, String)> {
     std::env::vars()
         .filter(|(k, _)| !is_secret_env_name(k))
@@ -49,13 +49,10 @@ pub struct ExecSpec {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: String,
-    /// 注入的环境变量（env_store 会话 env + 固定 UTF-8 提示变量）
+    /// 注入的环境变量（后端固定提示变量，如 Git Bash 的 CHERE_INVOKING）
     pub envs: HashMap<String, String>,
     /// 前台预算；到点未完成转后台（不 kill）
     pub timeout_secs: u64,
-    /// Windows 专用：整个参数尾部原样传递（不经 MSVCRT 引号转义）。
-    /// cmd /C 场景必须用 —— 内层 `set "K=V"` 的引号被 \" 转义后 cmd 无法解析。
-    pub raw_tail_windows: Option<String>,
 }
 
 impl ExecSpec {
@@ -66,7 +63,6 @@ impl ExecSpec {
             cwd: cwd.into(),
             envs: HashMap::new(),
             timeout_secs: 120,
-            raw_tail_windows: None,
         }
     }
 
@@ -75,8 +71,8 @@ impl ExecSpec {
         self
     }
 
-    pub fn with_raw_tail_windows(mut self, tail: String) -> Self {
-        self.raw_tail_windows = Some(tail);
+    pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.envs.insert(key.into(), value.into());
         self
     }
 
@@ -107,7 +103,7 @@ pub enum ExecOutcome {
 }
 
 /// 输出解码：严格 UTF-8 优先，失败回退 GBK（Windows 中文系统 ANSI 代码页）。
-/// 二进制输出（图片等）解码为替换字符 —— bash 工具场景可接受。
+/// 二进制输出（图片等）解码为替换字符 —— 命令行工具场景可接受。
 pub fn decode_output(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
@@ -187,18 +183,6 @@ async fn run_with_budget(
     for (k, v) in scrubbed_env() {
         cmd.env(k, v);
     }
-    // Windows: cmd /C 尾部必须 raw_arg（MSVCRT \" 转义会破坏 cmd 内层引号）
-    // tokio::process::Command 在 Windows 上有原生 raw_arg 方法
-    #[cfg(windows)]
-    match &spec.raw_tail_windows {
-        Some(tail) => {
-            cmd.raw_arg(tail);
-        }
-        None => {
-            cmd.args(&spec.args);
-        }
-    }
-    #[cfg(not(windows))]
     cmd.args(&spec.args);
     // Windows 中文乱码缓解：解释器类程序尊重这些变量输出 UTF-8
     if cfg!(windows) {
@@ -294,7 +278,7 @@ pub async fn run(
                 .register(child, stdout_buf, stderr_buf, total, command_desc)
                 .await;
             let note = format!(
-                "命令超过 {}s 前台预算，已转入后台继续执行（task_id: {}）。可用 bash_output 查询输出，bash_kill 终止",
+                "命令超过 {}s 前台预算，已转入后台继续执行（task_id: {}）。用 exec_job 查询输出（action=output）或终止（action=kill）",
                 spec.timeout_secs, task_id
             );
             Ok(ExecOutcome::TimeoutBackgrounded { task_id, note })
@@ -406,9 +390,14 @@ mod tests {
 
     #[tokio::test]
     async fn exec_completes_foreground() {
-        let spec = ExecSpec::new(if cfg!(windows) { "cmd" } else { "echo" }, ".").with_args(
+        let spec = ExecSpec::new(if cfg!(windows) { "powershell" } else { "echo" }, ".").with_args(
             if cfg!(windows) {
-                vec!["/C".into(), "echo hello".into()]
+                vec![
+                    "-NoProfile".into(),
+                    "-NonInteractive".into(),
+                    "-Command".into(),
+                    "Write-Output hello".into(),
+                ]
             } else {
                 vec!["hello".into()]
             },
@@ -425,10 +414,15 @@ mod tests {
 
     #[tokio::test]
     async fn exec_timeout_moves_to_background() {
-        let spec = ExecSpec::new(if cfg!(windows) { "cmd" } else { "sleep" }, ".")
+        let spec = ExecSpec::new(if cfg!(windows) { "powershell" } else { "sleep" }, ".")
             .with_args(if cfg!(windows) {
-                // ping 约 5s —— 超过 1s 预算
-                vec!["/C".into(), "ping -n 5 127.0.0.1".into()]
+                // 约 5s —— 超过 1s 预算
+                vec![
+                    "-NoProfile".into(),
+                    "-NonInteractive".into(),
+                    "-Command".into(),
+                    "Start-Sleep -Seconds 5".into(),
+                ]
             } else {
                 vec!["5".into()]
             })
@@ -436,8 +430,9 @@ mod tests {
         let bg = BackgroundTasks::new();
         let out = run(&spec, &bg, "slow-test").await.unwrap();
         match out {
-            ExecOutcome::TimeoutBackgrounded { task_id, .. } => {
+            ExecOutcome::TimeoutBackgrounded { task_id, note } => {
                 assert!(!task_id.is_empty());
+                assert!(note.contains("exec_job"), "引导文案应指向 exec_job: {note}");
                 let _ = bg.kill(&task_id).await;
             }
             other => panic!("应转后台, got: {other:?}"),

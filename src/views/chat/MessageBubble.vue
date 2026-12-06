@@ -91,7 +91,7 @@ const parsedParts = computed(() => {
     } else if (match[6]) {
       parts.push({ type: 'video', url: match[7] })
     } else if (match[8]) {
-      // 图片引用标记（2026-08-22 统一附件链路）：用户发图与 read_image 工具
+      // 图片引用标记（2026-08-22 统一附件链路）：用户发图与 vision action=read 工具
       // 共用 [image:sha256:...] 引用，渲染时经 useImageRefs 异步解析为 asset URL。
       // P13: 此处一次解析存入 part.url（缓存是 reactive Map，落定后 computed 自动重算），
       // 避免模板内 3 次调用 useImageRefUrl 的重复查询与反模式

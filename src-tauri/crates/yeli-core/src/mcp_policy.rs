@@ -1,7 +1,7 @@
 //! MCP 接入策略集中地（批：MCP 每服务器工具白名单——收口上下文膨胀）。
 //! - `validate_mcp_command` 自 config.rs 原址迁入（`crate::config` 处 re-export，
 //!   既有调用点路径不变）；
-//! - `format_mcp_list` 自 config_tool.rs 迁入（mcp_manage 的模型可见清单渲染）；
+//! - `format_mcp_list` 自 config_tool.rs 迁入（mcp 的模型可见清单渲染）；
 //! - `mcp_tool_allowed` 为本批新增：`McpConfig.tools` 白名单的判定语义，
 //!   `enumerate_mcp_tools` 注入段按它裁剪 tools/list 结果。
 
@@ -116,7 +116,7 @@ pub fn mcp_execution_denial<R: tauri::Runtime>(
 /// 注入清单只给「名字 + 一段描述」：取首个空行前的首段、最多 400 字符，截断时加
 /// 标记；inputSchema 原样保留——参数结构是 function calling 的必需品，瘦的只是说明文。
 ///
-/// 批 225：截断标记指路 `mcp_doc`——完整操作说明由模型**按需拉取**（对齐业界
+/// 批 225：截断标记指路 `mcp action=doc`——完整操作说明由模型**按需拉取**（对齐业界
 /// Anthropic defer_loading + Tool Search Tool / Claude Code ToolSearch 的按需加载模式：
 /// 注入面只放摘要，模型真要调研某工具时用专用只读工具取全文）。因此本函数只在
 /// **注册注入点**（router 注册时）调用；枚举/缓存层必须保留完整 description。
@@ -126,17 +126,17 @@ pub fn shorten_mcp_description(desc: &str) -> String {
     let first_para = full.split("\n\n").next().unwrap_or("");
     let mut out: String = first_para.chars().take(CAP).collect();
     if out.chars().count() < full.chars().count() {
-        out.push_str("…（说明已截断，完整操作说明用 mcp_doc 工具拉取）");
+        out.push_str("…（说明已截断，完整操作说明用 mcp 工具（action=doc）拉取）");
     }
     out
 }
 
-/// mcp_manage 的模型可见清单渲染（自 config_tool.rs 迁入）。
+/// mcp 的模型可见清单渲染（自 config_tool.rs 迁入）。
 /// env 值不进输出（掩码语义在上层），工具白名单只报个数——名单内容可能很长，
 /// 这是给 LLM 看的清单，不重复注入几十个工具名。
 pub(crate) fn format_mcp_list(configs: &[McpConfig]) -> String {
     if configs.is_empty() {
-        return "当前无 MCP 服务器。用 mcp_manage action=add 添加。".to_string();
+        return "当前无 MCP 服务器。用 mcp action=add 添加。".to_string();
     }
     let mut out = format!("MCP 服务器（{} 个）：\n", configs.len());
     for c in configs {
@@ -214,8 +214,8 @@ mod tests {
         assert!(out.starts_with("首段一句话说明。"), "got: {out}");
         assert!(out.contains("说明已截断"), "丢了后文必须带截断标记: {out}");
         assert!(
-            out.contains("mcp_doc"),
-            "截断标记必须指路按需拉取工具 mcp_doc: {out}"
+            out.contains("action=doc"),
+            "截断标记必须指路按需拉取（mcp action=doc）: {out}"
         );
         assert!(!out.contains("完整使用手册"), "第二段不得进入注入面: {out}");
     }
@@ -226,7 +226,7 @@ mod tests {
         let out = shorten_mcp_description(&long);
         assert_eq!(
             out.chars().count(),
-            400 + "…（说明已截断，完整操作说明用 mcp_doc 工具拉取）"
+            400 + "…（说明已截断，完整操作说明用 mcp 工具（action=doc）拉取）"
                 .chars()
                 .count()
         );
@@ -318,7 +318,7 @@ rl.on('line', (line) => {
 
     /// 白名单只放行名单内工具；批 225 起**枚举/缓存层保留完整 description**（截断
     /// 只发生在 router 注册注入点，注入面行为不变）；None = 全量（缺省行为不变）。
-    /// 完整说明是 mcp_doc 按需拉取通道的数据源。真实 node 子进程走完整 stdio
+    /// 完整说明是 mcp action=doc 按需拉取通道的数据源。真实 node 子进程走完整 stdio
     /// JSON-RPC 握手，对齐 agent_loop 既有 enumerate 集成测试。
     #[tokio::test]
     async fn test_enumerate_mcp_tools_whitelist_keeps_full_desc() {
@@ -355,7 +355,7 @@ rl.on('line', (line) => {
         );
         assert!(
             !desc.contains("说明已截断"),
-            "截断是注入点的事，不得提前到枚举层（完整说明是 mcp_doc 的数据源）: {desc}"
+            "截断是注入点的事，不得提前到枚举层（完整说明是 mcp action=doc 的数据源）: {desc}"
         );
 
         let full = crate::runtime::agent_loop::enumerate_mcp_tools(&handle, &[mk(None)], "").await;

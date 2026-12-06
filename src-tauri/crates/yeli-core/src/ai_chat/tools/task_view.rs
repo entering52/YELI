@@ -1,33 +1,10 @@
-use super::{ToolMeta, TOOL_TIMEOUT_FAST_SECS};
-use crate::ai_chat::types::{DangerLevel, ToolDefinition, TurnKind};
+//! `task` 工具的 `view` action：调出 Agent 空间窗口里指定任务的原生界面。
+//! 工具定义与目录登记在 `task_tools`（8 个 `task_*` 合并为单一 `task`）；本文件只放窗口联动执行体。
+use crate::ai_chat::types::TurnKind;
 use crate::events::{TaskViewRequest, TaskViewResult, EVENT_TASK_VIEW, EVENT_TASK_VIEW_RESULT};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Emitter, Listener, Manager};
-
-pub const META: ToolMeta = ToolMeta {
-    name: "task_view",
-    danger: DangerLevel::Safe,
-    concurrent: false,
-    report_safe: false,
-    minimal: true,
-    builtin: true,
-    timeout_secs: TOOL_TIMEOUT_FAST_SECS,
-    retry_on_timeout: false,
-    irreversible: false,
-};
-
-pub fn tool_definition() -> ToolDefinition {
-    ToolDefinition {
-        name: "task_view".into(),
-        description: "用户要求查看具体执行时，直接调出指定任务的原生 Agent 界面（默认 view=native），不让用户先去 Agent 空间找标签。不支持同会话实时附着时如实说明，绝不另起任务冒充；仅明确要求查看日志时用 view=live；不重新派发任务；收到打开回执才能说已打开。只问进度用 task_get。".into(),
-        input_schema: serde_json::json!({"type":"object","properties":{
-            "task_id":{"type":"string","description":"task_list 中的完整或短任务 ID"},
-            "view":{"type":"string","enum":["live","native"],"default":"native"}
-        },"required":["task_id"]}),
-        output_schema: None, danger_level: DangerLevel::Safe,
-    }
-}
 
 struct ViewListener<R: tauri::Runtime>(tauri::AppHandle<R>, tauri::EventId);
 impl<R: tauri::Runtime> Drop for ViewListener<R> {
@@ -113,15 +90,22 @@ pub async fn execute<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai_chat::tools::task_tools::{tool_definition, META};
+
     #[test]
-    fn view_is_not_a_background_report_action_or_retryable_operation() {
-        assert!(!META.report_safe && !META.retry_on_timeout && !META.concurrent);
+    fn view_schema_defaults_to_native_and_view_is_not_a_report_action() {
+        // 合并后的 `task` 不整体并行 / 超时重试；汇报回合只放行只读 action，且 `view`（弹窗口）不在其中
+        assert!(!META.retry_on_timeout && !META.concurrent);
+        let report_actions = crate::ai_chat::tools::report_safe_actions("task").unwrap();
+        assert!(!report_actions.contains(&"view"));
+        assert!(!crate::ai_chat::tools::is_report_turn_call_safe(
+            "task",
+            r#"{"action":"view","task_id":"x"}"#
+        ));
+        let def = tool_definition();
+        assert_eq!(def.input_schema["properties"]["view"]["default"], "native");
         assert_eq!(
-            tool_definition().input_schema["properties"]["view"]["default"],
-            "native"
-        );
-        assert_eq!(
-            tool_definition().input_schema["properties"]["view"]["enum"],
+            def.input_schema["properties"]["view"]["enum"],
             serde_json::json!(["live", "native"])
         );
     }

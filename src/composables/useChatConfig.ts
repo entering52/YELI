@@ -161,13 +161,13 @@ export function useChatConfig() {
         const aid = await rc.get<string>('providers.activeId')
         if (aid) activeAiId.value = aid
       }
-      // ── 以下一键是 agent 可写配置（config_set 工具）的**回灌点** ──
+      // ── 以下一键是 agent 可写配置（config action=set 工具）的**回灌点** ──
       // workspacePath 是 per-window 模块态（ref），因此每个窗口都要各自注册这条监听
       // （CLAUDE.md「多窗口 App — 模块级状态在每个窗口独立初始化」）。不回灌 = 配置写了等于没写。
       //
       // workspace.path（2026-09-15）：修复一处真实缺陷——本键此前**没有任何**监听方，
       // 而 useChat.ts 每回合都把它塞进 ChatRequest.workspace_path。于是 AI 用
-      // config_set 改了工作目录后：落盘成功、config_get 读得到新值（AI 据此认为
+      // config action=set 改了工作目录后：落盘成功、config action=get 读得到新值（AI 据此认为
       // 改成功了），但之后每一回合实际用的是旧目录——工具在旧目录里找不到它以为
       // 在新目录的文件。平台骗模型，比模型骗人更难查。
       if (key === 'workspace.path') {
