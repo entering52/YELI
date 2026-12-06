@@ -44,7 +44,7 @@ vi.mock('@/composables/useChat', () => ({
   useChat: vi.fn(() => ({
     chatInputText: ref(''), chatHistory: ref([]), bubbleMessage: ref(''),
     isSending: ref(false), liveEntryId: ref(null), isThinking: ref(false),
-    agentMode: ref('chat'), setAgentMode: vi.fn(),
+    agentMode: ref('minimal'), setAgentMode: vi.fn(),
     sendMessage: vi.fn(() => Promise.resolve()), cancelChat: vi.fn(),
     clearChatHistory: vi.fn(() => Promise.resolve(true)),
     loadChatHistory: mocks.loadChatHistory,

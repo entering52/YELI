@@ -178,10 +178,10 @@ fn test_catalog_matches_builtin_definitions() {
     }
 }
 
-/// 闲聊集迁移快照：memory（单一回忆入口）+ websearch/todo/task_list/task_get/memory_write
+/// 日常集迁移快照：memory（单一回忆入口）+ websearch/todo/task_list/task_get/memory_write
 #[test]
-fn test_chat_tool_set_matches_legacy_composition() {
-    let defs = chat_tool_definitions();
+fn test_minimal_tool_set_matches_legacy_composition() {
+    let defs = minimal_tool_definitions();
     let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
     for expected in [
         "memory",
@@ -190,40 +190,37 @@ fn test_chat_tool_set_matches_legacy_composition() {
         "task_list",
         "task_get",
         "memory_write",
-        // 2026-09-15 新增：计划档的两件"求人"工具——ask 是该档唯一的结构化
-        // 提问通道；switch_mode 是该档唯一的能力提升通道。二者均无条件门 +
-        // 不可 grant（见 test_report_safe_and_chat_tool_imply_safe_or_unconditional_gate）
+        // ask 是日常档唯一的结构化提问通道；无条件门 + 不可 grant
+        // （见 test_report_safe_and_minimal_imply_safe_or_unconditional_gate）
         "ask",
-        "switch_mode",
         "task_view",
         // 2026-11-27：主人在闲聊里答应/拒绝进化提案，她要能当场照办
         "evolution_decide",
     ] {
         assert!(
             names.contains(&expected),
-            "计划集应含 {expected}: {names:?}"
+            "日常集应含 {expected}: {names:?}"
         );
     }
-    assert_eq!(names.len(), 10, "计划集为 10 个: {names:?}");
+    assert_eq!(names.len(), 9, "日常集为 9 个: {names:?}");
     // 2026-12-04：memory + history 收口为单一回忆入口——模型只看得到 memory（history 是不再注入的兼容别名）
     assert!(
         !names.contains(&"history"),
-        "history 不得再注入闲聊集: {names:?}"
+        "history 不得再注入日常集: {names:?}"
     );
 }
 
-/// 不变式：report_safe / chat_tool 必为 Safe 级——**例外只有无条件确认门族**。
+/// 不变式：report_safe / minimal 必为 Safe 级——**例外只有无条件确认门族**。
 ///
-/// 原意是「汇报与陪聊不放行确认级工具，免得闲聊时冷不丁弹窗打扰」。
-/// `ask` / `switch_mode` 不违背这个原意：它们的弹窗**就是功能本身**
-/// （提问要人答、切模式要人准），且二者走无条件门 + 不可 session grant，
-/// 不会被静默放行——打扰是有意的，不是副作用。
+/// 原意是「汇报与陪聊不放行确认级工具，免得日常聊天时冷不丁弹窗打扰」。
+/// `ask` 不违背这个原意：它的弹窗**就是功能本身**（提问要人答），
+/// 且走无条件门 + 不可 session grant，不会被静默放行——打扰是有意的，不是副作用。
 ///
 /// 例外名单自身也受检：名字列在这里却不同时满足「无条件门 + 不可 grant」，
 /// 就说明例外被滥用成漏洞了。
 #[test]
-fn test_report_safe_and_chat_tool_imply_safe_or_unconditional_gate() {
-    const UNCONDITIONAL_EXCEPTIONS: &[&str] = &["ask", "im_send", "switch_mode"];
+fn test_report_safe_and_minimal_imply_safe_or_unconditional_gate() {
+    const UNCONDITIONAL_EXCEPTIONS: &[&str] = &["ask", "im_send"];
     for m in TOOL_CATALOG {
         if m.report_safe {
             assert_eq!(
@@ -234,13 +231,8 @@ fn test_report_safe_and_chat_tool_imply_safe_or_unconditional_gate() {
             );
         }
         // 汇报回合不放行任何例外（report_safe 已单独断言为 Safe）
-        if m.chat_tool && !UNCONDITIONAL_EXCEPTIONS.contains(&m.name) {
-            assert_eq!(
-                m.danger,
-                DangerLevel::Safe,
-                "{} chat_tool 但非 Safe",
-                m.name
-            );
+        if m.minimal && !UNCONDITIONAL_EXCEPTIONS.contains(&m.name) {
+            assert_eq!(m.danger, DangerLevel::Safe, "{} minimal 但非 Safe", m.name);
         }
         // 例外项必须真的持无条件门且不可 grant
         if UNCONDITIONAL_EXCEPTIONS.contains(&m.name) {
@@ -309,39 +301,36 @@ fn test_catalog_irreversible_snapshot() {
 /// 为什么需要：catalog 是本项目**唯一的静态工具真相源**，被三条链共享——
 /// 注入（`stream.rs` 的 `builtin_tool_definitions`）、门策略（`confirm_gate_policy`）、
 /// 危险等级（`tool_danger_level` 的兜底）。条数变化本身无害，但它**总会**伴随
-/// "新工具的 danger / concurrent / report_safe / chat_tool / irreversible 五列填对没有"
+/// "新工具的 danger / concurrent / report_safe / minimal / irreversible 五列填对没有"
 /// 这一类问题——而其余 6 条 `test_catalog_*` 守卫只做**跨列一致性**（旧清单 vs 新表），
 /// 对"两边同时漏登记一个新工具"是盲的。本测试提供一个**必须显式改**的锚点：
 /// 加工具时被迫停下来问一句"五列都填了吗"。
 ///
-/// ⚠️ 它**不**断言 `builtin_tool_definitions`（那是 50 条，见 `stream.rs` 的
-/// `all.len() == 50` 锚——catalog 多出的 2 条是 memory/history 回忆工具，
+/// ⚠️ 它**不**断言 `builtin_tool_definitions`（那是 49 条，见 `stream.rs` 的
+/// `all.len() == 49` 锚——catalog 多出的 2 条是 memory/history 回忆工具，
 /// 由 runtime 侧注入而非前端定义表）。两个数字不同是**正确的**，勿"对齐"它们。
 #[test]
 fn test_catalog_len_snapshot() {
-    // 52 = 50 内置（含 2026-10-14 live2d_act / speak / send_sticker、2026-09-15 switch_mode、
+    // 51 = 49 内置（含 2026-10-14 live2d_act / speak / send_sticker、
     // 2026-09-24/25 媒体生成 3 条、批225 mcp_doc、2026-11-03 desktop_task、2026-11 task_view、
     // 2026-11-27 evolution_decide）+ memory/history 回忆工具 2 条
-    const EXPECTED: usize = 52;
+    const EXPECTED: usize = 51;
     assert_eq!(
         TOOL_CATALOG.len(),
         EXPECTED,
         "TOOL_CATALOG 条数变化：新增/删除工具必须显式改本快照，\
-         并逐列复核 danger / concurrent / report_safe / chat_tool / irreversible"
+         并逐列复核 danger / concurrent / report_safe / minimal / irreversible"
     );
 }
 
 /// 快照：`confirm_gate_policy` 的**无条件门且不可 grant**家族。
 ///
-/// 这一族的三条工具**不接受**会话级 grant——grant 的语义是「这类操作以后别再问我」，
-/// 而它们每次的理由/方向/对象都不同：模式切换改的是**权限边界**、`ask` 是向用户提问
-/// 本身、`im_send` 以 owner 名义对外发消息。会话级放行 = 让这些动作静默发生。
+/// 这一族的两条工具**不接受**会话级 grant——grant 的语义是「这类操作以后别再问我」，
+/// 而它们每次的理由/对象都不同：`ask` 是向用户提问本身、`im_send` 以 owner 名义对外发消息。
+/// 会话级放行 = 让这些动作静默发生。
 ///
-/// 与 `test_dispatch_switch_mode_unconditional_gate_rejected`（`runtime/agent_loop.rs`）
-/// 的分工：那里断言**行为**（auto 模式下仍弹窗 + 已有 grant 也不生效），
-/// 这里断言**名单**（谁属于这一族）。两者一起才拦得住"把某工具挪出这一族"
-/// ——只改名单会让行为测试红，只改行为实现（比如给这一族加上 grant 读取）会让本测试绿而漏检，
-/// 所以本测试额外断言 `session_grantable` 全为 false。
+/// 本测试断言**名单**（谁属于这一族），并额外断言 `session_grantable` 全为 false——
+/// 否则给这一族加上 grant 读取时名单断言不会红。
 #[test]
 fn test_confirm_gate_policy_unconditional_family_snapshot() {
     let mut unconditional: Vec<&str> = TOOL_CATALOG
@@ -352,7 +341,7 @@ fn test_confirm_gate_policy_unconditional_family_snapshot() {
     unconditional.sort_unstable();
     assert_eq!(
         unconditional,
-        vec!["ask", "im_send", "switch_mode"],
+        vec!["ask", "im_send"],
         "无条件门家族变化必须是有意的——每一条都意味着「auto 模式也拦」"
     );
     // 同一族的第二个性质：不可 session grant。缺了这条，

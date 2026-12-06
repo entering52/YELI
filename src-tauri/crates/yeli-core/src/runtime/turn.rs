@@ -495,32 +495,28 @@ async fn build_request<R: tauri::Runtime>(
             req.request_id = request.turn_id.clone();
             req.turn_kind = request.turn_kind.clone();
             req.session_id = request.session_id.clone();
-            // 稳定前缀（前端 env/persona system 块）保留在头部
+            // 稳定前缀（前端 env/persona system 块）保留在头部。前端只送稳定块；
+            // 动态块（当前时间 / WorldState / 环境感知）一律由本函数生成，不再靠内容分拣。
             let prefix_len = req
                 .messages
                 .iter()
                 .take_while(|m| m.role == "system")
                 .count();
-            let prefix: Vec<ChatMessage> = req.messages.drain(..prefix_len).collect();
+            let mut stable_prefix: Vec<ChatMessage> = req.messages.drain(..prefix_len).collect();
             // 前缀分区（KV 缓存前缀稳定性）：稳定块（env/persona）留头部；动态块
-            // （当前时间——分钟级变化）后移到历史之后。OpenAI 兼容路径按字节前缀
+            // （当前时间——分钟级变化）放到历史之后。OpenAI 兼容路径按字节前缀
             // 匹配缓存，头部动态字节作废整段历史；Anthropic 路径由
             // build_anthropic_request_body 把中段 system 合并进末条 user 消息，
             // 同样要求动态内容位于历史之后。
-            let mut stable_prefix: Vec<ChatMessage> = Vec::with_capacity(prefix.len());
-            let mut dynamic_tail: Vec<ChatMessage> = Vec::new();
-            for m in prefix {
-                if m.content.contains("当前时间") {
-                    dynamic_tail.push(m);
-                } else {
-                    stable_prefix.push(m);
-                }
-            }
+            let mut dynamic_tail: Vec<ChatMessage> = vec![ChatMessage {
+                role: "system".into(),
+                content: build_time_block(),
+            }];
             // 运行准则区：静态块，位于**人设之后**、历史之前。位置理由见
             // ai_chat::harness_prompt 模块文档（缓存锚点取稳定区末块，准则在人设
             // 之后时 position/rposition 两种实现都不会把锚点挪到人设之前）。
-            // 组成 = 运行准则 +（开关打开时的）情绪输出协议片段，顺序由 harness_region
-            // 固化；Perception 回合返回空 → 准则与情绪片段都不注入。
+            // 组成 = 运行准则 +（Full 用户回合的）目标提案协议 +（开关打开时的）情绪输出协议
+            // 片段，顺序由 harness_region 固化；Perception 回合返回空 → 全部不注入。
             for content in
                 harness_region(&req.agent_mode, &req.turn_kind, ctx.emotion_prefix_enabled)
             {
@@ -577,36 +573,20 @@ async fn build_request<R: tauri::Runtime>(
                     });
                 }
             }
-            // 模式告知（Pure/Chat 档，按需注入动态尾部；2026-10-23 扩到计划档）：
-            // 计划档模型同样看不到干活档才注入的 MCP 扩展（cua 等），被问
-            // 「有没有电脑控制」会误答「没有」——告知文本现附 MCP 扩展清单。
-            if matches!(req.agent_mode, AgentMode::Pure | AgentMode::Chat)
-                && crate::ai_chat::harness_prompt::wants_settings_notice(&user_msg.content)
-            {
-                let mcp = crate::mcp_policy::mcp_capability_lines(app, &req.workspace_path);
-                dynamic_tail.push(ChatMessage {
-                    role: "system".into(),
-                    content: crate::ai_chat::harness_prompt::settings_notice(&req.agent_mode, &mcp),
-                });
-            }
             // 动态尾部（时间 + WorldState）位于全部历史之后、当前 user 消息之前
             messages.extend(dynamic_tail);
             if !user_msg.content.is_empty() {
                 messages.push(user_msg);
             }
             req.messages = messages;
-            // 模式收窄（沿旧逻辑: 闲聊/纯粹模式工具集替换）
+            // 模式收窄：日常（Minimal）档工具集替换为安全子集
             if req.turn_kind == TurnKind::Normal {
                 match req.agent_mode {
-                    AgentMode::Chat => {
-                        req.tools = crate::ai_chat::tools::chat_tool_definitions();
+                    AgentMode::Minimal => {
+                        req.tools = crate::ai_chat::tools::minimal_tool_definitions();
                         req.tools_curated = true;
                     }
-                    AgentMode::Pure => {
-                        req.tools.clear();
-                        req.tools_curated = true;
-                    }
-                    AgentMode::Build => {}
+                    AgentMode::Full => {}
                 }
             }
             // 近期原话进动态区，不混入稳定人设，也不写入长期记忆。
@@ -620,10 +600,10 @@ async fn build_request<R: tauri::Runtime>(
             if !ctx.persona.is_empty() {
                 system_parts.push(ctx.persona.clone());
             }
-            // 运行准则区（人设之后）：IM 路径 agent_mode 恒为 Chat，故取计划档准则；到达此分支的只可能是
+            // 运行准则区（人设之后）：IM 路径 agent_mode 恒为 Minimal，故取日常档准则；到达此分支的只可能是
             // 机主本人（2026-11-02 起单用户口径）。情绪输出协议同区注入（IM 对话同样驱动表情通道）。
             system_parts.extend(harness_region(
-                &AgentMode::Chat,
+                &AgentMode::Minimal,
                 &request.turn_kind,
                 ctx.emotion_prefix_enabled,
             ));
@@ -655,14 +635,14 @@ async fn build_request<R: tauri::Runtime>(
                 messages,
                 system_prompt: String::new(),
                 provider: ctx.provider.clone(),
-                tools: crate::ai_chat::tools::chat_tool_definitions(),
+                tools: crate::ai_chat::tools::minimal_tool_definitions(),
                 workspace_path: ctx.workspace.clone(),
                 temperature: None,
                 round: 0,
                 request_id: request.turn_id.clone(),
                 turn_kind: request.turn_kind.clone(),
                 tools_curated: true,
-                agent_mode: AgentMode::Chat,
+                agent_mode: AgentMode::Minimal,
                 subject: String::new(),
             })
         }
@@ -676,13 +656,13 @@ async fn build_request<R: tauri::Runtime>(
             if !ctx.persona.is_empty() {
                 system_parts.push(ctx.persona.clone());
             }
-            // 运行准则：位于人设之后。本分支 agent_mode 末端置 Build（该字段在
-            // Instruction 路径不被消费），按 Build 档取准则；Perception 回合返回
+            // 运行准则：位于人设之后。本分支 agent_mode 末端置 Full（该字段在
+            // Instruction 路径不被消费），按 Full 档取准则；Perception 回合返回
             // None 不注入，HiddenReport/GoalCompletionReport 自动追加汇报回合约束。
             // 情绪输出协议**不在此分支注入**：Instruction 走的是隐藏汇报 / GoalStep /
             // 感知等非用户可见回合，不产生 TTS 与面容表现，注入只是白占 token。
             if let Some(h) =
-                crate::ai_chat::harness_prompt::build_harness(&AgentMode::Build, &request.turn_kind)
+                crate::ai_chat::harness_prompt::build_harness(&AgentMode::Full, &request.turn_kind)
             {
                 system_parts.push(h);
             }
@@ -736,7 +716,7 @@ async fn build_request<R: tauri::Runtime>(
                 request_id: request.turn_id.clone(),
                 turn_kind: request.turn_kind.clone(),
                 tools_curated: false,
-                agent_mode: AgentMode::Build,
+                agent_mode: AgentMode::Full,
                 subject: String::new(),
             })
         }
@@ -936,10 +916,10 @@ pub(crate) fn resolve_emotion_prefix<R: tauri::Runtime>(app: &AppHandle<R>) -> b
     cm.get::<bool>("emotion.output_prefix").unwrap_or(true)
 }
 
-/// 「运行准则区」的组装：运行准则 + （开关打开时）情绪输出协议片段。
+/// 「运行准则区」的组装：运行准则 + （Full 用户回合）目标提案协议 + （开关打开时）情绪输出协议片段。
 ///
 /// 抽成纯函数有两个目的：
-/// 1. **顺序约定可测**——情绪片段必须**紧跟准则之后**（同处稳定前缀；`tests` 固化）；
+/// 1. **顺序约定可测**——目标提案协议、情绪片段依次**紧跟准则之后**（同处稳定前缀；`tests` 固化）；
 /// 2. **感知回合不注入**——`build_harness` 返回 `None` 时（TurnKind::Perception，空工具
 ///    单轮采样）情绪片段同样不注入：那条通路不产生用户可见输出，注入只是白占 token。
 ///
@@ -949,6 +929,9 @@ fn harness_region(mode: &AgentMode, turn_kind: &TurnKind, emotion_prefix: bool) 
         return Vec::new();
     };
     let mut parts = vec![harness];
+    if let Some(goal) = crate::ai_chat::harness_prompt::goal_proposal_fragment(mode, turn_kind) {
+        parts.push(goal.to_string());
+    }
     if let Some(fragment) =
         crate::ai_chat::harness_prompt::emotion_protocol_fragment(emotion_prefix)
     {
@@ -957,25 +940,24 @@ fn harness_region(mode: &AgentMode, turn_kind: &TurnKind, emotion_prefix: bool) 
     parts
 }
 
-pub(crate) fn build_env_block(workspace: &str) -> String {
+/// 当前本地时间的可读标注：`YYYY-MM-DD HH:MM 周X（工作日|周末）`（日期→星期→是否周末直接给答案）。
+fn time_label() -> String {
     use chrono::Datelike;
     let now = chrono::Local::now();
-    let wd = match now.weekday() {
-        chrono::Weekday::Mon => "一",
-        chrono::Weekday::Tue => "二",
-        chrono::Weekday::Wed => "三",
-        chrono::Weekday::Thu => "四",
-        chrono::Weekday::Fri => "五",
-        chrono::Weekday::Sat => "六",
-        chrono::Weekday::Sun => "日",
-    };
-    let weekend = if matches!(now.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
-        "（周末）"
-    } else {
-        "（工作日）"
-    };
-    let time_str = now.format("%Y-%m-%d %H:%M").to_string();
-    format!("<env>\n工作目录: {workspace}\n当前时间: {time_str} 周{wd}{weekend}\n</env>")
+    let day = now.weekday().num_days_from_monday() as usize;
+    let wd = ["一", "二", "三", "四", "五", "六", "日"][day];
+    let kind = ["（工作日）", "（周末）"][usize::from(day >= 5)];
+    format!("{} 周{wd}{kind}", now.format("%Y-%m-%d %H:%M"))
+}
+
+/// 动态时间块（分钟级变化，放历史之后的 `dynamic_tail`）：由 Rust 统一生成，前端不再拼。
+pub(crate) fn build_time_block() -> String {
+    format!("<env>\n当前时间: {}\n</env>", time_label())
+}
+
+pub(crate) fn build_env_block(workspace: &str) -> String {
+    let time = time_label();
+    format!("<env>\n工作目录: {workspace}\n当前时间: {time}\n</env>")
 }
 
 #[cfg(test)]

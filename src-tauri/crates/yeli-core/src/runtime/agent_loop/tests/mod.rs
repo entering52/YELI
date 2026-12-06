@@ -83,7 +83,7 @@ fn make_request(tools: Vec<ToolDefinition>) -> ChatRequest {
         request_id: String::new(),
         turn_kind: TurnKind::Normal,
         tools_curated: false,
-        agent_mode: Default::default(),
+        agent_mode: AgentMode::Full,
         subject: String::new(),
     }
 }

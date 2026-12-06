@@ -43,7 +43,7 @@ pub(super) const META: super::ToolMeta = super::ToolMeta {
     danger: DangerLevel::Safe,
     concurrent: false,
     report_safe: false,
-    chat_tool: false,
+    minimal: false,
     builtin: true,
     timeout_secs: super::TOOL_TIMEOUT_FAST_SECS,
     retry_on_timeout: false,
@@ -338,7 +338,7 @@ fn param_line(p: &Value) -> Option<String> {
 pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "live2d_act".into(),
-        description: "驱动 Live2D 形象的身体表达。action: motion 播放动作（name 动作名，或 group+index）/ expression 切换表情（name）/ emotion 按情绪表达（8 个标准情绪，自动带表情与动作）/ list 回读当前模型可用的动作、表情与情绪。parameter 直驱单个标准参数（id 取自 list 返回的 parameters；value ∈ [-1,1]，相对该模型实际范围；duration_ms ≤ 10000，缓入缓出后自动回落）——头发/胸部物理参数、被自动眨眼/口型/当前动作曲线/表情 Overwrite 占用的参数会被拒绝并说明原因（返回 refused）。优先用 motion/expression/emotion，parameter 仅用于微调。仅下发指令，不保证模型已落地（无模型或被更高优先级动作压制时静默忽略）；不要连续高频调用，先 list 再选名".into(),
+        description: "驱动 Live2D 形象的身体表达。日常情绪由回复开头的情绪前缀自动驱动表情，不必为此调用本工具；仅在想做具体的动作或表情时才用。action: motion 播放动作（name 动作名，或 group+index）/ expression 切换表情（name）/ emotion 按情绪表达（8 个标准情绪，自动带表情与动作）/ list 回读当前模型可用的动作、表情与情绪。parameter 直驱单个标准参数（id 取自 list 返回的 parameters；value ∈ [-1,1]，相对该模型实际范围；duration_ms ≤ 10000，缓入缓出后自动回落）——头发/胸部物理参数、被自动眨眼/口型/当前动作曲线/表情 Overwrite 占用的参数会被拒绝并说明原因（返回 refused）。优先用 motion/expression/emotion，parameter 仅用于微调。仅下发指令，不保证模型已落地（无模型或被更高优先级动作压制时静默忽略）；不要连续高频调用，先 list 再选名".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "action":{"type":"string","enum":["motion","expression","emotion","list","parameter"]},
             "name":{"type":"string","description":"动作名或表情名（以 list 返回为准）"},

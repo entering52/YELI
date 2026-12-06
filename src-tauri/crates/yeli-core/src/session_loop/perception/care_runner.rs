@@ -990,7 +990,7 @@ async fn build_request<R: tauri::Runtime>(
         turn_kind: TurnKind::Normal,
         tools_curated: true,
         subject: "perception:care".into(),
-        agent_mode: AgentMode::Chat,
+        agent_mode: AgentMode::Minimal,
     })
 }
 

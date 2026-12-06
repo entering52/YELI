@@ -245,10 +245,10 @@ async function doExportMemories() {
 }
 
 // ── Agent 工具开关（tools.confirmWrites，写类 fire-and-forget R5.4.3）──
-// 2026-08-21：移除 tools.enabled 总开关——与闲聊/干活模式职责重叠（闲聊=安全子集、
-// 干活=全量），且关闭会连带剥掉隐藏汇报/GoalStep 回合的安全工具，弊大于利。
+// 2026-08-21：移除 tools.enabled 总开关——与日常/工作模式职责重叠（日常=安全子集、
+// 工作=全量），且关闭会连带剥掉隐藏汇报/GoalStep 回合的安全工具，弊大于利。
 // 2026-08-26：移除 sessionLoop.enabled 开关——B4 收口后 SessionLoop 是唯一对话
-// 驱动器，常开（chat.mode 三态：闲聊/干活/纯粹 覆盖了差异化场景）。
+// 驱动器，常开（chat.mode 两档：日常/工作 覆盖了差异化场景）。
 const agentConfirmWrites = ref(false)
 
 // ── 桌宠交互（mouse_tracking.enabled，2026-08-22）──
@@ -616,7 +616,7 @@ onUnmounted(() => {
           <p class="page-desc">配置桌宠基础功能与系统行为。</p>
 
           <!-- Agent 工具（tools.confirmWrites 开关，写类 fire-and-forget R5.4.3；
-               tools.enabled 已移除：闲聊/干活模式切换即工具权限的唯一开关） -->
+               tools.enabled 已移除：日常/工作模式切换即工具权限的唯一开关） -->
           <div v-if="settingsLoaded" class="settings-section">
             <div class="section-label">AI 工具权限</div>
 

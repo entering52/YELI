@@ -10,7 +10,7 @@ pub const META: ToolMeta = ToolMeta {
     danger: DangerLevel::Safe,
     concurrent: false,
     report_safe: false,
-    chat_tool: true,
+    minimal: true,
     builtin: true,
     timeout_secs: TOOL_TIMEOUT_FAST_SECS,
     retry_on_timeout: false,
@@ -20,7 +20,7 @@ pub const META: ToolMeta = ToolMeta {
 pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "task_view".into(),
-        description: "用户要求查看具体执行时，直接调出指定任务的原生 Agent 界面（默认 view=native），不让用户先去 Agent 空间找标签。不支持同会话实时附着时如实说明，绝不另起任务冒充；仅明确要求查看日志时用 view=live。只问进度用 task_get。".into(),
+        description: "用户要求查看具体执行时，直接调出指定任务的原生 Agent 界面（默认 view=native），不让用户先去 Agent 空间找标签。不支持同会话实时附着时如实说明，绝不另起任务冒充；仅明确要求查看日志时用 view=live；不重新派发任务；收到打开回执才能说已打开。只问进度用 task_get。".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "task_id":{"type":"string","description":"task_list 中的完整或短任务 ID"},
             "view":{"type":"string","enum":["live","native"],"default":"native"}

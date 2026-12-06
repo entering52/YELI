@@ -648,38 +648,6 @@ async fn sweep_graceful_degradation_tools() {
         .expect("ask 应直通成功");
     assert!(r.contains("确认"), "ask 返回: {r}");
 
-    // switch_mode：单向阶梯的两面都要真跑——sweep_app 已 manage ConfigManager，
-    // 本工具会真实读写 chat.mode，故断言配置落盘而非只看返回值。
-    let cm = app.state::<crate::config::ConfigManager<MockRuntime>>();
-    // ① 默认（chat.mode 未配置）视作 build → 切 build 是「降级」，必被拒
-    let r = call(
-        &app,
-        "switch_mode",
-        r#"{"mode":"build","reason":"巡检"}"#,
-        &ws_path,
-    )
-    .await
-    .expect_err("当前已是干活档，切到干活应被阶梯校验拒绝");
-    assert!(r.contains("降级"), "降级拒绝应说明原因: {r}");
-    assert_eq!(cm.get_raw("chat.mode").as_str(), None, "被拒的切换不得写盘");
-    // ② 置为计划档后可向上切到干活 → 真实落盘 + 回传「下一回合生效」
-    cm.set_raw("chat.mode", serde_json::json!("chat"))
-        .expect("置 chat.mode 失败");
-    let r = call(
-        &app,
-        "switch_mode",
-        r#"{"mode":"build","reason":"巡检需要写文件"}"#,
-        &ws_path,
-    )
-    .await
-    .expect("计划档切到干活应成功");
-    assert!(r.contains("下一回合"), "返回须提示下一回合生效: {r}");
-    assert_eq!(
-        cm.get_raw("chat.mode").as_str(),
-        Some("build"),
-        "chat.mode 应已落盘"
-    );
-
     cleanup(&app);
 }
 
@@ -835,7 +803,7 @@ async fn sweep_media_video_rejects_too_many_frames() {
 /// `sweep_covers_full_catalog` 只断言 `SWEPT_BUILTIN_TOOLS` 与 `TOOL_CATALOG`
 /// 的内置集**集合相等**——它**无法**验证名单里的某个名字是否真有一组参数驱动过。
 /// 所以「把名字加进本表」与「写一个驱动用例」是**两件独立的事**，只做前者会
-/// **通过测试却什么都没测**（`switch_mode` 首版即如此）。
+/// **通过测试却什么都没测**。
 ///
 /// 新增工具时的正确顺序：**先写用例，再把名字加进本表**——这样名单里的每一项
 /// 都是刚被实际跑过的。反序（先加名后忘记写用例）不会报错，只会静默虚报。
@@ -893,7 +861,6 @@ const SWEPT_BUILTIN_TOOLS: &[&str] = &[
     "bash_kill",
     // IM
     "im_send",
-    "switch_mode",
     "task_view",
     // 2026-09-24：媒体生成。驱动用例 sweep_media_tools_guarded 跑的是**默认关闭闸门**
     // 与**引用形状校验**两条确定性路径——不联网、不扣费。生成链路本身的可判定证据在
@@ -908,7 +875,7 @@ const SWEPT_BUILTIN_TOOLS: &[&str] = &[
 /// **机械堵死"只登记不驱动"**（2026-09-15）。
 ///
 /// `sweep_covers_full_catalog` 只做集合相等断言——把名字加进 `SWEPT_BUILTIN_TOOLS`
-/// 却忘了写用例，它照样绿（`switch_mode` 首版即如此，等于测试虚报覆盖）。
+/// 却忘了写用例，它照样绿（等于测试虚报覆盖）。
 ///
 /// 本测试扫自己的源码：名单里每个名字都必须在**代码行**（非注释）里
 /// 以 `"<name>"` 形式**至少出现两次**——一次是名单本身，一次是 `call(...)` 调用点。

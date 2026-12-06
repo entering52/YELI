@@ -3,10 +3,7 @@ use super::*;
 #[tokio::test]
 async fn test_dispatch_tool_curated_turn_enforces_allowlist() {
     let (_app, handle, _store_lock) = mock_app();
-    for (mode, kind) in [
-        (AgentMode::Pure, TurnKind::Normal),
-        (AgentMode::Build, TurnKind::Perception),
-    ] {
+    for (mode, kind) in [(AgentMode::Full, TurnKind::Perception)] {
         let mut request = make_request(vec![]);
         request.agent_mode = mode;
         request.turn_kind = kind;
@@ -36,14 +33,14 @@ async fn test_dispatch_tool_curated_turn_enforces_allowlist() {
 }
 
 #[tokio::test]
-async fn test_dispatch_tool_chat_mode_uses_catalog_allowlist() {
+async fn test_dispatch_tool_minimal_mode_uses_catalog_allowlist() {
     let (_app, handle, _store_lock) = mock_app();
-    let mut request = make_request(crate::ai_chat::tools::chat_tool_definitions());
-    request.agent_mode = AgentMode::Chat;
+    let mut request = make_request(crate::ai_chat::tools::minimal_tool_definitions());
+    request.agent_mode = AgentMode::Minimal;
     request.tools_curated = true;
     dispatch_tool::<tauri::test::MockRuntime>(&handle, &request, "task_list", "{}", "c1")
         .await
-        .expect("Chat 目录内工具应正常执行");
+        .expect("Minimal 目录内工具应正常执行");
     let err = dispatch_tool::<tauri::test::MockRuntime>(
         &handle,
         &request,
@@ -52,7 +49,7 @@ async fn test_dispatch_tool_chat_mode_uses_catalog_allowlist() {
         "c1",
     )
     .await
-    .expect_err("Chat 不得执行目录外工具");
+    .expect_err("Minimal 不得执行目录外工具");
     assert!(err.contains("白名单"), "{err}");
 }
 

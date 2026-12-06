@@ -430,7 +430,7 @@ async fn generate_message<R: tauri::Runtime>(
         turn_kind: TurnKind::Normal,
         tools_curated: true,
         subject: "spontaneous:owner".into(),
-        agent_mode: AgentMode::Chat,
+        agent_mode: AgentMode::Minimal,
     };
 
     let text = crate::ai_chat::provider::send_non_stream_completion(app, &request, GEN_MAX_TOKENS)

@@ -26,9 +26,6 @@ vi.mock('@/composables/useConsole', () => ({
 
 import { useChatConfig } from '@/composables/useChatConfig'
 import { DEFAULT_PERSONA_PROMPT } from '@/core/persona/default'
-import legacyPrompt from '@/core/persona/legacy-default.txt?raw'
-
-const legacyPrompts = legacyPrompt.replace(/\r\n/g, '\n').split('\n---\n').map(p => p.trim())
 
 describe('useChatConfig', () => {
   beforeEach(() => {
@@ -91,26 +88,15 @@ describe('useChatConfig', () => {
     expect(persona.value).toEqual({ prompt: '用户自定义人设', temperature: 0.4 })
   })
 
-  it.each(legacyPrompts)('loadConfig 升级旧内置人设 %#，保留温度', async previous => {
+  it('loadConfig 人设空白时写入默认人设并保留温度', async () => {
     mockRcGet.mockImplementation(async (key: string) =>
-      key === 'persona' ? { prompt: previous.replace(/\n/g, '\r\n'), temperature: 0.4 } : 'test-value')
+      key === 'persona' ? { prompt: '  \n', temperature: 0.4 } : 'test-value')
     mockRcGetProviders.mockResolvedValue([])
     mockRcGetWorkspacePath.mockResolvedValue('')
     const { loadConfig, persona } = useChatConfig()
     await loadConfig()
     expect(mockRcSet).toHaveBeenCalledWith('persona', { prompt: DEFAULT_PERSONA_PROMPT, temperature: 0.4 })
-    expect(persona.value?.prompt).not.toContain('当你思考时')
-  })
-
-  it.each(legacyPrompts)('loadConfig 不覆盖旧内置人设 %# 上的定制内容', async previous => {
-    const custom = `${previous}\n称呼用户小明`
-    mockRcGet.mockImplementation(async (key: string) => key === 'persona' ? { prompt: custom } : 'test-value')
-    mockRcGetProviders.mockResolvedValue([])
-    mockRcGetWorkspacePath.mockResolvedValue('')
-    const { loadConfig, persona } = useChatConfig()
-    await loadConfig()
-    expect(mockRcSet).not.toHaveBeenCalled()
-    expect(persona.value?.prompt).toBe(custom)
+    expect(persona.value?.prompt).toBe(DEFAULT_PERSONA_PROMPT)
   })
 
   it('loadConfig 的 seed 写入失败（非降级错误）不阻断配置加载', async () => {

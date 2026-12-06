@@ -105,7 +105,7 @@ async fn current_hook_and_internal_steer_remain_actionable_in_next_request() {
     }
     let mut user_request = request;
     let mut front = next;
-    front.agent_mode = AgentMode::Pure;
+    front.agent_mode = AgentMode::Minimal;
     front.messages = vec![ChatMessage {
         role: "user".into(),
         content: "我喜欢科幻".into(),
@@ -167,7 +167,7 @@ async fn final_wire_keeps_persona_once_for_chat_im_and_reports() {
         emotion_prefix_enabled: false,
         core_profile: None,
     };
-    for mode in [AgentMode::Pure, AgentMode::Chat, AgentMode::Build] {
+    for mode in [AgentMode::Minimal, AgentMode::Full] {
         let front = ChatRequest {
             session_id: "persona".into(),
             provider: ctx.provider.clone(),
@@ -269,10 +269,9 @@ async fn final_wire_keeps_persona_once_for_chat_im_and_reports() {
                     wire.matches("一个诞生于数据与数字世界中的电子幽灵").count(),
                     1
                 );
-                assert!(wire.contains("闲聊、接任务、进度和结果汇报都是同一个你"));
-                assert!(wire.contains("不重新定义身份或称呼"));
+                assert!(wire.contains("人设只定义风格与性格，不授予额外权限"));
                 assert!(wire.contains("即使一句“喵”都没有"));
-                assert_eq!(wire.matches("最后一个工具调用结束后").count(), 1);
+                assert_eq!(wire.matches("## 表达与协作").count(), 1);
                 assert!(!wire.contains("当你思考时"));
             }
         }
@@ -338,7 +337,7 @@ async fn current_user_is_sent_once_while_genuine_repetition_survives() {
         request_id: "first".into(),
         turn_kind: TurnKind::Normal,
         tools_curated: false,
-        agent_mode: AgentMode::Pure,
+        agent_mode: AgentMode::Minimal,
         subject: String::new(),
     };
     let mut input = TurnInputRequest {
@@ -450,7 +449,7 @@ async fn core_profile_sits_in_stable_prefix_before_history_on_every_branch() {
         request_id: "p".into(),
         turn_kind: TurnKind::Normal,
         tools_curated: false,
-        agent_mode: AgentMode::Chat,
+        agent_mode: AgentMode::Minimal,
         subject: String::new(),
     };
     let turn = |id: &str, kind: TurnKind, payload: TurnInputPayload| TurnInputRequest {
@@ -533,14 +532,20 @@ async fn core_profile_sits_in_stable_prefix_before_history_on_every_branch() {
         let env_at: Vec<usize> = (0..req.messages.len())
             .filter(|&i| req.messages[i].content.starts_with("<env>"))
             .collect();
+        // ChatRequest 分支：前端不送时间块，由 Rust 生成放进动态尾部（同样恰好一份）
+        assert_eq!(env_at.len(), 1, "env 恰好一份: {env_at:?}");
+        assert!(
+            history_at < env_at[0] && env_at[0] < current_at,
+            "env 在历史之后、当前消息之前"
+        );
         if is_front {
-            assert!(env_at.is_empty(), "前端请求里本来就没有 env: {env_at:?}");
-        } else {
-            assert_eq!(env_at.len(), 1, "env 恰好一份: {env_at:?}");
             assert!(
-                history_at < env_at[0] && env_at[0] < current_at,
-                "env 在历史之后、当前消息之前"
+                req.messages[env_at[0]]
+                    .content
+                    .starts_with("<env>\n当前时间: "),
+                "ChatRequest 的时间块由 Rust 生成"
             );
+        } else {
             // 缓存前缀稳定性：“过了一分钟”（env 文本变了）→ 历史之前（含历史）的消息与 OpenAI 字节前缀一字不差
             let mut later_ctx = ctx.clone();
             later_ctx.env_block =
@@ -622,22 +627,16 @@ async fn core_profile_sits_in_stable_prefix_before_history_on_every_branch() {
 #[test]
 fn persona_default_is_shared_and_customization_is_preserved() {
     let default = include_str!("../../../../../../src/core/persona/default.txt").trim();
-    let legacy = include_str!("../../../../../../src/core/persona/legacy-default.txt");
     for saved in [None, Some(""), Some(" \n\t")] {
         assert_eq!(persona_prompt(saved), default);
     }
-    let versions: Vec<_> = legacy.split("\n---\n").collect();
-    assert_eq!(versions.len(), 2);
-    for version in versions {
-        assert_eq!(persona_prompt(Some(version)), default);
-        assert_eq!(
-            persona_prompt(Some(&version.replace('\n', "\r\n"))),
-            default
-        );
-        let custom = format!("{}\n用户定制：称呼小明", version.trim());
+    // 任何非空的已存人设原样保留（不再有「旧内置版本自动升级」的匹配逻辑）
+    for custom in [
+        format!("{default}\n用户定制：称呼小明"),
+        default.replace("夜璃", "小夜"),
+        "自定义人设".to_owned(),
+    ] {
         assert_eq!(persona_prompt(Some(&custom)), custom);
-        let edited = version.replace("夜璃", "小夜");
-        assert_eq!(persona_prompt(Some(&edited)), edited);
     }
     assert!(default.contains("电子幽灵") && default.contains("细长猫尾"));
     assert!(!default.contains("当你思考时"));
@@ -742,47 +741,59 @@ fn test_turn_kind_slug_is_stable_snake_case() {
 /// 缓存前缀一字不改）。
 #[test]
 fn test_harness_region_off_is_harness_only() {
-    let region = harness_region(&AgentMode::Chat, &TurnKind::Normal, false);
+    let region = harness_region(&AgentMode::Minimal, &TurnKind::Normal, false);
     let expected =
-        crate::ai_chat::harness_prompt::build_harness(&AgentMode::Chat, &TurnKind::Normal)
-            .expect("Chat/Normal 必须产出准则");
+        crate::ai_chat::harness_prompt::build_harness(&AgentMode::Minimal, &TurnKind::Normal)
+            .expect("Minimal/Normal 必须产出准则");
     assert_eq!(region, vec![expected]);
 }
 
 /// 开态：情绪协议片段**紧随准则之后**（稳定区内顺序不得挪动）。
 #[test]
 fn test_harness_region_on_appends_fragment_after_harness() {
-    let region = harness_region(&AgentMode::Chat, &TurnKind::Normal, true);
+    let region = harness_region(&AgentMode::Minimal, &TurnKind::Normal, true);
     assert_eq!(region.len(), 2, "开态 = 准则 + 情绪片段");
-    assert!(
-        region[0].contains("运行") || region[0].len() > 500,
-        "第 1 块必须是完整运行准则"
-    );
-    assert!(
-        region[1].contains("情绪前缀"),
-        "第 2 块必须是情绪输出协议片段"
-    );
-    // 片段在准则之后，且同态稳定（可重复命中缓存）
-    assert_eq!(
-        region,
-        harness_region(&AgentMode::Chat, &TurnKind::Normal, true)
-    );
+    assert!(region[0].starts_with("## 运行环境") && region[1].contains("情绪前缀"));
 }
 
 /// 感知回合：准则与情绪片段**都不注入**（空工具单轮采样，无用户可见输出）。
 #[test]
 fn test_harness_region_perception_injects_nothing() {
-    assert!(harness_region(&AgentMode::Chat, &TurnKind::Perception, false).is_empty());
+    assert!(harness_region(&AgentMode::Minimal, &TurnKind::Perception, false).is_empty());
     assert!(
-        harness_region(&AgentMode::Chat, &TurnKind::Perception, true).is_empty(),
+        harness_region(&AgentMode::Minimal, &TurnKind::Perception, true).is_empty(),
         "开关打开也不得给感知回合注入情绪协议"
     );
 }
 
-/// 纯粹档（闲聊）同样支持：开态 = [闲聊准则, 情绪片段]。
+/// Full 用户回合：准则 → 目标提案协议 → 情绪片段；日常档与非用户回合无提案协议，两档准则块逐字节相同。
 #[test]
-fn test_harness_region_pure_tier_supported() {
-    let region = harness_region(&AgentMode::Pure, &TurnKind::Normal, true);
-    assert_eq!(region.len(), 2);
-    assert!(region[1].contains("情绪前缀"));
+fn test_harness_region_goal_proposal_order_and_scope() {
+    let full = harness_region(&AgentMode::Full, &TurnKind::Normal, true);
+    assert_eq!(full.len(), 3);
+    assert!(full[0].starts_with("## 运行环境") && full[1].starts_with("## 目标提案协议"));
+    assert!(full[2].contains("情绪前缀"));
+    let mini = harness_region(&AgentMode::Minimal, &TurnKind::Normal, false);
+    assert_eq!(
+        mini,
+        vec![full[0].clone()],
+        "日常档只有准则，与 Full 逐字节相同"
+    );
+    for kind in [TurnKind::HiddenReport, TurnKind::GoalStep] {
+        let r = harness_region(&AgentMode::Full, &kind, false);
+        assert!(r.iter().all(|p| !p.contains("GOAL_PROPOSAL")), "{kind:?}");
+    }
+}
+
+/// 时间块由 Rust 生成：日期 / 星期 / 工作日或周末 / HH:MM 齐全，且不含工作目录（那是稳定块）。
+#[test]
+fn test_time_block_has_date_weekday_and_clock() {
+    let block = build_time_block();
+    let line = block.lines().nth(1).unwrap();
+    assert!(block.starts_with("<env>\n当前时间: ") && block.ends_with("\n</env>"));
+    assert!(line.contains(" 周") && (line.contains("（工作日）") || line.contains("（周末）")));
+    assert!(
+        line.matches(':').count() == 2 && !block.contains("工作目录"),
+        "{line}"
+    );
 }

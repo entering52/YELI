@@ -206,8 +206,8 @@ const deleteSession = async (id: string) => {
   }
 }
 
-// ── Agent 模式切换（chat=闲聊·安全工具集 / build=干活·全量工具 / pure=纯粹·零工具）──
-// 分段控件（seg）三按钮直选；发送中禁切（本回合 request 已按旧模式构建并发出，
+// ── Agent 模式切换（minimal=日常·安全工具集 / full=工作·全量工具）──
+// 分段控件（seg）两按钮直选；发送中禁切（本回合 request 已按旧模式构建并发出，
 // 切换只影响下一回合，UI 状态与实际不符会误导，干脆锁住）
 const selectAgentMode = (mode: AgentModeValue) => {
   if (isSending.value || agentMode.value === mode) return
@@ -477,7 +477,7 @@ onUnmounted(() => { stopAutoVoice(); stopTTS(); destroySessionListener(); destro
 
     <!-- 主区域 -->
     <main class="main-content">
-      <!-- 顶栏：菜单 + 会话标题 | 状态 chip | 闲聊/干活分段控件 + 取消 + 清空 -->
+      <!-- 顶栏：菜单 + 会话标题 | 状态 chip | 日常/工作分段控件 + 取消 + 清空 -->
       <header class="chat-header">
         <div class="header-left">
           <button class="icon-btn" @click="toggleSidebar" title="收起/展开会话列表" aria-label="收起或展开会话列表">
@@ -493,33 +493,24 @@ onUnmounted(() => { stopAutoVoice(); stopTTS(); destroySessionListener(); destro
           </span>
         </div>
         <div class="header-right">
-          <!-- 模式三态（2026-08-28 更名重排）：pure=闲聊（零工具一问一答）/ chat=计划（安全工具子集）/ build=干活（全量）。
-               内部键不变（chat.mode 持久化兼容），仅显示标签与顺序调整 -->
+          <!-- 模式两档：minimal=日常（安全工具子集）/ full=工作（全量）。持久化键 chat.mode -->
           <div class="seg" role="group" aria-label="Agent 模式">
             <button
               class="seg-item"
-              :class="{ active: agentMode === 'pure' }"
+              :class="{ active: agentMode === 'minimal' }"
               :disabled="isSending"
-              :aria-pressed="agentMode === 'pure'"
-              title="闲聊模式：一问一答，不使用任何工具，只有干净的对话"
-              @click="selectAgentMode('pure')"
-            >闲聊</button>
+              :aria-pressed="agentMode === 'minimal'"
+              title="日常模式：只用安全轻量工具（记忆/待办/搜索），适合日常聊天与陪伴"
+              @click="selectAgentMode('minimal')"
+            >日常</button>
             <button
               class="seg-item"
-              :class="{ active: agentMode === 'chat' }"
+              :class="{ active: agentMode === 'full' }"
               :disabled="isSending"
-              :aria-pressed="agentMode === 'chat'"
-              title="计划模式：只用安全轻量工具（记忆/待办/搜索），适合日常规划与陪伴"
-              @click="selectAgentMode('chat')"
-            >计划</button>
-            <button
-              class="seg-item"
-              :class="{ active: agentMode === 'build' }"
-              :disabled="isSending"
-              :aria-pressed="agentMode === 'build'"
-              title="干活模式：可用文件、终端、联网等全部工具（可在设置「AI 工具权限」中关闭）"
-              @click="selectAgentMode('build')"
-            >干活</button>
+              :aria-pressed="agentMode === 'full'"
+              title="工作模式：可用文件、终端、联网等全部工具（可在设置「AI 工具权限」中关闭）"
+              @click="selectAgentMode('full')"
+            >工作</button>
           </div>
           <button v-if="isSending" class="icon-btn danger" @click="cancelChat" title="取消发送" aria-label="取消发送">
             <svg viewBox="0 0 16 16" width="13" height="13"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -675,7 +666,7 @@ onUnmounted(() => { stopAutoVoice(); stopTTS(); destroySessionListener(); destro
 }
 @keyframes chip-pulse { 50% { opacity: 0.35; } }
 
-/* ── 闲聊/干活 分段控件（原型 seg / seg-item）── */
+/* ── 日常/工作 分段控件（原型 seg / seg-item）── */
 .seg {
   display: inline-flex; padding: 2px; gap: 2px;
   border-radius: var(--radius-full);

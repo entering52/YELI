@@ -11,8 +11,8 @@ import { SKILLS_LIST_KEY, type AgentSkill } from '@/core/SkillManager'
 import { resolvePersonaPrompt } from '@/core/persona/default'
 import { isConfigDegradedError } from '@/api/rpc'
 
-/** Agent 模式三态：chat=闲聊（安全工具子集）/ build=干活（全量）/ pure=纯粹（零工具） */
-export type AgentModeValue = 'chat' | 'build' | 'pure'
+/** Agent 模式两档：minimal=日常（安全工具子集，默认）/ full=工作（全量） */
+export type AgentModeValue = 'minimal' | 'full'
 
 export function useChatConfig() {
   const rc = useRustConfig()
@@ -54,7 +54,7 @@ export function useChatConfig() {
     addLog('info', 'Config_Load', `已加载 ${providers.length} 个 AI 引擎, activeId='${activeAiId.value}'`)
   }
 
-  // 仅更新空值或逐字匹配的旧内置人设，保留用户定制及温度。
+  // 仅在人设为空时写入内置默认人设，已有人设（含温度）原样保留。
   async function seedDefaultPersona(saved: PersonaConfig | null): Promise<void> {
     const prompt = resolvePersonaPrompt(saved?.prompt)
     if (saved?.prompt === prompt) {
@@ -113,17 +113,16 @@ export function useChatConfig() {
     } catch (e) { addLog('warning', 'FileSystem', String(e)) }
   }
 
-  // ── Agent 模式（2026-08-19）：chat=闲聊（安全工具子集）/ build=干活（全量）──
-  // 纯粹模式（2026-08-26，聊天室三态第三档）：pure=一问一答零工具，干净纯粹
-  // 持久化于 chat.mode；默认 build 保持现状行为（静默切换工具集会让人困惑）
-  const agentMode = ref<AgentModeValue>('build')
+  // ── Agent 模式：minimal=日常（安全工具子集，默认）/ full=工作（全量）──
+  // 持久化于 chat.mode；未配置或值非法一律回落 minimal
+  const agentMode = ref<AgentModeValue>('minimal')
 
   async function loadAgentMode() {
     try {
       const v = await rc.get<string>('chat.mode')
-      agentMode.value = v === 'chat' || v === 'pure' ? v : 'build'
+      agentMode.value = v === 'full' ? 'full' : 'minimal'
     } catch {
-      agentMode.value = 'build'
+      agentMode.value = 'minimal'
     }
   }
 
@@ -162,18 +161,10 @@ export function useChatConfig() {
         const aid = await rc.get<string>('providers.activeId')
         if (aid) activeAiId.value = aid
       }
-      // ── 以下两键是 agent 可写配置（config_set / switch_mode 工具）的**回灌点** ──
-      // 两者都是 per-window 模块态（agentMode / workspacePath 均为 ref），因此
-      // 每个窗口都要各自注册这条监听（CLAUDE.md「多窗口 App — 模块级状态在每个
-      // 窗口独立初始化」）。不回灌 = 配置写了等于没写。
+      // ── 以下一键是 agent 可写配置（config_set 工具）的**回灌点** ──
+      // workspacePath 是 per-window 模块态（ref），因此每个窗口都要各自注册这条监听
+      // （CLAUDE.md「多窗口 App — 模块级状态在每个窗口独立初始化」）。不回灌 = 配置写了等于没写。
       //
-      // chat.mode（2026-09-15）：AI 经 switch_mode 工具切模式后回灌 agentMode。
-      // 不回灌则下一回合 buildChatRequest 仍带旧 agent_mode，工具集不会变——
-      // 而工具返回给 LLM 的话是"已切换"，模型会据此认为自己切成功了。
-      if (key === 'chat.mode') {
-        await loadAgentMode()
-        addLog('info', 'Config_Sync', `模式已切换为 ${agentMode.value}（来自 config://changed）`)
-      }
       // workspace.path（2026-09-15）：修复一处真实缺陷——本键此前**没有任何**监听方，
       // 而 useChat.ts 每回合都把它塞进 ChatRequest.workspace_path。于是 AI 用
       // config_set 改了工作目录后：落盘成功、config_get 读得到新值（AI 据此认为

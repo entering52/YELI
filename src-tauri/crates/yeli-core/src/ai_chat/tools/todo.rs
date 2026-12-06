@@ -837,10 +837,10 @@ pub(crate) fn format_todo_list(s: &TodoState) -> String {
 // ─────────────────────────────────────────────────────────────────────
 // 定时提醒（2026-11-02，真机实测信任短板修复）
 //
-// 现症：带时间的待办只被动记账，到点不响；且闲聊档被问「到点你会提醒我吗」时
-// 没有能力告知注入（settings_notice 触发词不含「提醒」），模型只能自由发挥——
+// 现症：带时间的待办只被动记账，到点不响；且被问「到点你会提醒我吗」时
+// 没有能力告知可依，模型只能自由发挥——
 // 真机实测同一条待办重启前后给出相反承诺。能力边界的**单一事实来源**是
-// `harness_prompt::sections::REMINDER_CAPABILITY`（Build/Chat 常驻 + Pure 按需），
+// `harness_prompt::sections::REMINDER_CAPABILITY`（Minimal/Full 两档常驻），
 // 本节实现它承诺的部分；砍掉本节必须同步改那份声明，否则就是新的自述不一致。
 //
 // 闭环：todo add 带 remind_at → 后台 30s 扫描（reminder_tick）→ 到点未提醒的

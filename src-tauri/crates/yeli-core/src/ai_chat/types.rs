@@ -244,21 +244,18 @@ fn default_danger_level() -> DangerLevel {
     DangerLevel::Confirm
 }
 
-/// Agent 模式（2026-08-19，参照 QwenPaw modes 的模式即插件设计）：
-/// - `Build` — 干活模式（wire 默认）：全量内置工具 + 插件工具，现状行为不变
-/// - `Chat` — 闲聊模式：陪伴对话专用安全子集（recall/websearch/todo 等），
+/// Agent 模式（两档，UI 标签「日常」/「工作」）：
+/// - `Minimal` — 日常（wire 默认）：陪伴对话专用安全子集（recall/websearch/todo 等），
 ///   由 turn_executor 统一收窄并置 tools_curated——解决「陪聊却背着 36 个工具」
 ///   的注意力稀释问题；IM 回合同样使用该子集。
-/// - `Pure` — 纯粹模式：一问一答零工具（tools 清空 + curated），干净纯粹——
-///   用户明确不想要任何工具行为时的选择（2026-08-26，聊天室三态第三档）。
+/// - `Full` — 工作：全量内置工具 + 插件工具。
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub enum AgentMode {
     #[default]
-    Build,
-    Chat,
-    Pure,
+    Minimal,
+    Full,
 }
 
 /// 回合类型（SessionLoop TurnKind，L1-L2 五值）：
@@ -328,7 +325,7 @@ pub struct ChatRequest {
     /// IM 回合只可能是机主本人，恒传空串；开放多用户须改 "{channel}:{user_id}"，防跨主体召回。
     #[serde(default)]
     pub subject: String,
-    /// Agent 模式：Chat = 闲聊安全子集（turn_executor 收窄）；Build = 全量（默认）
+    /// Agent 模式：Minimal = 日常安全子集（turn_executor 收窄，默认）；Full = 全量
     #[serde(default)]
     pub agent_mode: AgentMode,
 }

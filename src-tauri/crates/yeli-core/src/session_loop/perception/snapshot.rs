@@ -2170,7 +2170,7 @@ async fn run_screen_summary<R: tauri::Runtime>(
         turn_kind: TurnKind::Normal,
         tools_curated: true,
         subject: "env:screen".into(),
-        agent_mode: AgentMode::Chat,
+        agent_mode: AgentMode::Minimal,
     };
 
     // 4) provider 解析含 await，不能沿用截图前的授权；紧贴出站重新核验。

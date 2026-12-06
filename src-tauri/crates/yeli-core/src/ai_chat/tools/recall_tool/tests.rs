@@ -405,10 +405,10 @@ async fn plain_text_args_are_treated_as_query() {
 /// 兼容别名：`history` 仍可分发执行，但不在模型可见的任何工具集里。
 #[test]
 fn history_is_a_hidden_compat_alias() {
-    use crate::ai_chat::tools::{builtin_tool_definitions, chat_tool_definitions, tool_meta};
+    use crate::ai_chat::tools::{builtin_tool_definitions, minimal_tool_definitions, tool_meta};
     let visible: Vec<String> = definitions()
         .into_iter()
-        .chain(chat_tool_definitions())
+        .chain(minimal_tool_definitions())
         .chain(builtin_tool_definitions())
         .map(|d| d.name)
         .collect();
@@ -418,6 +418,6 @@ fn history_is_a_hidden_compat_alias() {
     );
     assert!(visible.iter().any(|n| n == "memory"));
     let m = tool_meta("history").expect("兼容别名仍在目录里（danger/并行分类/汇报放行）");
-    assert!(!m.chat_tool && !m.builtin);
+    assert!(!m.minimal && !m.builtin);
     assert_eq!(m.danger, DangerLevel::Safe);
 }

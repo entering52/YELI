@@ -58,7 +58,7 @@ const collect = () => {
 // 文件变小 ⇒ 第 3 条判据会红，要求把数字一起下调：登记值一旦高于真实值就成了第二份真相。
 export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/ai_chat/stream.rs': 2334, // 2026-12-05 阶段二 2.2a 内联测试（tests / integration_tests / e2e_tests 三个模块）迁至 stream/{tests,integration_tests,e2e_tests}/：6947 → 2334；2026-12-04 阶段二删码（性格摘要块 + 活动计数）：7000 → 6947； // 2026-12-01 删除 compaction 注入段（checkpoint 全链路删除）：7013 → 7000；2026-11-27 OpenAI 思考流状态机修复 + 2 条回归：6947 → 7013；2026-11-26 全仓 cargo fmt：6929 → 6947；2026-11-24 夜间去重：6932 → 6929（内联 SystemTime 取时收敛到 runtime::history）；2026-11-23 思考分段：6934 → 6932（三处 reasoning 落点收为 record_reasoning）
-  'src-tauri/crates/yeli-core/src/runtime/agent_loop.rs': 2675, // 2026-12-05 阶段二 2.2a 内联测试并入 agent_loop/tests/（按主题分 7 个文件，原 budget_fuse / tool_contract 不动）：6334 → 2675；2026-12-04 阶段三清库（删回忆计费去重（claim_recall_billing 等）+ memory 工具去 request_id）：6431 → 6334；2026-12-04 阶段二删码（疲劳计费 e2e 测试随节律下线）：6541 → 6431； // 2026-11-26 全仓 cargo fmt：6348 → 6541；2026-11-24 夜间去重：6351 → 6348（内联 SystemTime 取时收敛到 runtime::history）；2026-11-02 budget 熔断：6398 → 6352（build_feedback 测试迁出至 agent_loop/tests/budget_fuse.rs）
+  'src-tauri/crates/yeli-core/src/runtime/agent_loop.rs': 2663, // 2026-12-06 模式两档化（删模式切换审计与零工具分支）：2675 → 2663；2026-12-05 阶段二 2.2a 内联测试并入 agent_loop/tests/（按主题分 7 个文件，原 budget_fuse / tool_contract 不动）：6334 → 2675；2026-12-04 阶段三清库（删回忆计费去重（claim_recall_billing 等）+ memory 工具去 request_id）：6431 → 6334；2026-12-04 阶段二删码（疲劳计费 e2e 测试随节律下线）：6541 → 6431； // 2026-11-26 全仓 cargo fmt：6348 → 6541；2026-11-24 夜间去重：6351 → 6348（内联 SystemTime 取时收敛到 runtime::history）；2026-11-02 budget 熔断：6398 → 6352（build_feedback 测试迁出至 agent_loop/tests/budget_fuse.rs）
   'src-tauri/crates/yeli-core/src/session_loop/perception/snapshot.rs': 3537, // 2026-12-04 阶段二：疲劳/相位改读 clock：3547 → 3537； // 2026-11-24 夜间去重：3550 → 3547（内联 SystemTime 取时收敛到 runtime::history）
   'src/views/SettingsView.vue': 2842, // 2026-12-04 阶段二：下线梦境面板：2904 → 2842； // 2026-12-04 下线性格/作息/关系三张设置卡入口：2919 → 2904；2026-12-01 删除 checkpoint 视图入口（useCheckpointViewer 全链路删除）：2922 → 2919；2026-11-10 删除原生 CUA 授权设置页：2926 → 2922
   'src-tauri/crates/yeli-core/src/runtime/session.rs': 2592, // 2026-12-04 RememberInput 补 pinned 字段，字面量改 ..Default：2593 → 2592；2026-11-11 CUA 恢复与监听生命周期收口至 session/
@@ -78,7 +78,7 @@ export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/chat_index.rs': 1716, // 2026-11-26 全仓 cargo fmt：1619 → 1716
   'src/composables/useStarMap.ts': 1602,
   'src-tauri/crates/yeli-core/src/anima/immune.rs': 1787, // 2026-12-02 修 MAX_ACTIVE_VERSIONS 归档不可达（定义"一簇=整条修订链" + 同步 ann + 4 条新测试）：1537 → 1787；2026-12-01 Memory 构造补 expires_at 字段：1536 → 1537；2026-11-26 全仓 cargo fmt：1531 → 1536
-  'src-tauri/crates/yeli-core/src/ai_chat/tools/mod.rs': 1161, // 2026-12-04 回忆工具定义迁至 tools/recall_tool.rs（memory+history 收口为单一入口）：1184 → 1161；2026-11-27 内联测试迁至 tools/tests.rs 再加 evolution_decide：1555 → 1184；2026-11-26 全仓 cargo fmt：1548 → 1555；2026-11-10 电脑控制免确认：1550 → 1548
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/mod.rs': 1135, // 2026-12-06 模式两档化（删模式切换工具与登记）：1161 → 1135；2026-12-04 回忆工具定义迁至 tools/recall_tool.rs（memory+history 收口为单一入口）：1184 → 1161；2026-11-27 内联测试迁至 tools/tests.rs 再加 evolution_decide：1555 → 1184；2026-11-26 全仓 cargo fmt：1548 → 1555；2026-11-10 电脑控制免确认：1550 → 1548
   'src-tauri/crates/yeli-core/src/session_loop/perception/activity.rs': 1436,
   'src-tauri/src/lib.rs': 1240, // 2026-12-04 阶段二删码（梦境/节律/性格循环）：1392 → 1240； // 2026-12-04 情绪基线不再读 rhythm：1408 → 1392；2026-12-04 摘除 9 条已无前端调用的 persona/rhythm/relation 命令注册：1417 → 1408；2026-12-04 周期 persona 聚合加调制总闸并压缩注释：1420 → 1417；2026-11-26 全仓 cargo fmt：1395 → 1420；2026-11-25 取时收敛：1404 → 1395（三处内联 SystemTime 改走 yeli_core::runtime::history，后者升 pub）；2026-11-11 CUA 状态收口至 core，限定只读窗口
   'src-tauri/src/lesson_phase0.rs': 1489, // 2026-11-26 全仓 cargo fmt：1202 → 1489
@@ -91,7 +91,7 @@ export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/orchestrator/acp/client.rs': 1309, // 2026-11-26 全仓 cargo fmt：1303 → 1309；2026-11-02 零下放拆除批（§7.292）：1321 → 1303（launch/launch_cancellable/handshake/new_session 参数链删 mcp_servers）
   'src-tauri/src/drift_guard.rs': 998, // 2026-12-05 阶段三 Commit 3：删 TS legacyDb.ts ↔ Rust 的跨端相等断言（常量真相回到 Rust）、加 db_merge 常量引用守卫：1016 → 998；2026-12-05 rpc.rs 拆成 rpc/ 目录，读源码改调 rpc::tests::read_all_rpc_sources：1023 → 1016；2026-12-04 history 工具收口，跨端锚只对 memory：1027 → 1023；2026-12-04 阶段二：删 persona::aggregate arity 守卫：1176 → 1027； // 2026-11-26 全仓 cargo fmt：1184 → 1176
   'src-tauri/crates/yeli-core/src/ai_chat/tools/task_tools.rs': 570, // 2026-11-26 全仓 cargo fmt：556 → 570；2026-11-12 原测试迁至 task_tools/tests.rs
-  'src-tauri/crates/yeli-core/src/runtime/turn.rs': 982, // 2026-11-12 来源归档迁至 turn/input_history.rs；2026-11-26 chat_history source 映射迁至同文件 chat_row_source
+  'src-tauri/crates/yeli-core/src/runtime/turn.rs': 964, // 2026-12-06 提示词拼装收口（时间块与目标提案协议迁入 Rust、删内容分拣）：966 → 964；2026-12-06 模式两档化（删模式告知注入与 Pure 分支）：982 → 966；2026-11-12 来源归档迁至 turn/input_history.rs；2026-11-26 chat_history source 映射迁至同文件 chat_row_source
   'src-tauri/crates/yeli-core/src/anima/graph.rs': 1131, // 2026-12-01 Memory 构造补 expires_at 字段：1130 → 1131；2026-11-26 全仓 cargo fmt：1118 → 1130；2026-11-24 夜间去重：1130 → 1118（内联 SystemTime 取时收敛到 runtime::history）；2026-11-24 夜间去重：1140 → 1130（本地 truncate_utf8 收敛到 runtime::history::truncate_str）
   'src-tauri/crates/yeli-core/src/orchestrator/acp/types.rs': 1137,
   'src-tauri/crates/yeli-core/src/anima/spontaneous.rs': 887, // 2026-12-03 状态持久化与清除代际守卫搬到 spontaneous/store.rs：914 → 887；2026-12-02 全仓 cargo fmt：912 → 914；2026-11-26 内联测试迁至 spontaneous/tests.rs（1124 → 912，同批收紧回应判据）
@@ -104,9 +104,9 @@ export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/session_loop/perception/win_events.rs': 995, // 2026-11-26 全仓 cargo fmt：990 → 995
   'src-tauri/crates/yeli-core/src/media/video.rs': 704, // 2026-11-24 夜间去重：710 → 704（内联 SystemTime 取时收敛到 runtime::history）；2026-11-12 原测试迁至 video/tests.rs
   'src/views/AnimaStarMapView.vue': 957, // 2026-11-24 958→957：truncatedContent 改走 core/text.truncateText
-  'src-tauri/crates/yeli-core/src/ai_chat/types.rs': 938, // 2026-11-26 全仓 cargo fmt：937 → 938
+  'src-tauri/crates/yeli-core/src/ai_chat/types.rs': 935, // 2026-12-06 模式两档化（AgentMode 收拢为两档）：938 → 935；2026-11-26 全仓 cargo fmt：937 → 938
   'src/views/settings/SkillSettings.vue': 940,
-  'src-tauri/crates/yeli-core/src/ai_chat/tools/tool_sweep.rs': 970, // 2026-11-26 全仓 cargo fmt：946 → 970；2026-11-23 表情锚定：949 → 946（task_output/task_view 共用 id_args）
+  'src-tauri/crates/yeli-core/src/ai_chat/tools/tool_sweep.rs': 937, // 2026-12-06 模式两档化（移出模式切换巡检用例）：970 → 937；2026-11-26 全仓 cargo fmt：946 → 970；2026-11-23 表情锚定：949 → 946（task_output/task_view 共用 id_args）
   'src-tauri/crates/yeli-core/src/ai_chat/tools/skill_tool.rs': 917, // 2026-11-26 全仓 cargo fmt：922 → 917
   // 2026-11-02 新登记（跨过 800 阈值）：设置页 SFC 内聚，主人配对卡片与 IM 配置强耦合，
   // 拆子组件会扩大改动面 —— 收口阶段不做重构，先入棘轮钉住不再增长。

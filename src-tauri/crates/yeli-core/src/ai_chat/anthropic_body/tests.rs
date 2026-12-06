@@ -523,13 +523,6 @@ fn test_anthropic_history_prefix_byte_identical_across_turns() {
 fn test_anthropic_first_turn_dynamic_blocks_not_in_system_and_anchor_stable() {
     let mut m = stable();
     m.extend(dynamic(1));
-    m.push(msg(
-        "system",
-        &super::super::harness_prompt::settings_notice(
-            &crate::ai_chat::types::AgentMode::Pure,
-            &[],
-        ),
-    ));
     m.push(msg("user", "hi"));
     let body = build_anthropic_request_body(&mk_req(m, ""));
     let sys = body["system"].as_array().unwrap();
@@ -549,7 +542,7 @@ fn test_anthropic_first_turn_dynamic_blocks_not_in_system_and_anchor_stable() {
     assert!(sys[0].get("cache_control").is_none() && sys[1].get("cache_control").is_none());
     // 动态内容全部进入当前 user 消息的提醒块，且 user 消息不带断点（无历史可缓存）
     let text = body["messages"][0]["content"].as_str().unwrap();
-    for need in ["当前时间", "<world>", "<environment>", "## 模式"] {
+    for need in ["当前时间", "<world>", "<environment>"] {
         assert!(text.contains(need), "提醒块缺 {need}: {text}");
     }
     assert!(message_breakpoints(&body).is_empty());

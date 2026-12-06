@@ -57,7 +57,7 @@ summary.json        机读汇总
 |---|---|---|
 | `01-hub` | 主控台渲染、状态卡数据、5 个导航入口、时钟时区 | 无 |
 | `02-chat-send` | 新建对话 → 输入 → 发送 → 等 LLM 回复 → 校验渲染 | **真实调用 LLM（计费）**，写入一个新会话 |
-| `03-chat-mode` | 闲聊 / 计划 / 干活 三态切换 + `aria-pressed` | 改 `chat.mode` 配置（结束恢复「干活」） |
+| `03-chat-mode` | 日常 / 工作 两档切换 + `aria-pressed` | 改 `chat.mode` 配置（结束恢复「工作」） |
 | `04-settings` | 15 个设置页签逐个切换 + 内容非空 + 内容互异 | 无（只读浏览） |
 | `05-agent-space` | Agent 空间主界面、终端、历史 | 会起一个 `powershell.exe` 子进程 |
 | `06-hub-interact` | 桌宠开关往返（创建/销毁）、工具菜单三项、Esc 收起 | 起/销毁 deskpet 窗口 |

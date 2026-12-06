@@ -116,9 +116,9 @@ fn test_single_loop_records_only_first_batch_errors() {
 
 /// 判据⑥（设计稿 §4.7，2026-09-19 改写）：**curated 回合不得注入任何工具**。
 ///
-/// 原判据写的是「Pure 档下 `prepared.tools` 为空」，但代码里没有 `PreparedTurn`
+/// 原判据写的是「`prepared.tools` 为空」，但代码里没有 `PreparedTurn`
 /// （见设计稿 1b-3 形态裁定）→ 原判据**不可满足**。等价的真实锚点是 `tools_curated`
-///（Pure 档落法 = 前端清空 tools + `tools_curated:true`，`ai_chat/types.rs:253`）。
+///（curated 回合 = 工具集已由 Rust 侧收窄 + `tools_curated:true`）。
 ///
 /// ⚠️ **不能用行为断言**（这是硬约束，勿再尝试）：`run_turn_body` 之后必然进
 /// `send_chat_request`（需真网络）；且 `_tool_router_slot` 的 Drop 守卫在函数结束时

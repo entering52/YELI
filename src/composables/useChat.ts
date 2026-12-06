@@ -210,7 +210,7 @@ export function useChat() {
       workspacePath: cfg.workspacePath.value,
       agentSkills: cfg.agentSkills.value,
       includeTools: true,
-      // Agent 模式：chat=闲聊（Rust 侧收窄为安全工具集）；build=干活全量（默认）
+      // Agent 模式：minimal=日常（Rust 侧收窄为安全工具集）；full=工作全量
       agentMode: cfg.agentMode.value,
     })
     if (!request) {
@@ -554,7 +554,7 @@ export function useChat() {
     agentSkills: cfg.agentSkills, saveSkills: cfg.saveSkills,
     // Skill/MCP 编辑入口迁入设置窗口后，聊天窗口经 config://changed 热同步内存态
     loadSkills: cfg.loadSkills, loadMcpConfigs: cfg.loadMcpConfigs,
-    // Agent 模式（chat=闲聊安全工具集 / build=干活全量），持久化于 chat.mode
+    // Agent 模式（minimal=日常安全工具集 / full=工作全量），持久化于 chat.mode
     agentMode: cfg.agentMode, setAgentMode: cfg.setAgentMode,
     // parts 模型：claimedLiveId（MessageList raw 流式判断）+ liveText（hub SpeechBubble）
     liveEntryId: claimedLiveId, liveText,

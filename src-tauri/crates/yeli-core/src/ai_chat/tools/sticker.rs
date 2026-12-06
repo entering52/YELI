@@ -30,7 +30,7 @@ pub const META: ToolMeta = ToolMeta {
     danger: DangerLevel::Safe,
     concurrent: false,
     report_safe: false,
-    chat_tool: false,
+    minimal: false,
     builtin: true,
     timeout_secs: TOOL_TIMEOUT_FAST_SECS,
     retry_on_timeout: false,
@@ -41,7 +41,7 @@ pub const META: ToolMeta = ToolMeta {
 pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "send_sticker".into(),
-        description: "发送一张表情包来表达情绪（内置 66 张猫娘表情 + 用户目录自定义表情）。先不确定有哪些时传 list:true 获取紧凑目录（id:标签）；之后用 id 精确指定，或用 emotion（neutral/happy/sad/angry/surprised/shy/thinking/sleepy）/query（如「晚安」「加油」）让系统匹配。channel: float 屏幕浮窗（默认，受全屏/会议否决与频率限制，可能返回 blocked）/ chat 直接插入聊天气泡（无需在正文贴图）/ im 通过 QQ 发给主人（免确认）。克制使用：情绪到位时偶尔一张，不要每句都发。".into(),
+        description: "发送一张表情包来表达情绪（内置 66 张猫娘表情 + 用户目录自定义表情）。先不确定有哪些时传 list:true 获取紧凑目录（id:标签）；之后用 id 精确指定，或用 emotion（neutral/happy/sad/angry/surprised/shy/thinking/sleepy）/query（如「晚安」「加油」）让系统匹配。channel: float 屏幕浮窗（默认，受全屏/会议否决与频率限制，可能返回 blocked）/ chat 直接插入聊天气泡（无需在正文贴图）/ im 通过 QQ 发给主人（免确认）。channel=chat 时表情已在聊天气泡里，不要在正文重复贴图；返回 blocked 就作罢，不要重试。克制使用：情绪到位时偶尔一张，不要每句都发。".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "id":{"type":"string","description":"表情 id，如 s17（list 可得）"},
             "emotion":{"type":"string","enum":CANONICAL_EMOTIONS,"description":"按情绪挑选"},

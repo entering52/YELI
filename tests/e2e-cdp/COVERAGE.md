@@ -37,7 +37,7 @@
 |---|---|---|
 | `01-hub` | 主控台渲染、状态卡、入口、时钟 | 无 |
 | `02-chat-send` | 新建对话 → 输入 → 发送 → 等 LLM 回复 | **真实调 LLM（计费）**，写一个新会话 |
-| `03-chat-mode` | 闲聊/计划/干活 三态 + `aria-pressed` | 改 `chat.mode`，结束恢复「干活」 |
+| `03-chat-mode` | 日常/工作 两档 + `aria-pressed` | 改 `chat.mode`，结束恢复「工作」 |
 | `04-settings` | 15 个页签切换 + 内容互异 | 无 |
 | `05-agent-space` | Agent 空间主界面 + 子页签 | 起 `powershell.exe` |
 | `06-hub-interact` | 桌宠开关往返、工具菜单三项、Esc 收起 | 起/销毁 deskpet |

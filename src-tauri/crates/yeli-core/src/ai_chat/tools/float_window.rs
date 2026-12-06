@@ -28,7 +28,7 @@ pub(super) const META: super::ToolMeta = super::ToolMeta {
     danger: DangerLevel::Safe,
     concurrent: false,
     report_safe: false,
-    chat_tool: false,
+    minimal: false,
     builtin: true,
     timeout_secs: super::TOOL_TIMEOUT_FAST_SECS,
     retry_on_timeout: false,
@@ -37,7 +37,7 @@ pub(super) const META: super::ToolMeta = super::ToolMeta {
 
 /// 模型看见的 schema（builtin_tool_definitions 引用）
 pub fn tool_definition() -> ToolDefinition {
-    ToolDefinition { name: "show_float".into(), description: "在屏幕安全位置显示一个不抢焦点的临时浮窗，用于需要用户注意、确认或展示任务状态时。不可滥用：仅在确实需要用户留意时调用（全屏应用运行中会被拒绝，频繁调用会被抑制）。style: notice 微型提醒 / conversation 对话气泡 / workspace 任务面板 / presence 极简存在；position 是偏好而非强制，系统按鼠标位置自动避让；返回 shown 或 blocked 及原因".into(),
+    ToolDefinition { name: "show_float".into(), description: "在屏幕安全位置显示一个不抢焦点的临时浮窗，用于需要用户注意、确认或展示任务状态时。不可滥用：仅在用户确实需要立即注意时调用（如长任务进度、待确认事项、任务完成），用户正在专注时不因不重要的信息打断；全屏应用运行中会被拒绝、频繁调用会被抑制，返回 blocked 时不要重试或换方式再弹。style: notice 微型提醒 / conversation 对话气泡 / workspace 任务面板 / presence 极简存在；position 是偏好而非强制，系统按鼠标位置自动避让；返回 shown 或 blocked 及原因".into(),
         input_schema: serde_json::json!({"type":"object","properties":{"content":{"type":"string","description":"显示内容（简洁，notice 建议 50 字内）"},"style":{"type":"string","enum":["notice","conversation","workspace","presence"]},"position":{"type":"string","enum":["top_right","bottom_right","near_cursor","left","right","center","auto"]},"duration":{"type":"number","description":"显示秒数（默认按样式：notice 6 / conversation 25 / workspace 40 / presence 5）"}},"required":["content"]}),
         output_schema: None, danger_level: DangerLevel::Safe }
 }

@@ -111,9 +111,8 @@ export interface ChatRequest {
   request_id?: string
   /** 工具集已收窄标记（Rust 侧 IM 回合设置；前端不填 = false 走全量注入） */
   tools_curated?: boolean
-  /** Agent 模式：'chat' = 闲聊（Rust 侧收窄为安全工具集）；'build' = 干活全量（默认）；
-   * 'pure' = 纯粹（一问一答零工具，Rust 侧清空全部工具） */
-  agent_mode?: 'chat' | 'build' | 'pure'
+  /** Agent 模式：'minimal' = 日常（Rust 侧收窄为安全工具集，默认）；'full' = 工作全量 */
+  agent_mode?: 'minimal' | 'full'
 }
 
 export interface ChatRequestMessage {

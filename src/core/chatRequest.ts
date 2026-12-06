@@ -43,13 +43,9 @@ function dangerForTool(name: string): 'safe' | 'confirm' | 'forbidden' {
   return 'confirm'
 }
 
-// 人设层出处标注（落点 2，2026-09-15）。**只标出处，不写优先级声明**——原先标签后
-// 带的「可覆盖风格与表达 / 不可覆盖安全边界、工具纪律、事实性要求」两句已于
-// 2026-09-15 删除：它主动宣称"有一部分规则可以谈"，而模型无从区别哪段 system 文本
-// 算"风格与表达"，反倒给注入留了抓手；后半句否定式列举对 LLM 也是弱约束。且它三档
-// 无差别注入，而「工具纪律」在 pure（零工具）/ chat（工具收窄）两档是无对象的概念
-// ——正是 harness_prompt 分档砍 ENV_FACTS / SAFETY 的同一判据。
-// 优先级由运行准则的语义规则保证（harness_prompt.rs 的 SAFETY / SAFETY_MIN，三档在场）。
+// 人设层出处标注。**只标出处，不写优先级声明**——声明"有一部分规则可以谈"，
+// 模型无从区别哪段 system 文本算"风格与表达"，反倒给注入留了抓手。
+// 优先级由运行准则的语义规则保证（harness_prompt 的「安全与边界」节，两档在场）。
 //
 // ⚠️ 标签本身没有任何解析器，纯文本，**防不住注入**——人设里写一行 `</persona>`
 // 就能伪造边界。真正的防线是运行准则「安全」节的语义规则：外部来源的内容一律
@@ -69,9 +65,8 @@ export interface ChatRequestOptions {
   includeTools?: boolean
   /** 额外的 system prompt 前缀，默认从 persona + 技能构建 */
   systemPromptOverride?: string
-  /** Agent 模式：'chat' = 闲聊（工具集由 Rust 侧收窄）；'build' = 干活全量（默认）；
-   * 'pure' = 纯粹（一问一答零工具） */
-  agentMode?: 'chat' | 'build' | 'pure'
+  /** Agent 模式：'minimal' = 日常（工具集由 Rust 侧收窄，默认）；'full' = 工作全量 */
+  agentMode?: 'minimal' | 'full'
 }
 
 export async function buildChatRequest(opts: ChatRequestOptions): Promise<ChatRequest | null> {
@@ -93,30 +88,21 @@ export async function buildChatRequest(opts: ChatRequestOptions): Promise<ChatRe
   } else {
     // 2026-08-19：移除 provider 前缀注入（原 OpenCode 模式 getProviderPrompt，按模型
     // ID 拼 "You are running on DeepSeek / Communication preferences..."）——全局
-    // markdown/JSON 格式指令与 persona 角色风格冲突，闲聊模式下尤其多余。输出风格
+    // markdown/JSON 格式指令与 persona 角色风格冲突，日常模式下尤其多余。输出风格
     // 完全由 persona 决定；结构化输出由工具 schema 按需约束。
     const personaText = resolvePersonaPrompt(opts.persona?.prompt)
     systemPrompt = `${PERSONA_OPEN}\n${personaText}\n${PERSONA_CLOSE}`
-    // 纯粹模式（2026-08-26）：干净纯粹——跳过技能 SOP 注入（无工具可调，
-    // SOP 只会诱导模型尝试不存在的工具链路），仅保留 persona 风格
-    if (opts.agentMode !== 'pure') {
-      // 一次性构建全部命中技能的 SOP 段（逐个调用会为每个 skill 重复输出
-      // 「## Agent Skill SOP」标题头，浪费 token 且结构混乱）
-      dynamicPrompt += buildSkillPrompt(smartFilterSkills(opts.agentSkills, opts.userText))
-    }
-    // L2 目标提案格式约束（QA 2026-08-23）：模型不吐 [GOAL_PROPOSAL] 标记时提案卡
-    // 无法渲染（goalProposal.ts 只认标记对），闲聊/纯粹模式无目标工具链路不注入
-    if (opts.agentMode !== 'chat' && opts.agentMode !== 'pure') {
-      systemPrompt += `\n\n## 目标提案协议\n仅当用户明确要求建立需要持续自主推进的长期目标时，在回复末尾独占一行输出提案（严格 JSON，勿加代码块围栏）：\n[GOAL_PROPOSAL]{"goal":"目标的一句话描述"}[/GOAL_PROPOSAL]\n此提案需用户确认。普通多步骤任务直接规划或委托执行，不因任务复杂就停在提案卡；同一任务已派发时不要再输出目标提案。`
-    }
+    // 一次性构建全部命中技能的 SOP 段（逐个调用会为每个 skill 重复输出
+    // 「## Agent Skill SOP」标题头，浪费 token 且结构混乱）
+    dynamicPrompt += buildSkillPrompt(smartFilterSkills(opts.agentSkills, opts.userText))
+    // 目标提案协议（[GOAL_PROPOSAL]）由 Rust runtime/turn.rs 按模式注入，前端不拼。
   }
 
   let tools: ToolDefinition[] = []
-  // 闲聊模式（2026-08-19）：工具集由 Rust 侧统一收窄（chat_tool_definitions，
+  // 日常模式：工具集由 Rust 侧统一收窄（minimal_tool_definitions，
   // 单一真相源——前端不镜像定义，避免重蹈 AGENT_TOOL_DEFINITIONS 漂移覆辙），
-  // 此处跳过前端注入（delegation/memory）防双份。
-  // 纯粹模式（2026-08-26）：零工具——前端跳过注入，Rust turn_executor 清空全部并置 curated。
-  const toolsSkipped = opts.agentMode === 'chat' || opts.agentMode === 'pure'
+  // 此处跳过前端注入（delegation/memory）防双份；Rust turn_executor 置 curated。
+  const toolsSkipped = opts.agentMode !== 'full'
   if (opts.includeTools !== false && !toolsSkipped) {
     const delegationTools = await getDelegationTools()
     const allTools = [...delegationTools]
@@ -133,26 +119,16 @@ export async function buildChatRequest(opts: ChatRequestOptions): Promise<ChatRe
     }))
   }
 
-  // Prompt Cache 前缀稳定性：工作目录 + persona 在前（可缓存），当前时间（分钟级
-  // 变化）仍排在前导区末尾——Rust turn.rs 会把含「当前时间」的块后移到历史之后
-  // （Anthropic 路径合并进末条 user 消息），前端无需自行重排。
-  // 星期感知（2026-08-16）：「今天是周末吗」「周五之前做完」类判断不再靠猜
-  // 周末标注（2026-08-17）：日期→星期→是否周末的两跳推理直接给答案
-  const now = new Date()
-  const weekday = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()]
-  const weekend = now.getDay() === 0 || now.getDay() === 6 ? '（周末）' : '（工作日）'
-  const timeStr = `${now.toLocaleDateString('zh-CN')} 星期${weekday}${weekend} ${now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+  // Prompt Cache 前缀稳定性：前端只送稳定块（工作目录 + persona）。当前时间（分钟级
+  // 变化）、目标提案协议、运行准则等全部由 Rust 侧 runtime/turn.rs 生成并按缓存友好的
+  // 顺序放置——前端不拼动态块，Rust 也不再靠内容分拣前端块。
   const messages: ChatRequestMessage[] = [
-    // 只留环境事实。原先内嵌的「## Windows 命令行须知」已并入运行准则的
-    // ENV_FACTS 片段（Rust 侧 ai_chat/harness_prompt.rs）——同一内容不在两处重复，
-    // 准则里那份还带工具映射表（只给禁令会导致模型瞎试 bash）。
     {
       role: 'system', content: `<env>\n工作目录: ${opts.workspacePath || ''}\n操作系统: Windows\n</env>`,
     },
-    { role: 'system', content: systemPrompt },   // persona（含出处标注，稳定）+ 目标提案协议
-    { role: 'system', content: `<env>\n当前时间: ${timeStr}\n</env>` },  // 动态，后置不破坏前缀
+    { role: 'system', content: systemPrompt },   // persona（含出处标注，稳定）
   ]
-  // ↑ 运行准则块由 Rust 侧 runtime/turn.rs 插在这三条**之后**、历史之前
+  // ↑ 运行准则块由 Rust 侧 runtime/turn.rs 插在这两条**之后**、历史之前
   //   （位置理由：缓存锚点取稳定区末块，准则放人设之后对 position/rposition
   //    两种锚点实现都不破坏；且靠后 = 离用户消息更近）。前端不注入准则——
   //    ChatRequest 还有 IM/隐藏回合等构造方，前端注入必然漏一半。
@@ -186,8 +162,8 @@ export async function buildChatRequest(opts: ChatRequestOptions): Promise<ChatRe
     workspace_path: opts.workspacePath || '',
     temperature: opts.persona?.temperature ?? null,
     round: 0,
-    // 模式标记：Rust turn_executor 据此处理——chat 替换为 chat_tool_definitions + curated，
-    // pure 清空全部工具 + curated；build（含未传默认）走全量注入
-    agent_mode: opts.agentMode ?? 'build',
+    // 模式标记：Rust turn_executor 据此处理——minimal（含未传默认）替换为
+    // minimal_tool_definitions + curated；full 走全量注入
+    agent_mode: opts.agentMode ?? 'minimal',
   }
 }

@@ -1533,8 +1533,8 @@ async fn dispatch_tool<R: tauri::Runtime>(
         ));
     }
     let allowed = match (&request.turn_kind, &request.agent_mode) {
-        (TurnKind::Perception, _) | (TurnKind::Normal, AgentMode::Pure) => false,
-        (TurnKind::Normal, AgentMode::Chat) => meta.is_some_and(|m| m.chat_tool),
+        (TurnKind::Perception, _) => false,
+        (TurnKind::Normal, AgentMode::Minimal) => meta.is_some_and(|m| m.minimal),
         _ if request.tools_curated => request.tools.iter().any(|tool| tool.name == name),
         _ => true,
     };
@@ -1747,18 +1747,6 @@ async fn dispatch_tool<R: tauri::Runtime>(
                         "AI_Tool",
                         &format!("tool '{}' rejected by user", name),
                     );
-                    // 模式切换的审计（2026-09-15）：批准路径由 execute_switch_mode_tool
-                    // 记录，拒绝/超时路径到不了那里——但用户否决同样需要留痕
-                    // （"谁在什么时候要求切模式、被拒了"）。此处是两条路径的唯一汇合点：
-                    // request_user_approval 的拒绝与 30s 超时都返回 approved=false
-                    // （fail-closed），故文案写"拒绝或超时"。
-                    if name == "switch_mode" {
-                        crate::ai_chat::tools::switch_mode::log_switch_denied(
-                            app,
-                            args,
-                            "拒绝或超时未答",
-                        );
-                    }
                     return Err(format!("工具 '{}' 被用户拒绝", name));
                 }
                 pre_approved = true; // L1-3: Confirm 门已批准本次调用 → 下游 bash 第二道门跳过

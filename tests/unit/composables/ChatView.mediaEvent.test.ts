@@ -32,7 +32,7 @@ vi.mock('@/composables/useChat', async () => {
       bubbleMessage: ref(''),
       isSending: ref(false),
       liveEntryId: mocks.liveEntryId,
-      agentMode: ref('chat'),
+      agentMode: ref('minimal'),
       setAgentMode: noop,
       cancelChat: noop,
       sendMessage: noop,

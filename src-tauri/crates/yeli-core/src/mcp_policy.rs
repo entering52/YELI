@@ -131,63 +131,6 @@ pub fn shorten_mcp_description(desc: &str) -> String {
     out
 }
 
-/// 已启用 MCP 扩展的能力清单行（`harness_prompt::settings_notice` 用，2026-10-23）。
-///
-/// 动机：cua 等能力经 MCP 只在干活档注入，闲聊/计划档模型被问「你有没有电脑
-/// 控制」时会误答「没有」——模式告知附带本清单（server 名 + 工具名样本），
-/// 模型看工具名（click / type_text / screenshot…）即可判断能力性质并正确作答。
-///
-/// 数据源：ConfigManager 的启用配置 + McpToolCache 枚举缓存（30s TTL）。
-/// 缓存未命中 → 只列 server 名——**不在此处 spawn MCP 进程**：为回答一个
-/// 能力问题拉起全部 server（cua 一类重型进程）不值得；用户真切到干活档后
-/// 注入路径（agent_loop）自然会枚举并回填缓存，下次命中即带工具名。
-pub fn mcp_capability_lines<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    workspace: &str,
-) -> Vec<String> {
-    use tauri::Manager as _;
-    let Some(cm) = app.try_state::<crate::config::ConfigManager<R>>() else {
-        return Vec::new();
-    };
-    let configs: Vec<McpConfig> = cm
-        .get_mcp_configs()
-        .into_iter()
-        .filter(|c| c.enabled)
-        .collect();
-    if configs.is_empty() {
-        return Vec::new();
-    }
-    let cached = app
-        .try_state::<crate::config::McpToolCache>()
-        .and_then(|cache| {
-            cache.get(&crate::runtime::mcp_connection::mcp_cache_key(
-                workspace, &configs,
-            ))
-        })
-        .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok())
-        .unwrap_or_default();
-    configs
-        .iter()
-        .map(|cfg| {
-            let names: Vec<&str> = cached
-                .iter()
-                .filter(|t| t["mcp_server_name"].as_str() == Some(cfg.name.as_str()))
-                .filter_map(|t| t["function"]["name"].as_str())
-                .collect();
-            if names.is_empty() {
-                format!("{}（具体工具在“干活”模式下的工具清单里）", cfg.name)
-            } else {
-                let sample = names.iter().take(5).copied().collect::<Vec<_>>().join("、");
-                if names.len() > 5 {
-                    format!("{}：{} 等 {} 个工具", cfg.name, sample, names.len())
-                } else {
-                    format!("{}：{}", cfg.name, sample)
-                }
-            }
-        })
-        .collect()
-}
-
 /// mcp_manage 的模型可见清单渲染（自 config_tool.rs 迁入）。
 /// env 值不进输出（掩码语义在上层），工具白名单只报个数——名单内容可能很长，
 /// 这是给 LLM 看的清单，不重复注入几十个工具名。

@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildChatRequest, type ChatRequestOptions } from '@/core/chatRequest'
 import { DEFAULT_PERSONA_PROMPT } from '@/core/persona/default'
-import legacyPrompt from '@/core/persona/legacy-default.txt?raw'
-
-const legacyPrompts = legacyPrompt.replace(/\r\n/g, '\n').split('\n---\n').map(p => p.trim())
 
 vi.mock('@/core/persona/delegationBridge', () => ({ getDelegationTools: vi.fn(async () => []) }))
 vi.mock('@/core/SkillManager', () => ({ smartFilterSkills: vi.fn(() => []), buildSkillPrompt: vi.fn(() => '') }))
@@ -15,30 +12,33 @@ const options: ChatRequestOptions = {
 }
 
 describe('chat request persona', () => {
-  it.each(['pure', 'chat', 'build'] as const)('%s uses one shared persona even before config loads', async agentMode => {
+  it.each(['minimal', 'full'] as const)('%s uses one shared persona even before config loads', async agentMode => {
     const request = await buildChatRequest({ ...options, agentMode })
     const messages = request!.messages
     expect(messages.filter(m => m.role === 'system' && m.content.includes(DEFAULT_PERSONA_PROMPT))).toHaveLength(1)
     expect(messages.at(-1)).toEqual({ role: 'user', content: options.userText })
     expect(request!.system_prompt).not.toContain(DEFAULT_PERSONA_PROMPT)
     expect(messages.map(m => m.content).join('\n')).not.toContain('当你思考时')
-    if (agentMode !== 'build') expect(messages.some(m => m.content.includes('GOAL_PROPOSAL'))).toBe(false)
+    // 目标提案协议与当前时间块已收口到 Rust turn.rs，前端任何模式都不再拼
+    expect(messages.some(m => m.content.includes('GOAL_PROPOSAL') || m.content.includes('当前时间'))).toBe(false)
   })
 
-  it.each(legacyPrompts)('upgrades built-in version %# but preserves customization and temperature', async previous => {
-    const old = await buildChatRequest({ ...options, persona: { prompt: previous, temperature: 0.6 } })
-    expect(old!.messages[1].content).toContain(DEFAULT_PERSONA_PROMPT)
-    expect(old!.temperature).toBe(0.6)
-    const custom = `${previous}\n请称呼我小明`
+  it('falls back to the default persona when blank, keeps customization and temperature', async () => {
+    const blank = await buildChatRequest({ ...options, persona: { prompt: '  ', temperature: 0.6 } })
+    expect(blank!.messages[1].content).toContain(DEFAULT_PERSONA_PROMPT)
+    expect(blank!.temperature).toBe(0.6)
+    const custom = '请称呼我小明'
     const request = await buildChatRequest({ ...options, persona: { prompt: custom } })
     expect(request!.messages[1].content).toContain(custom)
     expect(request!.messages[1].content).not.toContain(DEFAULT_PERSONA_PROMPT)
   })
 
-  it('does not force ordinary delegated work through a goal proposal', async () => {
-    const request = await buildChatRequest({ ...options, agentMode: 'build' })
-    expect(request!.messages[1].content).toContain('普通多步骤任务直接规划或委托执行')
-    expect(request!.messages[1].content).toContain('同一任务已派发时不要再输出目标提案')
+  it('sends only stable system blocks: env + persona (time and goal protocol are built in Rust)', async () => {
+    const request = await buildChatRequest({ ...options, agentMode: 'full' })
+    const systems = request!.messages.filter(m => m.role === 'system')
+    expect(systems).toHaveLength(2)
+    expect(systems[0].content).toContain('<env>')
+    expect(systems.map(m => m.content).join('\n')).not.toMatch(/当前时间|GOAL_PROPOSAL|目标提案协议/)
   })
 
   it('preserves an explicit system prompt override', async () => {

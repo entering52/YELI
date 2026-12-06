@@ -31,7 +31,7 @@ pub(super) const META: super::ToolMeta = super::ToolMeta {
     danger: DangerLevel::Safe,
     concurrent: false,
     report_safe: false,
-    chat_tool: false,
+    minimal: false,
     builtin: true,
     timeout_secs: super::TOOL_TIMEOUT_FAST_SECS,
     retry_on_timeout: false,
@@ -108,7 +108,7 @@ pub(crate) fn parse_args(args: &str) -> Result<SpeakReq, String> {
 pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "speak".into(),
-        description: "让夜璃用语音朗读一段话（本地 TTS，带口型）。仅在确实适合出声时使用（如用户明确要求读出来、语音互动场景）；语音开关关闭（静音）、全屏/会议等沉浸状态、或调用过于频繁时会被拒绝并返回 blocked 及原因，此时请改为文字回复。text 为要朗读的内容（≤300 字，口语化）；emotion 可选，8 个标准情绪之一，用于朗读时的表情；返回 queued 仅表示已排入朗读队列".into(),
+        description: "让夜璃用语音朗读一段话（本地 TTS，带口型）。仅在确实适合出声时使用（如用户明确要求读出来、语音互动场景）；语音开关关闭（静音）、全屏/会议等沉浸状态、或调用过于频繁时会被拒绝并返回 blocked 及原因，此时请改为文字回复，不要重试。朗读不是文字回复的替代，文字回复照常给出。text 为要朗读的内容（≤300 字，口语化）；emotion 可选，8 个标准情绪之一，用于朗读时的表情；返回 queued 仅表示已排入朗读队列".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "text":{"type":"string","description":"要朗读的文本（≤300 字）"},
             "emotion":{"type":"string","enum":CANONICAL_EMOTIONS,"description":"朗读时的情绪（可选）"}

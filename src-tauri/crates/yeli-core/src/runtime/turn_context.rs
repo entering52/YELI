@@ -96,8 +96,8 @@ impl TurnContext {
     /// `<env>` 块（工作目录 + 分钟级「当前时间」）的 system 消息（空块 `None`，不发空消息）。
     ///
     /// 必须放在**历史之后的动态尾部**，不能放稳定前缀头部：OpenAI 兼容路径按字节前缀匹配缓存，
-    /// 头部每分钟变一次就会把后面的人设 / 运行准则 / 核心画像 / 历史整段作废（ChatRequest 分支靠
-    /// `contains("当前时间")` 分流到尾部，IM / Instruction 分支用本方法）。
+    /// 头部每分钟变一次就会把后面的人设 / 运行准则 / 核心画像 / 历史整段作废（ChatRequest 分支另用
+    /// `build_time_block` 直接生成时间块放进尾部，IM / Instruction 分支用本方法）。
     pub(crate) fn env_message(&self) -> Option<crate::ai_chat::types::ChatMessage> {
         (!self.env_block.is_empty()).then(|| crate::ai_chat::types::ChatMessage {
             role: "system".into(),
@@ -161,7 +161,7 @@ mod tests {
             turn_kind: TurnKind::Normal,
             tools_curated: false,
             subject: String::new(),
-            agent_mode: AgentMode::Build,
+            agent_mode: AgentMode::Full,
         }))
     }
 

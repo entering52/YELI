@@ -28,7 +28,7 @@ export default {
       label: '输入框',
     })
 
-    // 计划模式即可（show_float 在 SAFE_TOOL_NAMES 白名单里），不用开全量工具
+    // 日常模式即可（show_float 在 SAFE_TOOL_NAMES 白名单里），不用开全量工具
     const mode = await chat.cdp.eval(`document.querySelector('.seg-item.active')?.innerText.trim()`)
     ctx.step('当前模式', true, mode ?? '未知')
 

@@ -67,9 +67,6 @@ pub(crate) fn inject<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     req: &mut crate::ai_chat::types::ChatRequest,
 ) {
-    if matches!(req.agent_mode, crate::ai_chat::types::AgentMode::Pure) {
-        return;
-    }
     let Some(store) = app.try_state::<EvolutionStore>() else {
         return;
     };
@@ -215,7 +212,7 @@ mod tests {
             .iter()
             .find(|m| m.name == DECIDE_TOOL)
             .expect("TOOL_CATALOG 里没有");
-        assert!(meta.chat_tool, "闲聊档也要能照办主人的回答");
+        assert!(meta.minimal, "日常档也要能照办主人的回答");
         assert!(render(&p("x", 0), 1).contains(DECIDE_TOOL));
         assert!(render(&p("x", 0), 2).contains(DECIDE_TOOL));
     }

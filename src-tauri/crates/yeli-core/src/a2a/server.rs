@@ -774,7 +774,7 @@ pub fn build_a2a_chat_request(
         turn_kind: TurnKind::Normal,
         tools_curated: true,
         subject: "a2a:remote".into(),
-        agent_mode: AgentMode::Chat,
+        agent_mode: AgentMode::Minimal,
     }
 }
 
@@ -926,7 +926,7 @@ mod tests {
             "A2A 通道必须零工具：远端 Agent 不能触达本地 bash/fs/im_send 能力面"
         );
         assert!(req.tools_curated, "A2A 走 curated 空集，而非默认全量工具表");
-        assert_eq!(req.agent_mode, crate::ai_chat::types::AgentMode::Chat);
+        assert_eq!(req.agent_mode, crate::ai_chat::types::AgentMode::Minimal);
         assert_eq!(req.subject, "a2a:remote", "记忆主体要能区分远端与本机用户");
         assert_eq!(req.messages.len(), 2, "system + user，A2A 不带历史");
         assert_eq!(req.messages[1].content, "帮我看下天气");

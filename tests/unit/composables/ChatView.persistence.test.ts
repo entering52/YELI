@@ -12,7 +12,7 @@ vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm: async
 vi.mock('@/composables/useForkSession', () => ({ useForkSession: () => ({ forkSession: vi.fn() }) }))
 vi.mock('@/composables/useChat', () => ({ useChat: () => ({
   chatInputText: ref(''), chatHistory: ref([]), bubbleMessage: ref(''), isSending: ref(false), liveEntryId: ref(null),
-  agentMode: ref('chat'), setAgentMode: vi.fn(), cancelChat: vi.fn(), sendMessage: vi.fn(),
+  agentMode: ref('minimal'), setAgentMode: vi.fn(), cancelChat: vi.fn(), sendMessage: vi.fn(),
   clearChatHistory: mocks.clearChat, loadChatHistory: vi.fn(), initSessionListener: vi.fn(), destroySessionListener: vi.fn(),
   loadSkills: vi.fn(), loadMcpConfigs: vi.fn(), clearBubbleMessage: vi.fn(), pollClaimedTurns: vi.fn(),
 }) }))
