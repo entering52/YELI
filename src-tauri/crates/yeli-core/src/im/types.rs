@@ -1,4 +1,4 @@
-//! IM 渠道类型层（对齐前端 `src/core/im/types.ts`，阶段四 Commit 1 下沉）。
+//! IM 渠道类型层（原对齐前端 `types.ts`，阶段四 Commit 1 下沉；前端 `src/core/im/` 已删除，本文件是唯一实现）。
 //!
 //! - 渠道标识是开放字符串：新平台只需实现 [`ImChannelAdapter`] 并在 manager 注册，
 //!   核心（router / pairing / manager）不出现平台分支。

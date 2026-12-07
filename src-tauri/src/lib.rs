@@ -241,7 +241,7 @@ async fn ordered_shutdown(app: &AppHandle) {
     // Brief wait for audio cleanup
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    // Notify frontend to stop IM channels and other cleanup before window close
+    // Notify remaining windows before window close（IM 渠道已由上面的 ImManager::shutdown 停止）
     let _ = app.emit(crate::events::EVENT_APP_SHUTDOWN, ());
     mark("3-reaps-done");
 

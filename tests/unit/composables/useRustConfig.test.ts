@@ -31,10 +31,8 @@ describe('useRustConfig', () => {
     expect(invoke).toHaveBeenCalledWith('rpc_handler', { cmd: { type: 'imGetConfig' } })
   })
 
-  it('getImChannelSecrets calls rpc_handler with imGetChannelSecrets', async () => {
-    vi.mocked(invoke).mockResolvedValue({})
-    const { getImChannelSecrets } = useRustConfig()
-    await getImChannelSecrets()
-    expect(invoke).toHaveBeenCalledWith('rpc_handler', { cmd: { type: 'imGetChannelSecrets' } })
+  it('IM 密钥回传面已整体移除：useRustConfig 不再暴露 getImChannelSecrets', () => {
+    const api = useRustConfig() as Record<string, unknown>
+    expect(api.getImChannelSecrets).toBeUndefined()
   })
 })

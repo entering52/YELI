@@ -1,5 +1,6 @@
 //! ImManager 单测：渠道生命周期 / 状态事件 / 登录即绑定 owner / 交互式登录 / 配对 / 主动发送 /
-//! 前端事件兼容层 / 停机。适配器用本地 `ProbeAdapter` 桩，router 宿主用 `MockHost`。
+//! 并发治理（单飞轮询、登录取消、boot 取消、启停串行、停机终态）/ 停机。
+//! 适配器用本地 `ProbeAdapter` 桩，router 宿主用 `MockHost`。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -37,6 +38,22 @@ struct ProbeAdapter {
     poll_results: Mutex<Vec<Result<LoginPollOutcome, String>>>,
     login_capable: bool,
     sink: Mutex<Option<Arc<dyn ImEventSink>>>,
+    /// 人为延迟（并发/取消用例）：boot / login / poll_login 各自先睡再返回
+    boot_delay: Mutex<Duration>,
+    login_delay: Mutex<Duration>,
+    poll_delay: Mutex<Duration>,
+    poll_calls: AtomicUsize,
+    /// boot 并发度记账：同一时刻在飞的 boot 数及历史峰值
+    active_boots: AtomicUsize,
+    max_active_boots: AtomicUsize,
+}
+
+/// boot 在飞计数守卫：future 被取消（drop）时也要回落计数。
+struct BootGuard<'a>(&'a AtomicUsize);
+impl Drop for BootGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl ProbeAdapter {
@@ -60,6 +77,12 @@ impl ProbeAdapter {
             poll_results: Mutex::new(Vec::new()),
             login_capable,
             sink: Mutex::new(None),
+            boot_delay: Mutex::new(Duration::ZERO),
+            login_delay: Mutex::new(Duration::ZERO),
+            poll_delay: Mutex::new(Duration::ZERO),
+            poll_calls: AtomicUsize::new(0),
+            active_boots: AtomicUsize::new(0),
+            max_active_boots: AtomicUsize::new(0),
         })
     }
 
@@ -82,6 +105,13 @@ impl ImChannelAdapter for ProbeAdapter {
     }
     async fn boot(&self, _ctx: Arc<dyn ImBootContext>) -> Result<bool, String> {
         self.boots.fetch_add(1, Ordering::SeqCst);
+        let now = self.active_boots.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_active_boots.fetch_max(now, Ordering::SeqCst);
+        let _active = BootGuard(&self.active_boots);
+        let delay = *self.boot_delay.lock();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         if let Some(e) = self.boot_error.lock().clone() {
             return Err(e);
         }
@@ -123,9 +153,18 @@ impl ImChannelAdapter for ProbeAdapter {
 #[async_trait]
 impl LoginCapableAdapter for ProbeAdapter {
     async fn login(&self) -> Result<LoginPrompt, String> {
+        let delay = *self.login_delay.lock();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         self.login_result.lock().clone()
     }
     async fn poll_login(&self, _p: &LoginPrompt) -> Result<LoginPollOutcome, String> {
+        self.poll_calls.fetch_add(1, Ordering::SeqCst);
+        let delay = *self.poll_delay.lock();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let mut q = self.poll_results.lock();
         if q.is_empty() {
             Ok(LoginPollOutcome::default())
@@ -658,3 +697,8 @@ async fn shutdown_stops_channels_clears_pending_login_and_is_idempotent() {
     assert_eq!(f.events.events.lock().len(), before);
     assert_eq!(p.boots.load(Ordering::SeqCst), 1);
 }
+
+// 并发治理用例（单飞轮询 / 登录取消 / boot 取消 / 启停串行 / 停机终态 / 发送超时语义）单独成文件：
+// 沿用本文件的探针适配器与夹具（子模块可见父模块私有项）。
+#[cfg(test)]
+mod concurrency;

@@ -221,18 +221,7 @@ onMounted(async () => {
   listeners.track(
     await listen<{ channel: string; ok: boolean; externalUserId?: string | null; error?: string | null }>(EVENT.IM_PAIRING_RESULT, (e) => {
       if (e.payload.channel !== pairingChannel.value) return
-      pairingBusy.value = false
-      if (e.payload.ok) {
-        pairingSaved.value = true
-        pairingError.value = ''
-        pairingCodeInput.value = ''
-        // owner 已绑定 → 渠道 owner 字段同步展示（QQ openid 可由此自动填入）
-        const bound = e.payload.externalUserId
-        if (e.payload.channel === 'qq' && bound) qqOwnerOpenId.value = bound
-        if (e.payload.channel === 'wechat' && bound) wechatOwnerIlinkUserId.value = bound
-      } else {
-        pairingError.value = e.payload.error || '配对失败，请重试'
-      }
+      applyPairingResult(e.payload.channel, e.payload)
     })
   )
 
@@ -258,7 +247,7 @@ onMounted(async () => {
     startSessionTicker()
   }
 
-  // 4. 向 hub 请求当前状态
+  // 4. 向 Rust ImManager 请求当前状态（经 im://status-changed 回传）
   fireIm(imRequestStatus('qq'), 'request_status')
   fireIm(imRequestStatus('wechat'), 'request_status')
 })
@@ -281,12 +270,22 @@ async function toggleQQ() {
     qqEnabled.value = !enabled // 失败回滚
     return
   }
-  if (enabled) {
-    fireIm(imRestart('qq'), 'restart')
-    qqStatus.value = 'connecting'
-  } else {
-    fireIm(imStop('qq'), 'stop')
-    qqStatus.value = 'disconnected'
+  // 乐观展示状态：RPC 调用本身失败（如管理器尚未就绪）时必须回滚，否则永远卡在「连接中」
+  // （真实状态由 Rust 的 im://status-changed 事件推进，成功路径不在这里改状态）。
+  const prevStatus = qqStatus.value
+  qqSaveError.value = ''
+  try {
+    if (enabled) {
+      qqStatus.value = 'connecting'
+      await imRestart('qq')
+    } else {
+      qqStatus.value = 'disconnected'
+      await imStop('qq')
+    }
+  } catch (e) {
+    console.error(`[im-settings] ${enabled ? 'restart' : 'stop'} 调用失败:`, getErrorMessage(e))
+    qqStatus.value = prevStatus
+    qqSaveError.value = `${enabled ? '启动' : '停止'} QQ 渠道失败：${getErrorMessage(e)}`
   }
 }
 
@@ -325,23 +324,67 @@ async function toggleWechat() {
     wechatEnabled.value = !enabled // 失败回滚
     return
   }
-  if (enabled) {
-    fireIm(imRestart('wechat'), 'restart')
-    wechatStatus.value = 'connecting'
-  } else {
-    fireIm(imStop('wechat'), 'stop')
-    wechatStatus.value = 'disconnected'
-    wechatLoggedIn.value = false
+  // 同 toggleQQ：RPC 失败回滚乐观状态，不卡在「连接中」
+  const prevStatus = wechatStatus.value
+  const prevLoggedIn = wechatLoggedIn.value
+  try {
+    if (enabled) {
+      wechatStatus.value = 'connecting'
+      await imRestart('wechat')
+    } else {
+      wechatStatus.value = 'disconnected'
+      wechatLoggedIn.value = false
+      await imStop('wechat')
+    }
+  } catch (e) {
+    console.error(`[im-settings] ${enabled ? 'restart' : 'stop'} 调用失败:`, getErrorMessage(e))
+    wechatStatus.value = prevStatus
+    wechatLoggedIn.value = prevLoggedIn
+    qrError.value = `${enabled ? '启动' : '停止'}微信渠道失败：${getErrorMessage(e)}`
   }
 }
 
-/** 主人配对：提交 6 位码给 lifecycle 校验（IM_PAIRING_CONFIRM），结果经 IM_PAIRING_RESULT 回来 */
-function confirmPairing() {
+type PairingOutcome = { ok: boolean; externalUserId?: string | null; error?: string | null }
+
+/**
+ * 配对结果落到界面。RPC 返回值与 im://pairing-result 事件两条路径共用（幂等），
+ * 无论哪条先到都会把 pairingBusy 复位，不会只靠事件到达才解锁。
+ */
+function applyPairingResult(channel: string, r: PairingOutcome) {
+  pairingBusy.value = false
+  if (r.ok) {
+    pairingSaved.value = true
+    pairingError.value = ''
+    pairingCodeInput.value = ''
+    // owner 已绑定 → 渠道 owner 字段同步展示（QQ openid 可由此自动填入）
+    const bound = r.externalUserId
+    if (channel === 'qq' && bound) qqOwnerOpenId.value = bound
+    if (channel === 'wechat' && bound) wechatOwnerIlinkUserId.value = bound
+  } else {
+    pairingError.value = r.error || '配对失败，请重试'
+  }
+}
+
+/** 主人配对：提交 6 位码给 Rust ImManager 校验（imPairingConfirm）——返回值即强类型结果，同时仍会有 im://pairing-result 广播 */
+async function confirmPairing() {
   const code = pairingCodeInput.value.trim()
   if (!code || pairingBusy.value) return
+  const channel = pairingChannel.value
   pairingBusy.value = true
   pairingError.value = ''
-  fireIm(imPairingConfirm(pairingChannel.value, code), 'pairing-confirm')
+  try {
+    const result = await imPairingConfirm(channel, code)
+    // 等待期间用户已切到另一个渠道的挑战/关闭卡片：不把旧结果套到新状态上
+    if (channel === pairingChannel.value) applyPairingResult(channel, result)
+  } catch (e) {
+    // RPC 自身失败（管理器未就绪 / 超时等）：不会有 im://pairing-result 事件，必须在这里解锁并展示错误
+    console.error('[im-settings] pairing-confirm 调用失败:', getErrorMessage(e))
+    if (channel === pairingChannel.value) {
+      pairingError.value = `确认失败：${getErrorMessage(e)}`
+    }
+  } finally {
+    pairingBusy.value = false
+  }
 }
 
 /** 主人配对：放弃本次挑战（渠道保持未绑定，下次消息会重新挑战） */
@@ -376,7 +419,7 @@ async function startWechatLogin() {
   try {
     await imLogin('wechat')
   } catch (e) {
-    console.error('[im] emit IM_LOGIN failed:', e)
+    console.error('[im] imLogin 调用失败:', e)
     if (loginFeedbackTimer) { clearTimeout(loginFeedbackTimer); loginFeedbackTimer = null }
     qrError.value = '发送登录请求失败，请重试'
   }

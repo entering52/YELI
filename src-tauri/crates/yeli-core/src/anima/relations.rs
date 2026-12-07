@@ -23,7 +23,7 @@ const TRUST_STEP_DOWN: f32 = 0.2;
 /// 关系记忆配置 — 读取 `anima.relations.enabled`（总开关）。
 ///
 /// 2026-12-04：多主体门控整体移除——`trustGate`（信任门）与 `scopeEnforced`（只告警不放行的死开关）
-/// 随 `apply_recall_scope` 一并删除。应用只有一位主人，非机主 IM 身份在入口（`im/router.ts`）就被丢弃；
+/// 随 `apply_recall_scope` 一并删除。应用只有一位主人，非机主 IM 身份在入口（`im/router.rs`）就被丢弃；
 /// 跨主体隔离只剩 `recall::scope_to_subject` 的精确匹配。旧配置文件里残留的这两个键无人读取，无害。
 #[derive(Debug, Clone)]
 pub struct RelationsConfig {

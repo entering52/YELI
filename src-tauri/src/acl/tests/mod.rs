@@ -208,7 +208,6 @@ fn matrix() -> Vec<(FrontendCmd, &'static [&'static str])> {
             &["chat-room"],
         ),
         (FrontendCmd::ImGetConfig, &["settings", "hub"]),
-        (FrontendCmd::ImGetChannelSecrets, &["hub"]),
         (
             FrontendCmd::ImStart {
                 channel: "qq".into(),

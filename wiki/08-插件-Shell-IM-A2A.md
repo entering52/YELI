@@ -59,15 +59,32 @@ flowchart LR
 
 前端命令：`PtySpawn / PtyWrite / PtyResize / PtyKill / PtyList / PtyReadFrom`（迟到 attach / 断线恢复重放读取）。
 
-## im/ — IM 通信线（Rust 侧）
+## im/ — IM 通信线（Rust 侧，阶段四整体下沉）
+
+IM 网关整体在 `src-tauri/crates/yeli-core/src/im/`。原前端 `src/core/im/`（`IMLifecycle` / router / 渠道适配器 / sanitize）与 `tests/unit/im/` 已全部删除，`@tauri-apps/plugin-http`、前端 WebSocket 命令（`ws_connect/ws_send/ws_close`）、`push_im_message` 前端命令、`im_send_result` 回执链路与 `ImSendWaiters` 随之移除——现在没有任何窗口 JS 能触达 IM 网络通道，渠道 HTTP 一律走 Rust `reqwest`。
 
 | 文件 | 职责 |
 |------|------|
-| `ws.rs` | **`WsManager`**：QQ 网关受控 WebSocket。Rust 侧 URL 门禁——仅 wss + `api.sgroup.qq.com`/`sandbox.api.sgroup.qq.com` 主机白名单（替代 `@tauri-apps/plugin-websocket`，其 connect 权限无 URL scope → SSRF 面）。前端命令：`ws_connect(url, onMessage)` / `ws_send` / `ws_close` |
+| `types.rs` | 消息 / 状态 / 登录类型 + `ImChannelAdapter` / `LoginCapableAdapter` / `ImBootContext` / `ImEventSink` trait |
+| `registry.rs` | `AdapterRegistry`：渠道工厂表（首注册优先）+ 运行实例表 |
+| `manager.rs` | **`ImManager`**：`setup` 创建并自启动、`ordered_shutdown` 回收（停机是终态）；渠道生命周期（每渠道一把异步串行锁，`stop/restart/停机` 取消在飞 `boot()`）；交互式登录（每渠道一个带 `CancellationToken` 的登录会话，`poll_login` 单飞）；登录即绑定 owner（仅未绑定时）；配对确认；`send`（`im_send` / `send_sticker` 直连，统一应用 `im.plainTextReply`，25s 超时文案带「发送结果未知」供 `spontaneous` 防重发） |
+| `router.rs` | `ImRouter`（经 `RouterHost` trait 隔离 Tauri）：每用户限流 → owner 鉴权/配对挑战 → 非文本友好提示 → anima 记账 → chat_history 落 user 行 → `RuntimeState::push_im_message` → 固定会话 `im-owner`（`OWNER_SESSION_ID`）→ FIFO 待回复队列（30s 队首超时兜底）→ 单消费者串行发送队列 |
+| `host.rs` | 生产宿主适配（`TauriEventSink` / `TauriRouterHost`） |
+| `pairing.rs` | `PairingManager`（6 位码 CSPRNG、常数时间比较、内存态、错误上限作废）+ `owner_config_key()` + `OwnerStore` |
+| `dedup.rs` | 入站去重：有界账本（默认 4096）+ TTL 在读路径生效 + 64 位 FNV-1a 内容哈希 |
+| `markdown.rs` | `markdown_to_plain()`（`im.plainTextReply` 的剔离实现） |
+| `ws.rs` | QQ 网关 WebSocket **门禁**：`validate_ws_url`（仅 `wss://`、禁 userinfo、禁 IP 字面量、仅 `api.sgroup.qq.com` / `sandbox.api.sgroup.qq.com` 及子域、仅 443）+ 唯一出站入口 `connect_validated`。不再有 `WsManager` 与任何前端命令（替代曾经的 `@tauri-apps/plugin-websocket`，其 connect 权限无 URL scope → SSRF 面） |
+| `channels/qq/` | QQ 适配器：OAuth token（约 7100s 主动刷新、401 刷新重试一次）+ WebSocket 网关状态机（Hello/Identify/Resume/心跳；重连按断开原因分档封顶：会话失效 3 / 网络错误 10 / 其它 5）；服务端下发的网关地址同样过门禁；富媒体表情走 files 上传 + `msg_type=7`；`Resuming` 归入 `reconnecting` |
+| `channels/wechat/` | 微信适配器（iLink 长轮询）：扫码登录状态机（**二维码由设置页用 `qrcode` 库渲染**，Rust 只返回内容串）；会话过期经 `im://login-required` 自动重登（额度 3 次，指数退避）；未扫码登录时保持 `disconnected`（不再长期显示「连接中」） |
+| `mock_net.rs` / `test_doubles.rs` | 仅测试构建：本地 mock HTTP/WS 服务器（绕过门禁的 `LocalWsConnector` 只存在于测试构建）与适配器/宿主桩 |
 
-前端侧管线（`src/core/im/`）：Channel Adapter（QQ/微信）→ `messageDeduplicator`（持久化 TTL 1h）→ `ownerBinding`（Owner 绑定强制）→ `router`（IMRouter）→ AI 对话（带历史摘要 + Safe 工具子集）。安全：非 owner + delegation 关闭 = 静默忽略；速率限制 10 条/分钟/用户；日志脱敏（sanitize.ts）。微信会话过期自动重连（指数退避 3 次上限）。
+控制面（设置页 → Rust）是强类型 RPC：`FrontendCmd::ImStart / ImStop / ImRestart / ImRequestStatus / ImLogin / ImLoginPoll / ImLoginInput / ImLoginCancel / ImPairingConfirm`（`src-tauri/src/rpc/im.rs`，前端封装在 `src/api/im.ts`，ACL 仅 `settings` 窗口；配对码只有在本机设置页输入才算显式放行）。结果经 `im://status-changed` / `im://login*` / `im://pairing*` 事件回传（`ImPairingConfirm` 同时返回强类型结果）。`ImLogin` / `ImLoginPoll` 后台执行、RPC 立即返回。
 
-⚠️ **owner 读取必须走 `imGetConfig`（Rust 结构体），不得走 `configGet`**：`im.qq` / `im.wechat` 命中 `config.rs` 的 `SENSITIVE_KEY_PREFIXES`，而 `rpc.rs` 读侧 `ConfigGet` 对敏感前缀一律返回 `Null`（写侧对这两个前缀有豁免、读侧没有——读/写门禁不对称）。走 `configGet` 会恒读回 `null` → `isOwner` 恒 false → router 把登录者本人的消息当「非 owner」静默丢弃（表现为手机能发消息、日志出现 `[im-router] Non-owner message received`、但永不回复）。同一门禁此前还使 `WeChatChannelAdapter.boot` 对 `im.wechat.baseUrl` / `im.wechat.contextTokens` 的 `ctx.get` 恒为 null —— 这三个键（含更早的 `syncBuf`）都是**前端自产自用、重启后需回读以恢复出站路由的运行时状态，而非用户配置的凭据**（值本就由前端从入站响应产生并写入，经回传面返回不增加前端已知信息量，R2.4.2 不受影响）。2026-09-11 已全部统一到 `getImChannelSecrets` 回传面（`sec.wechatSyncBuf` / `sec.wechatBaseUrl` / `sec.wechatContextTokens`），adapter 不再对 `im.wechat.*` 调用 `ctx.get`；**写入侧**不变，仍走 `ctx.persist` → `configSet`（该前缀写侧有豁免）。新增此类运行时状态字段时必须保证**始终序列化**（空态输出 `""` / `{}`，不得省略），否则前端读到 `undefined` 会静默丢恢复。配置状态面板（`IM_STATUS_CHANGED`）的唯一广播出口是 lifecycle：命令处理器（IM_START/STOP/RESTART）事后 emit、登录确认后 emit，渠道内部跃迁则经 `IMChannelAdapter.onStatusChange?`（可选方法）回调上报后由 lifecycle 转发——渠道不自行 emit（事件总线单一归属）。渠道侧状态赋值必须走集中出口（微信 `setStatus()`、QQ `gateway.setStatus()`），否则长轮询/心跳期间的 `connecting→connected` 恢复、断线重连成功将无人上报，设置页徽标会停在「连接中」。QQ 的 `'resuming'` 由 `toChannelStatus()` 归入 `reconnecting`（`IMChannelStatus` 只定义五态，UI 的 `STATUS_LABELS` 与 `.im-status.*` 只覆盖五态）。
+管线：适配器去重 → `ImRouter`。安全：Owner 绑定强制（已绑定后非 owner 消息 fail-closed 静默丢弃；未绑定发配对挑战）；速率限制 `im.rateLimitPerMinute`（默认 10 条/分钟/用户）；日志脱敏 `redact_log_message`。
+
+⚠️ **IM 密钥不再跨 IPC**：原 `ImGetChannelSecrets` 回传面已整体移除（`FrontendCmd` / ACL / `api/config.ts` / `useRustConfig` / ts-rs 绑定 / 前端 `ImChannelSecrets` 类型），这也结束了当年登记的 R2.4.2/R2.4.3 IM 域例外。适配器在 Rust 内经 `ImBootContext`（`TauriBootContext` 直读 `ConfigManager`，不走 RPC 读侧门禁）读取凭证与运行时状态（`ImChannelSecrets::load` 仅作 Rust 内部读取层）。前端只拿得到掩码后的 `ImConfig`（`*Exists` 标志）。`im.qq` / `im.wechat` 仍命中 `SENSITIVE_KEY_PREFIXES`（`ConfigGet` 读侧恒返回 `Null`，写侧对这两个前缀有豁免）——所以设置页读 owner 等必须走 `imGetConfig`，不得走 `configGet`。
+
+状态广播：`im://status-changed` 的唯一出口是 `ImManager`（渠道内部跃迁经 `ImChannelAdapter::on_status_change` 回调上报后由 manager 转发，渠道不自行 emit）；渠道侧状态赋值必须走集中出口（微信 `Inner::set_status`、QQ `gateway.set_status`），否则长轮询/心跳期间的 `connecting→connected` 恢复、断线重连成功将无人上报，设置页徽标会停在「连接中」。设置页的 `STATUS_LABELS` 只覆盖五态（`ImChannelStatus`）。
 
 `im_send` 工具（Confirm + 无条件确认门）让 LLM 可主动发 IM 消息。另有一个内部调用方：anima `spontaneous`（自发想念）直接调 `execute_im_send_tool` 分发 IM 路由消息——渠道/owner 白名单与限流全部生效，但不经 `runtime/agent_loop.rs` 的确认门（`dispatch_tool`）（设计依据见 [13 · 执行边界](13-安全模型.md)）。
 

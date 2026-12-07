@@ -727,7 +727,7 @@ pub async fn execute_builtin_tool<R: tauri::Runtime>(
             .await
         }
         "exec_job" => exec_job::execute_exec_job(app, args).await,
-        // ── IM 主动发送（2026-08-22）：确认门批准后到达，往返经 hub 前端 IMLifecycle ──
+        // ── IM 主动发送（2026-08-22）：确认门批准后到达，直连 Rust `ImManager::send`（阶段四：不再经前端往返）──
         "im_send" => im_send::execute_im_send_tool(app, args).await,
         "websearch" | "webfetch" => web_tools::execute_web_tool(app, name, args).await,
         "todo" => todo::execute_todo_tool(app, name, args).await,

@@ -77,7 +77,7 @@
 |------|------|------|------|
 | `configGet` / `configGetBatch` / `configSet` | 配置读写（rpc，含批读） | 各 composable | rpc_handler |
 | `getProviders` / `setProviders` / `setProviderApiKey` | provider 列表与密钥（密钥只走 keychain 路径） | 设置页 | rpc_handler |
-| `getMcpConfigs` / `setMcpConfigs` / `getTtsList` / `imGetConfig` / `imGetChannelSecrets` / `clearAllData` | MCP/TTS/IM 配置读取与全清 | 设置页 | rpc_handler |
+| `getMcpConfigs` / `setMcpConfigs` / `getTtsList` / `imGetConfig` / `clearAllData` | MCP/TTS/IM 配置读取与全清（`imGetConfig` 只回掩码后的 `ImConfig`；`imGetChannelSecrets` 密钥回传面已于阶段四审计移除） | 设置页 | rpc_handler |
 | `providerTestConnection` / `providerListModels` | 连通性探测 / 模型列表（错误分类 ProbeErrorKind：network/api_key/base_url/model/server/unknown） | 设置页 | rpc_handler |
 
 修改记录（2026-09-12：语义收敛补充）：`ToolConfirmPopup.vue` 的「会话始终允许」按钮可见性由 `payload.sessionGrantable` 决定（原先硬编码 `pending.name !== 'ask'`，属前端复刻后端策略，已删）；Rust 策略单一真相源 = `tools::confirm_gate_policy`——`ask`/`im_send` 无条件门不可 grant、**bash 不参与 SessionGrants**（会话级 grant 放行整会话任意命令，过宽；命令类工具改用逐条白名单「始终允许此命令」）、其余工具保持会话 grant。
@@ -102,8 +102,7 @@
 |------|------|------|------|
 | `orchestratorSpawn/Cancel/CollectResult/ListActive/ListAgents` | 委托任务生命周期（spawn 返回 handle；collect 带等待超时） | delegation.ts | rpc_handler |
 | ~~`tryAcquireWriter` / `setPending` / `releaseWriter`~~ **已退役（2026-12-01）** | 原为写者协调三件套（CheckpointRequest 载荷）；随 checkpoint 全链路删除（`writerCoordinator.ts` 整文件移除，见下方「记忆文件系统：memory/ 目录」节） | — | — |
-| `pushImMessage(sessionId, userId, content)` | IM 消息投递进 SessionLoop 队列（独立 command；ACL hub + chat-room。`delegated` 参数已于 2026-11-02 随单用户口径从 wire 移除） | IMRouter | Rust SessionLoop |
-| `imSendResult(requestId, ok, error)` | im_send 工具回执：adapter.send() 完成后按 requestId 唤醒 Rust ImSendWaiters（ACL 仅 hub） | IMLifecycle | rpc_handler |
+| `imStart` / `imStop` / `imRestart` / `imRequestStatus` / `imLogin` / `imLoginPoll` / `imLoginInput` / `imLoginCancel` / `imPairingConfirm`（`api/im.ts`） | IM 渠道控制面强类型 RPC（阶段四，ACL 仅 settings）：写类不降级、出错 rethrow；`imLogin`/`imLoginPoll` 后台执行，结果经 `im://login*` 事件回传；`imPairingConfirm` 同步返回 `{ok, externalUserId?, error?}`。原 `pushImMessage` / `imSendResult` 已删除（IM 消息由 Rust `ImRouter` 直投，`im_send` 直连 `ImManager::send`，不再有前端往返） | ImSettings.vue | rpc_handler → Rust ImManager |
 | `a2aGetConfig` / `a2aSetEnabled` / `a2aSetPort` | A2A 配置读写（启动失败后端回滚 enabled 并抛 Err，调用方回滚 UI 开关；改端口运行中自动重启） | 设置页 | rpc_handler |
 | `pluginList` / `pluginInstallFromDir` / `pluginApprove` / `pluginSetEnabled` / `pluginUninstall` | 插件管理五件套（权限字典由后端下发单一真相源） | 设置页/插件管理 | rpc_handler |
 | Plugin DTO 族（`PluginManifestDto` 等 5 个） | 镜像 Rust 插件类型（camelCase） | 各调用方 | — |
@@ -113,7 +112,6 @@
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
 | `ptySpawn/Write/Resize/Kill/List/ReadFrom` + `onTerminalOutput/Exit` | PTY 终端全生命周期（spawn 自动检测 pwsh→powershell→Git Bash→cmd；readFrom 增量重放） | 终端组件 | Tauri command + 事件 |
-| `wsConnect` / `WsConnection` / `ws_send/close`（经 Rust WsManager） | QQ 网关 WebSocket 连接 | QQGateway | Rust ws 命令 |
 | `copyToAppData` / `clearHubBackground` / `deleteModelFolder` | 背景图/模型目录管理（真删磁盘文件——仅清 config 会残留文件且 asset URL 不变触发 WebView 缓存旧图） | 设置页 | rpc_handler |
 | `attachmentsCopy(sourcePath)` | 附件复制进 `attachments/`（asset:// scope 已收窄 $APPDATA/**，必须先进目录再 convertFileSrc） | 聊天附件 | rpc_handler |
 | `imageAdmit(sourcePath)` | 图片统一入场：读源 → 规范化（EXIF/长边≤2048px/重编码≤2MiB）→ content-addressed 存储，返回 `[image:sha256:...]` 引用（与 `vision` 工具的 read action 同管线——用户发图与工具读图同一条链路） | 聊天发图 | Rust image_store |
@@ -237,21 +235,15 @@
 
 修改记录（2026-09-23，B-12 委托背景恒空 · 用户逐字授权「关于这个你可以做」）：`briefing.ts` 新增第三数据来源（本会话 `chat_history` 近期对话原文）。**问题**：既有两个来源（`memory/sessions/<id>/checkpoint.md`、`memory/projects/<id>/MEMORY.md`）在全仓**都没有写入方**（checkpoint 的 token 门槛 43200 远超本产品单会话实测上限 ≈16197 ⇒ 从未落盘；`MEMORY.md` 零写入方）⇒ `context_excerpt` **恒为空串**，`process_manager.rs` 永远走空分支，委托任务只拿到 objective。**修法**：不改门槛/窗口（二轮裁决 §4 不动）、不改主委托路径（`task_tools.rs` 的 `context_excerpt = goal` 有意为之）、不新增 IPC（`TaskBriefing` struct 一字未改），只给前端窄路（`HubView` 委托完成 → `handleDelegationEvent` → `collectAndReconcile` → `hard_fail` 且 `chainRetries<1` → `delegateTask`）补一个**已有数据的读**。**被否方案**：①`compaction_segments`（Rust Compactor 产物）——实测活库 2 行 `length(summary)=0`（全空串，不可用）；②派发前按需触发 checkpoint 落盘——要碰 `writerCoordinator` 单写者 / `triggerLedger` 记账不变式，且它本身需要 `messages` 数组，而调用点同样只能从 DB 取（绕回第一方案）。锚：`tests/unit/core/orchestrator/briefing.test.ts`（10 例，含空数据退化、总长钳制、丢最旧保最新；去掉新来源即 6 例变红）。**旁证（未修，仅登记）**：`summarize_with_llm` 对 LLM 返回空 content 无空串校验（`compaction.rs:327-339` → `trim()` 后可为空），与那 2 行空 summary 形态吻合，属另一条线的疑点。
 
-### IM 域：im/ 目录
+### IM 域：前端只剩设置页 + 强类型 RPC 封装（阶段四）
+
+> **`src/core/im/`（`IMLifecycle` / `channelRegistry` / `router` / `ownerBinding` / `messageDeduplicator` / `sessionNamespace` / `sanitize` / `channels/{qq,wechat}`）与 `tests/unit/im/` 已全部删除**：IM 运行时下沉 Rust `yeli-core/src/im/`，对应关系见 [08 · im/](../08-插件-Shell-IM-A2A.md)（`ImManager` ← `IMLifecycle`，`ImRouter` ← `router.ts`，`channels/qq|wechat` ← 前端适配器，`dedup.rs` ← `MessageDeduplicator`，`pairing.rs` ← `ownerBinding`/`pairing`，`markdown.rs` ← `markdownToPlain`）。
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |------|------|------|------|
-| `IMChannelAdapter` / `LoginCapableAdapter` / `IMBootContext`（types.ts） | 渠道适配器接口与启动上下文（getConfig/getSecrets/get/persist；新平台按 `im.<channel>.*` 键约定直读直写，无需 Rust 改动）；LoginCapable = 支持扫码等交互登录 | 各渠道实现 | IMLifecycle |
-| `isLoginCapable` / `isChannelEnabled` | 能力判定 / 按渠道字段读 enabled（新平台 Rust 侧同构追加字段即可被发现） | IMLifecycle | — |
-| `channelRegistry.ts`：`registerChannelFactory` / `getChannelFactory` / `listChannelFactories` / `registerAdapter` / `getAdapter` | 渠道工厂注册表（幂等：首注册优先，HMR 不覆盖；测试可 clear） | 渠道模块自注册 | IMLifecycle |
-| `IMLifecycle`（class） | 渠道生命周期：渠道发现经 channelRegistry 工厂，配置装配下沉到 adapter.boot(ctx)；交互式登录经通用 `im://login*` 事件 | useIM | 各 adapter |
-| `QQChannelAdapter` / `QQGateway`（channels/qq） | QQ 渠道实现：网关状态机（disconnected/connecting/connected/resuming/reconnecting/error） | IMLifecycle | Rust ws 命令 |
-| `WeChatChannelAdapter` / `ILinkClient`（channels/wechat） | 微信渠道（LoginCapable）：扫码状态机 wait→scaned→need_verifycode→confirmed（分支 expired/IDC 重定向等） | IMLifecycle | HTTP |
-| `MessageDeduplicator` | 通用入站去重：msg_id 优先（网关 resume 重投典型场景），无 id 退化内容哈希；空 msg_id 不计入 id 去重 | 各 adapter | — |
-| `OwnerBinding` | Owner 身份绑定常量/方法 | IMRouter | — |
-| `IMRouter` / `markdownToPlain(md)` | 入站路由到 SessionLoop（pushImMessage）；用户消息 insertMessage 失败时日志 + 友好回覆，不入队；出站 Markdown → 纯文本（IM 不渲染 Markdown，保守转换保留结构） | IMLifecycle | Database.insertMessage → api/im.pushImMessage / adapter.send |
-| `sanitizeLog` | IM 日志脱敏 | 各处 | — |
-| `OWNER_SESSION_ID`（= `im-owner`）/ `sessionNamespace(channel, conversationId)` | 单用户口径（2026-11-02 收敛）：owner 消息统一映射固定会话 `im-owner`，跨通道共享上下文；`sessionNamespace` 保留给未来若开放多用户时按通道+身份分账（不得映射进 im-owner） | IMRouter | — |
+| `src/types/im.ts` | IM 线类型：`ImConfig` / `ImChannelStatus` / `QqChannelConfig` / `WeChatChannelConfig` 直接取自 `@bindings`（不再有手工镜像）；`IMChannelId` 开放字符串、`IMChannelStatus` 别名。**不再有 `ImChannelSecrets` 前端类型**（IM 密钥不跨 IPC） | ImSettings.vue / api | — |
+| `api/im.ts` | `imStart/imStop/imRestart/imRequestStatus/imLogin/imLoginPoll/imLoginInput/imLoginCancel/imPairingConfirm`（见上表） | ImSettings.vue | rpc_handler |
+| `ImSettings.vue` | 设置页：`await` 控制面 RPC，失败回滚乐观状态（`connecting`）并展示错误；`confirmPairing` 用 RPC 返回值，与 `im://pairing-result` 事件共用 `applyPairingResult`（`pairingBusy` 在 `finally` 复位）；`im://login-prompt` 的 `promptUrl` 是二维码内容串，经 `qrcode` 库渲染；2s 定时 `imLoginPoll`（Rust 侧每渠道单飞，重叠触发被忽略） | 设置窗口 | `api/im.ts`、`im://*` 事件 |
 
 ### 角色心理模型：character/
 

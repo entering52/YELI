@@ -48,7 +48,7 @@ RuntimeState（app_server.rs，Tauri managed 全局状态）
 | `thread_status_snapshot(session_id)` | 线程状态观测面（运行中回合 + resume mid-turn 线索） | 前端状态查询命令 | `Thread::status_snapshot` |
 | `submit_user_message(app, request)` | 用户消息提交（rpc StartChatStream 桥；codex turn/start）；返回 turn_id（= request_id） | rpc.rs | `ensure_thread_for_session` → `start_or_steer_turn` |
 | `cancel_turn(app, turn_id)` | 取消回合（rpc CancelChatStream 桥；codex turn/interrupt）；全线程扫描（interrupt 对不持有 turn 的线程是空操作） | rpc.rs | `Thread::interrupt` |
-| `push_im_message(...)` | IM 消息提交，返回 turn_id | `im::router`、session_loop 命令 | 同 submit |
+| `push_im_message(...)` | IM 消息提交，返回 turn_id | `im::router`（`TauriRouterHost`；阶段四起前端 `push_im_message` 命令已移除） | 同 submit |
 | `RuntimeState::submit_perception(app, template)`（关联函数） | 感知观察回合提交（`perception::snapshot` ProactiveEngine 命中后；该子树详见 [FN-12](12-perception-care.md)）：三道丢弃闸（无本地会话 / 线程冷 / 有运行回合 → 丢弃——绝不拉起线程、不 steer 用户回合）；Perception 回合 = Instruction + 1 轮 60s limits；`start_or_steer_turn` 侧二次复核运行回合（TOCTOU：闸门检查与入队之间用户回合可能已启动，复核命中即丢弃） | env-sampler spawn | `start_or_steer_turn` |
 | `current_local_session()` | 最近本地聊天会话 id 只读访问器（spontaneous 自发消息落库归属） | `anima::spontaneous::dispatch` | — |
 | `compact(app, session_id)` | 手动压缩（codex thread/compact） | 前端命令 | `compact::run_compact` |
@@ -344,7 +344,7 @@ flowchart LR
 
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
-| `claim_turn` / `turn_poll` / `push_im_message` / `goal_confirm` / `goal_confirm_steps` / `goal_cancel` / `goal_pause` / `goal_resume` | 前端命令薄封装，全部转发 `RuntimeState` 对应方法 | rpc.rs / invoke | `RuntimeState` |
+| `claim_turn` / `turn_poll` / `goal_confirm` / `goal_confirm_steps` / `goal_cancel` / `goal_pause` / `goal_resume` | 前端命令薄封装，全部转发 `RuntimeState` 对应方法（阶段四：`push_im_message` 前端命令已移除，IM 消息由 Rust `ImRouter` 直投） | rpc.rs / invoke | `RuntimeState` |
 
 ## session_loop/goal_engine.rs — 目标引擎
 

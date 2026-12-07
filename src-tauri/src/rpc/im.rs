@@ -34,15 +34,8 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
             };
             Ok(serde_json::to_value(crate::im::ImConfig::load(&cfg)).map_err(AppError::Serde)?)
         }
-        FrontendCmd::ImGetChannelSecrets => {
-            let Some(cfg) = app.try_state::<ConfigManager<R>>() else {
-                return Err(config_unavailable());
-            };
-            Ok(
-                serde_json::to_value(crate::im::ImChannelSecrets::load(&cfg))
-                    .map_err(AppError::Serde)?,
-            )
-        }
+        // （`ImGetChannelSecrets` 密钥回传面已移除：阶段四起渠道适配器在 Rust 内直读凭证，
+        //   任何前端窗口都不再能拿到 IM 密钥。）
 
         // ── 渠道控制面：启停类命令失败只留痕、不抛（设置页以随后的 status-changed 事件为准，
         //    与旧事件通道行为一致）；状态事后一律补发一次。──

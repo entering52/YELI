@@ -1,4 +1,4 @@
-import { configGet, configGetBatch, configSet, getProviders as apiGetProviders, setProviders as apiSetProviders, getMcpConfigs as apiGetMcpConfigs, setMcpConfigs as apiSetMcpConfigs, getTtsList as apiGetTtsList, imGetConfig as apiImGetConfig, imGetChannelSecrets as apiImGetChannelSecrets } from '@/api/config'
+import { configGet, configGetBatch, configSet, getProviders as apiGetProviders, setProviders as apiSetProviders, getMcpConfigs as apiGetMcpConfigs, setMcpConfigs as apiSetMcpConfigs, getTtsList as apiGetTtsList, imGetConfig as apiImGetConfig } from '@/api/config'
 import type { ThinkingDisplay } from '@/types/config'
 
 /**
@@ -61,9 +61,6 @@ export function useRustConfig() {
   function getImConfig() {
     return apiImGetConfig()
   }
-  function getImChannelSecrets() {
-    return apiImGetChannelSecrets()
-  }
 
   return {
     get, set,
@@ -72,6 +69,6 @@ export function useRustConfig() {
     getProviders, setProviders,
     getMcpConfigs, setMcpConfigs,
     getTtsList,
-    getImConfig, getImChannelSecrets,
+    getImConfig,
   }
 }

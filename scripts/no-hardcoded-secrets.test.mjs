@@ -562,6 +562,7 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
     'src-tauri/crates/yeli-core/src/im/channels/wechat/adapter/tests.rs',
     'src-tauri/crates/yeli-core/src/im/channels/wechat/ilink/tests.rs',
     'src-tauri/crates/yeli-core/src/im/manager/tests.rs',
+    'src-tauri/crates/yeli-core/src/im/manager/tests/concurrency.rs', // 阶段四审计第一批：从 manager/tests.rs 拆出的并发治理用例（父声明 `#[cfg(test)] mod concurrency;`）
     'src-tauri/src/rpc/tests/im.rs',
     'src-tauri/src/rpc/tests/chat.rs',
     'src-tauri/src/rpc/tests/chat_history.rs',

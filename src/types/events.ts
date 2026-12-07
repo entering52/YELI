@@ -33,7 +33,7 @@ export const EVENT = {
   STREAM: 'agent://stream',
   /** 1c：新回合可用广播（payload TurnAvailablePayload，camelCase）——前端按 session_id 过滤后 claim_turn 认领渲染 */
   TURN_AVAILABLE: 'turn://available',
-  /** 1d：SessionLoop 单回合完成广播（payload TurnCompletedPayload，camelCase）——IM 适配器据此把回复发回原渠道 */
+  /** 1d：SessionLoop 单回合完成广播（payload TurnCompletedPayload，camelCase）——Rust ImRouter 据此把 IM 回复发回原渠道 */
   TURN_COMPLETED: 'turn://completed',
   /** 媒体生成/编辑落盘完成（payload MediaGeneratedPayload，camelCase）——聊天室把当批资产
    *  作为一个 media part 追加到当前 assistant 回合（Rust 侧文本信封是兜底，事件才是渲染源） */
@@ -68,11 +68,11 @@ export const EVENT = {
   IM_LOGIN_PROMPT: 'im://login-prompt',
   IM_LOGIN_RESULT: 'im://login-result',
   IM_LOGIN_FAIL: 'im://login-fail',
-  /** adapter 主动请求重新登录（如微信会话过期）：lifecycle 收到后自动拉起登录流程 */
+  /** 适配器主动请求重新登录（如微信会话过期）：Rust ImManager 收到后自动拉起登录流程 */
   IM_LOGIN_REQUIRED: 'im://login-required',
   /** 登录流程需要用户补充输入（如微信配对验证码）：payload { channel, hint } */
   IM_LOGIN_INPUT_REQUIRED: 'im://login-input-required',
-  /** 主人配对（2026-11-02 IM 接入安全加固）：router 对未绑定渠道的入站消息发出配对码挑战后广播
+  /** 主人配对（2026-11-02 IM 接入安全加固）：Rust PairingManager 对未绑定渠道的入站消息发出配对码挑战后广播
    *  payload { channel, externalUserId, expiresAt }，设置页「主人配对」卡片据此出现。
    *  单用户口径：配对码只用于确认"这就是主人本人"，不产生新用户 */
   IM_PAIRING_PENDING: 'im://pairing-pending',

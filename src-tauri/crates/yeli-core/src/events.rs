@@ -27,22 +27,17 @@ pub const EVENT_DESKPET_CHAT_MESSAGE: &str = "deskpet://chat-message";
 pub const EVENT_IM_MESSAGE: &str = "im://message";
 pub const EVENT_IM_STATUS_CHANGED: &str = "im://status-changed";
 
-// ── 交互式登录总线（Rust ImManager ↔ 设置页）──
+// ── 交互式登录总线（Rust ImManager → 设置页，结果回传方向）──
 //
-// 阶段四后这九条不再“只在前端”：login-prompt / login-result / login-fail / login-input-required /
-// login-required 由 Rust ImManager（微信会话过期经 RelaySink）发出，设置页监听；
-// login / login-poll / login-cancel / login-input 仍由设置页发出、Rust 监听（过渡期兼容层，
-// 切强类型 RPC 后移除）。下面的描述保留历史语境：**这张表仍是事件名唯一清单，别顺手删。**
-// （以下为阶段四之前的原文）
-// ⚠️ **Rust 侧一条都不发出这九个名字，这不是死代码，别顺手删。**
-// 它们登记在这里只有一个理由：这张表是全应用事件名的唯一清单，前端 `EVENT` 表按它镜像。
-// 留在 `GAPS` 里当"前端自用"豁免也自洽，但豁免名单是会烂掉的——`event-contract.test.mjs`
-// 只有在名字**进了注册表**之后才会比对两侧拼写；没进来的名字，前端把 `'im://login-ppol'`
-// 写错也没人管（今天这九条的镜像一致性靠人眼）。同类先例：`session://changed` 与
-// `console://clear-logs` 同样是"Rust 声明、前端发出"（实测 Rust 侧无 emit 点）。
-// 想删它们的冲动，正该由那条锚回答：删一行 ⇒ 「前端 EVENT 表有而 Rust 没注册」立刻红。
+// 阶段四起九条登录事件里，【五条结果事件】由 Rust ImManager 发出、设置页监听：login-prompt /
+// login-result / login-fail / login-input-required / login-required（微信会话过期经 RelaySink）。
+// 原先“设置页 → Rust”方向的控制事件（login / login-poll / login-cancel / login-input，以及
+// start / stop / restart / request-status / pairing-confirm）已全部改为强类型 RPC（`FrontendCmd::Im*`，
+// 见 `src-tauri/src/rpc/im.rs`）并删除了事件常量。**这张表仍是事件名唯一清单，别顺手删。**
 //
-// 链路现状（本轮逐条数过）：九条**都有 emit 也都有 listen**，缺的只是注册表里的家。
+// 历史语境（阶段四之前，原先 Rust 一条都不发出，登记理由如下）：这张表是全应用事件名的唯一清单，
+// 前端 `EVENT` 表按它镜像；`event-contract.test.mjs` 只有在名字**进了注册表**之后才会比对两侧拼写。
+// 同类先例：`session://changed` 与 `console://clear-logs`“Rust 声明、前端发出”。
 
 /// 需要用户去扫码：广播二维码/提示页地址（`{ channel, promptUrl }`）
 pub const EVENT_IM_LOGIN_PROMPT: &str = "im://login-prompt";
@@ -50,18 +45,19 @@ pub const EVENT_IM_LOGIN_PROMPT: &str = "im://login-prompt";
 pub const EVENT_IM_LOGIN_RESULT: &str = "im://login-result";
 /// 登录失败（`{ channel, error }`；与 result 配对，供设置页与聊天窗分别呈现）
 pub const EVENT_IM_LOGIN_FAIL: &str = "im://login-fail";
-/// 消息路由发现渠道未登录、需要先登录（`{ channel, reason }`）
+/// 渠道未登录、需要先登录（`{ channel, reason }`，适配器经 ImEventSink 发出，ImManager 自动拉起登录流程）
 pub const EVENT_IM_LOGIN_REQUIRED: &str = "im://login-required";
 /// 适配器索要用户补充输入，如微信配对验证码（`{ channel, hint }`）
 pub const EVENT_IM_LOGIN_INPUT_REQUIRED: &str = "im://login-input-required";
 
-// ── 主人配对总线（2026-11-02 IM 接入安全加固；前端内部：router ↔ settings）──
+// ── 主人配对总线（2026-11-02 IM 接入安全加固；阶段四起由 Rust PairingManager/ImManager 发出、设置页监听）──
 //
 // 单用户口径：本应用只有一位主人。owner 绑定之外的 IM 会话一律不进 agent；
 // 配对码只用于把「正在发消息的这个 IM 身份」确认为主人本人（绑定 owner），
-// 不产生任何新用户/新权限。Rust 侧不发出这三条名字，登记理由同 im://login* 九条。
+// 不产生任何新用户/新权限。`pairing-pending` 由 `PairingManager` 发出；`pairing-result` 由
+// `ImManager::confirm_pairing` 发出（同时也是 `imPairingConfirm` RPC 的返回值）。
 
-/// router 对未绑定渠道的入站消息发出配对码挑战后广播（`{ channel, externalUserId, expiresAt }`），
+/// Rust `PairingManager` 对未绑定渠道的入站消息发出配对码挑战后广播（`{ channel, externalUserId, expiresAt }`），
 /// 设置页「主人配对」卡片据此出现
 pub const EVENT_IM_PAIRING_PENDING: &str = "im://pairing-pending";
 /// 配对结果（`{ channel, ok, externalUserId, error }`；ok 时 externalUserId 为新绑定的主人 ID）

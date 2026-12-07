@@ -14,7 +14,6 @@ vi.mock('@/api/config', () => ({
   setMcpConfigs: vi.fn(),
   getTtsList: vi.fn(),
   imGetConfig: vi.fn(),
-  imGetChannelSecrets: vi.fn(),
 }))
 
 import { readThinkingDisplay } from '../useRustConfig'

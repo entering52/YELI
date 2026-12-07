@@ -105,7 +105,6 @@ fn main() {
     yeli_lib::im::ImConfig::export_all().unwrap_or_default();
     yeli_lib::im::QqChannelConfig::export_all().unwrap_or_default();
     yeli_lib::im::WeChatChannelConfig::export_all().unwrap_or_default();
-    yeli_lib::im::ImChannelSecrets::export_all().unwrap_or_default();
     yeli_lib::im::ImChannelStatus::export_all().unwrap_or_default();
     // A2A 服务配置跨 IPC struct（2026-08-21）
     yeli_lib::a2a::A2aConfig::export_all().unwrap_or_default();

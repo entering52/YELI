@@ -46,7 +46,7 @@ const REFRACTORY_SECS: i64 = 4 * 3600;
 /// 2026-11-26 从 48h 收到 3h：48h ≥ 不应期 4h 时，消极证据只在「整整两天没再发」时才记得上。
 const RESPONSE_WINDOW_SECS: i64 = 3 * 3600;
 const _: () = assert!(RESPONSE_WINDOW_SECS < REFRACTORY_SECS);
-/// owner 的 IM 统一会话（镜像前端 `core/im/sessionNamespace.ts::OWNER_SESSION_ID`，2026-11-02 收敛）
+/// owner 的 IM 统一会话（与 `im::router::OWNER_SESSION_ID` 保持一致，2026-11-02 收敛；前端 `sessionNamespace.ts` 已随阶段四删除）
 const IM_OWNER_SESSION: &str = "im-owner";
 /// λ 后验均值钳制（条/天）：下限防「再也不发」，上限防正反馈失控刷屏
 const LAMBDA_MIN_PER_DAY: f64 = 0.2;
@@ -480,6 +480,18 @@ fn too_redundant(
 // M7 修复注：原 current_max_history_id（SELECT MAX(id) 近似游标）已删除——
 // persist_turn_history 现返回精确 last_insert_rowid，无并发写入方污染。
 
+/// `im_send` 的结果是否按「已发」处理（登记 pending）。
+///
+/// L11 修复（code review 2026-08-31）：发送超时属「结果未知」——消息可能已送达，按已发处理，
+/// 否则下个窗口重复发送。匹配关键词统一由 `ImManager` 的超时文案定义（阶段四迁移后曾因文案改动
+/// 而断链，现在两侧共用同一常量，并有跨模块回归测试锁住）。
+pub(crate) fn im_send_counts_as_sent(res: &Result<String, String>) -> bool {
+    match res {
+        Ok(_) => true,
+        Err(e) => crate::im::manager::is_send_outcome_unknown(e),
+    }
+}
+
 /// 分发一条自发消息（路由已判定）→ 返回落库的 session_id（失败 None）。
 /// IM 直发复用 execute_im_send_tool：渠道白名单/owner 白名单/限流/回执等待
 /// 全部生效；确认门在 tool_loop 的 ask 族判定，内部直调不经过——这是
@@ -494,12 +506,9 @@ async fn dispatch<R: tauri::Runtime>(
         SpontRoute::Im => {
             let channel = im_channel?; // 无可用渠道（未绑定 owner）→ 静默放弃
             let args = serde_json::json!({ "channel": channel, "text": message }).to_string();
-            match crate::ai_chat::tools::im_send::execute_im_send_tool(app, &args).await {
-                Ok(_) => {}
-                // L11 修复（code review 2026-08-31）：回执超时属「结果未知」——
-                // 消息可能已送达，按已发处理（登记 pending），否则下个窗口重复发送。
-                Err(e) if e.contains("发送结果未知") => {}
-                Err(_) => return None,
+            let sent = crate::ai_chat::tools::im_send::execute_im_send_tool(app, &args).await;
+            if !im_send_counts_as_sent(&sent) {
+                return None;
             }
             // 进 owner 的统一 IM 会话（owner 回复也落这里，回应观察按会话判）。此前拼旧口径
             // `im-{channel}-{owner}` ⇒ 落进一个无人会回的会话。owner 绑定已由 im_send 校验。

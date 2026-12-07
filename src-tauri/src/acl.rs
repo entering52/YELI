@@ -129,10 +129,12 @@ fn allowed_windows(cmd: &FrontendCmd) -> &'static [&'static str] {
         | FrontendCmd::ImLoginCancel { .. }
         | FrontendCmd::ImPairingConfirm { .. } => &["settings"],
 
-        // 仅 hub —— IM 密钥/motion 别名等 hub 专属配置与结果回收
-        FrontendCmd::ImGetChannelSecrets
-        | FrontendCmd::MotionAliasSet { .. }
-        | FrontendCmd::OrchestratorCollectResult { .. } => &["hub"],
+        // 仅 hub —— motion 别名等 hub 专属配置与结果回收。
+        // （IM 密钥回传面 `ImGetChannelSecrets` 已在阶段四审计中整体移除：渠道适配器在 Rust
+        // 内直读 `ImChannelSecrets::load`，不再向任何前端窗口暴露 IM 密钥。）
+        FrontendCmd::MotionAliasSet { .. } | FrontendCmd::OrchestratorCollectResult { .. } => {
+            &["hub"]
+        }
 
         // hub + agent-space —— 委托取消（2026-08-22：Agent 空间委托卡「停止」按钮；
         // 与 hub 同一 ProcessManager.cancel 入口）

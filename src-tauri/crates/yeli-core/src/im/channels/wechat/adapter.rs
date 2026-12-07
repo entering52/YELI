@@ -233,10 +233,15 @@ async fn poll_loop(inner: Arc<Inner>, generation: u64, cancel: CancellationToken
             Ok(messages) => {
                 {
                     let cur = *inner.status.lock();
+                    // Disconnected 也要晚升：未登录 boot 后凭证被注入（登录完成）的路径；
+                    // 但已被 stop 取消的轮询不得把刚设的 Disconnected 再改回 Connected。
                     if matches!(
                         cur,
-                        ImChannelStatus::Connecting | ImChannelStatus::Reconnecting
-                    ) {
+                        ImChannelStatus::Connecting
+                            | ImChannelStatus::Reconnecting
+                            | ImChannelStatus::Disconnected
+                    ) && !cancel.is_cancelled()
+                    {
                         inner.set_status(ImChannelStatus::Connected);
                     }
                 }
@@ -374,10 +379,13 @@ impl ImChannelAdapter for WeChatChannelAdapter {
         // 恒启动轮询，未登录时自旋等待
         let generation = inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
         inner.retry_count.store(0, Ordering::SeqCst);
+        // 未登录（未扫码 / 会话已被清理）时轮询只是空转等待扫码，渠道并没有在「连接中」：
+        // 保持 Disconnected，仅经 `im://login-required` 提示登录——不在设置页长期显示「连接中」。
+        // 扫码确认后 manager 会重启渠道，重新 boot 时按已登录走 Connected。
         inner.set_status(if inner.client.is_logged_in() {
             ImChannelStatus::Connected
         } else {
-            ImChannelStatus::Connecting
+            ImChannelStatus::Disconnected
         });
         let cancel = CancellationToken::new();
         *inner.cancel.lock() = Some(cancel.clone());

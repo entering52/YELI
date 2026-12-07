@@ -8,7 +8,7 @@ export interface SessionMeta {
   title: string
   updatedAt: number
   type: SessionType
-  /** IM 渠道标识（开放字符串，与 core/im 的 IMChannelId 对齐） */
+  /** IM 渠道标识（开放字符串，与 `types/im` 的 IMChannelId 对齐） */
   channel?: string
   externalUserId?: string
   externalConversationId?: string

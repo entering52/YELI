@@ -4,9 +4,9 @@
 //          经 `float_window::execute_show_float_inner` 以 style="sticker" + image 路径下发；
 //   chat ：Rust 直接落库一条 assistant 表情消息并 emit `sticker://chat`，前端追加气泡——
 //          不依赖 LLM 把 markdown 照抄进正文（旧路径不可靠：模型可能不放/改写 URL）；
-//   im   ：仅 QQ（2026-11-05 裁决：不做跨平台通用抽象）。复用 im_send 的 owner 解析与
-//          回执通道，但**免确认、不占其限流配额**（用户裁决：发表情非高危、不限流）。
-//          图片字节经 base64 随事件载荷直传前端，QQ 适配器走富媒体上传（files →
+//   im   ：仅 QQ（2026-11-05 裁决：不做跨平台通用抽象）。复用 im_send 的 owner 解析，直连
+//          `ImManager::send`（阶段四：不再经前端往返回执），但**免确认、不占其限流配额**。
+//          图片字节 base64 直接交给 Rust QQ 适配器，走富媒体上传（files →
 //          file_info → msg_type=7 media），不支持内嵌 emoji 格式发自定义图。
 // 资源：内置 66 张在 `public/stickers/`（webview 同源 `/stickers/<file>`；字节经 build.rs
 //   生成的 include_bytes! 表编译期嵌入，IM 上传用，打包后无文件定位问题）。

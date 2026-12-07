@@ -122,14 +122,15 @@ async fn boot_restores_persisted_session_and_exposes_login_account() {
 }
 
 #[tokio::test]
-async fn boot_without_credentials_spins_in_connecting_and_always_returns_true() {
+async fn boot_without_credentials_stays_disconnected_and_always_returns_true() {
     let f = fx().await;
     assert_eq!(
         f.adapter.boot(TestCtx::arc()).await,
         Ok(true),
         "微信无预置凭证要求：恒启动"
     );
-    assert_eq!(f.adapter.status(), ImChannelStatus::Connecting);
+    // 未扫码登录时不得长期显示「连接中」：保持 disconnected，仅经 im://login-required 提示
+    assert_eq!(f.adapter.status(), ImChannelStatus::Disconnected);
     assert!(f.adapter.login_account_id().is_none());
     assert_eq!(f.http.count("/ilink/bot/getupdates"), 0, "未登录不发长轮询");
     f.adapter.stop().await;
@@ -377,11 +378,11 @@ async fn poll_loop_dispatches_text_skips_noise_and_dedups() {
 }
 
 #[tokio::test]
-async fn poll_loop_promotes_connecting_to_connected_after_first_poll() {
+async fn poll_loop_promotes_disconnected_to_connected_after_first_poll() {
     let f = fx().await;
     let ctx = TestCtx::arc();
     f.adapter.boot(ctx).await.expect("boot");
-    assert_eq!(f.adapter.status(), ImChannelStatus::Connecting);
+    assert_eq!(f.adapter.status(), ImChannelStatus::Disconnected);
     // 扫码确认后（凭证注入）轮询自动开始，首个响应后进入 connected
     let statuses: Arc<Mutex<Vec<ImChannelStatus>>> = Arc::new(Mutex::new(Vec::new()));
     let s2 = statuses.clone();

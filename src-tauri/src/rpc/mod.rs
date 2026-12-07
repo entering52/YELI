@@ -139,7 +139,6 @@ pub enum FrontendCmd {
         task_id: String,
     },
     ImGetConfig,
-    ImGetChannelSecrets,
     // IM 渠道控制面（阶段四 Commit 3）：取代设置页经 `im://start|stop|restart|request-status|login|
     // login-poll|login-input|login-cancel|pairing-confirm` 事件向前端 IMLifecycle 发控制命令。
     // 仅 settings 窗口可调（acl.rs）；状态/登录结果仍经 `im://status-changed` / `im://login*` /
@@ -609,7 +608,6 @@ async fn rpc_handler_impl<R: tauri::Runtime>(
         | FrontendCmd::TtsHotSwitchModel { .. }
         | FrontendCmd::VoiceGetStatus { .. }) => media::dispatch(app, cmd).await,
         cmd @ (FrontendCmd::ImGetConfig { .. }
-        | FrontendCmd::ImGetChannelSecrets { .. }
         | FrontendCmd::ImStart { .. }
         | FrontendCmd::ImStop { .. }
         | FrontendCmd::ImRestart { .. }

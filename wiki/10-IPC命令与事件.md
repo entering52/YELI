@@ -57,7 +57,7 @@ flowchart LR
 | 聊天 | `startChatStream` `cancelChatStream` `submitDelegationResult` `submitToolConfirmation`（`rememberCommand?` 可选，缺省 false —— 旧前端不传即向后兼容，不落盘；`answers?` 可选（2026-09-13）—— ask 表单态整卷答案 `{answers:[{question,selected}],notes?}`，Rust 格式化为「用户已回答提问」回传 LLM）`grantToolApproval`（仅接受可会话 grant 的工具，**`ask`/`im_send`/`bash`/`shell`** 直接拒绝——它们不读 SessionGrants，策略见 `tools::confirm_gate_policy`） |
 | 配置 | `configGet` `configGetBatch` `configSet` `configGetProviders` `configSetProviders` `configSetProviderApiKey`（key 走钥匙串）`configGetTtsList` |
 | Provider | `providerTestConnection` `providerListModels` |
-| IM | `imGetConfig` `imGetChannelSecrets` |
+| IM | `imGetConfig`（掩码后的配置，`*Exists` 标志）。**渠道控制面（阶段四，ACL 仅 `settings`）**：`imStart` `imStop` `imRestart` `imRequestStatus` `imLogin` `imLoginPoll` `imLoginInput` `imLoginCancel` `imPairingConfirm`（`{channel}` / `{channel,input}` / `{channel,code}`；`imLogin`/`imLoginPoll` 后台执行立即返回，`imPairingConfirm` 同步返回 `{ok, externalUserId?, error?}`，其余结果经 `im://*` 事件回传）。`imGetChannelSecrets` 密钥回传面已移除（IM 密钥不再跨 IPC） |
 | 编排 | `orchestratorSpawn` `orchestratorCancel` `orchestratorCollectResult` `orchestratorListActive` `orchestratorCleanupFinished` `orchestratorListAgents` |
 | Writer 协调 | `tryAcquireWriter` `setPending`（payload 强类型 `PendingPayload`）`releaseWriter` `activeWriterCount` |
 | Shell | `runProjectCommand`（命令白名单）`runSimpleCommand` |
@@ -85,15 +85,14 @@ flowchart LR
 | `anima_deferred_care_list` / `anima_care_decisions` / `anima_perception_stats` | 感知关怀系统三条**只读**视图（PR-12：延迟关怀池 / 决策审计（limit 缺省 50，钳制 1..200）/ 某本地日分档统计（day 缺省=今天，非法格式报 `PERCEPTION_ERROR`））；前端封装 `src/api/perception.ts`，消费方为设置页「感知关怀」面板 |
 | `window_restore_position` | 窗口位置恢复（**保存**不走 IPC，关机路径内部完成）|
 | `toggle_mouse_tracking` | 鼠标跟踪开关 |
-| `ws_connect` / `ws_send` / `ws_close` | QQ 网关受控 WebSocket（Rust 侧 URL 白名单门禁）|
 | `get_todo_state` | todo/plan 会话内存态快照 |
 | `a2a_get_config` / `a2a_set_enabled` / `a2a_set_port` / `a2a_set_token` / `a2a_set_bind` / `a2a_set_max_calls` | A2A 服务配置（令牌只写不读：`KeychainManager` 存取，`A2aConfig` 仅回 `tokenSet` 布尔）|
 
 > ⚠️ 独立 command 必须同时登记 `capabilities/*.json`（AppManifest 命令白名单）——漏登记 = 全窗口静默失效。
 
-## 事件系统（Rust → 前端，86 个）
+## 事件系统（Rust → 前端，`events.rs` 现登记 73 个常量，2026-12-07 阶段四后实数）
 
-> 计数口径：`grep -c "pub const EVENT" yeli-core/src/events.rs`（2026-09-24 为 71，2026-09-25 补 `media://` 两条后为 73，同日把三个模块局部常量搬回来后至 **76**，2026-10-22 登记前端内部深链 `settings://open-tab` 后为 **86**）。此前本文写 70、`wiki/02` 写 68，均为 `memory-revised` / `a2a://status-changed` 等新增后的滞后值。**这个数现在由锚守着**：`scripts/event-contract.test.mjs`（`npm run test:db` 已包含）逐条比对 events.rs ↔ `src/types/events.ts` ↔ 两侧真实 emit/listen 点，新漂移必须登记理由才放过。
+> 计数口径：`grep -c "pub const EVENT" yeli-core/src/events.rs`（2026-09-24 为 71，2026-09-25 补 `media://` 两条后为 73，同日把三个模块局部常量搬回来后至 **76**，2026-10-22 登记前端内部深链 `settings://open-tab` 后为 **86**；之后经多轮减法重构（含阶段四删除 10 个 IM 控制/回执常量）实数为 **73**）。此前本文写 70、`wiki/02` 写 68，均为 `memory-revised` / `a2a://status-changed` 等新增后的滞后值。**这个数现在由锚守着**：`scripts/event-contract.test.mjs`（`npm run test:db` 已包含）逐条比对 events.rs ↔ `src/types/events.ts` ↔ 两侧真实 emit/listen 点，新漂移必须登记理由才放过。
 
 常量单一真相源：`yeli-core/src/events.rs`；前端镜像 `src/types/events.ts` + `src/api/events.ts`。「单一」此前是**宣称不是事实**——`git-history://changed` / `evolution://changed` / `float://show` 三个常量各自住在发出它的模块里（2026-09-25 已搬进这张表；⚠️ 搬的时候连带发现：契约锚的前端采集正则把域名写成 `[a-z0-9_]+`，不接受连字符 ⇒ `git-history://changed` 那个名字**在账上永远无法被镜像**，登记的理由恒成立。现已加自检锁，详见评审 §7.11）。按前缀分组：
 
@@ -102,7 +101,7 @@ flowchart LR
 | `agent://` | `stream`（流式主通道）`state` `progress` `emotion-motion` `context-compacted` |
 | `anima://` | `dream` `reembed-progress` `embedder-status` `dream-budget` `persona-changed` `rhythm-state` `relation-changed` `relation-deleted` `graph-activation` `graph-changed` `memory-revoked` **`memory-revised`**、**`posture`**（2026-10-14 新增：Live2D 姿态层数据源，payload `PosturePayload{valence,arousal,intimacy,energy}`——ts-rs 导出、camelCase、量化 0.01；`session_loop/posture.rs` 5s 采样、变化或 15s 心跳才发，非逐帧；消费点 `src/live2d/posture-feed.ts`）（`memory-revised` 于 2026-09-22 新增：v1.6 矛盾→修订链路，payload `MemoryRevisedPayload{memoryId,supersededId,revision,confidence}`；消费点 `views/settings/MemoryEraseCard.vue`） |
 | `orchestrator://` | `task-progress` `task-status-changed` |
-| `im://` | `message` `status-changed` `chat-incoming` `send-request` `start/stop/restart`；**登录总线 `login` / `login-poll` / `login-cancel` / `login-prompt` / `login-result` / `login-fail` / `login-required` / `login-input` / `login-input-required`**（九条 2026-09-25 起在 `events.rs` 登记：**Rust 一条都不发出**，登记只为让两侧拼写对得上账，别当死代码删——理由写在那组常量顶部） |
+| `im://` | **结果回传（Rust ImManager / router → 设置页 / 聊天室）**：`message` `status-changed` `login-prompt`（payload `promptUrl` = 二维码**内容串**，由设置页用 `qrcode` 渲染）`login-result` `login-fail` `login-required`（适配器发出，`ImManager` 自动拉起登录）`login-input-required` `pairing-pending` `pairing-result`。阶段四已删除「前端 → Rust」方向的控制事件常量（`start/stop/restart/request-status/login/login-poll/login-cancel/login-input/pairing-confirm`，现为强类型 RPC）与 `send-request`（`im_send` 直连 `ImManager::send`，不再往返前端）。这张表仍是事件名唯一清单（前端 `EVENT` 表按它镜像），别当死代码删——理由写在 `events.rs` 这组常量顶部 |
 | `wechat://` | `login` `qrcode` `poll` `login-fail` `login-cancel` `poll-result` |
 | `tool://` | `confirm-required`（payload：`sessionGrantable` = 是否渲染「会话始终允许」，策略唯一真相源 `tools::confirm_gate_policy`；`canonicalCommand?` = bash 命令白名单「将要记住的命令」，**只读不回传**）`confirm-resolved` |
 | `turn://` | `available` `completed` |
@@ -178,6 +177,7 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-07 | **阶段四：IM 网关整体下沉 Rust，IM 控制面改强类型 RPC，删除前端 IM 运行时与孤儿 IPC 链**。① `FrontendCmd` 新增 `ImStart/ImStop/ImRestart/ImRequestStatus/ImLogin/ImLoginPoll/ImLoginInput/ImLoginCancel/ImPairingConfirm`（ACL 仅 settings，`rpc/im.rs`）；② 删除 9 个前端→Rust 控制事件常量与 `EVENT_IM_SEND_REQUEST`；③ 删除 `ws_connect/ws_send/ws_close`、`push_im_message`、`im_send_result` 三组 Tauri 命令（及 `WsManager` / `ImSendWaiters` / `@tauri-apps/plugin-http` / `http:default`），`im::ws::validate_ws_url` 门禁与唯一出站入口 `connect_validated` 保留；④ **审计第一批**：移除 `ImGetChannelSecrets`（IM 密钥回传面，连同 ACL 规则、前端 `imGetChannelSecrets`/`getImChannelSecrets`、ts-rs 绑定），反序列化拒绝旧线格式有测试锁住；⑤ `im://login-prompt` 的 `promptUrl` 改为二维码内容串（Rust 不渲染图片）。 |
 | 2026-11-05 | **新增 `sticker://chat` + `im://send-request` 载荷扩展（批 289，账本 §7.304）**：① `sticker://chat`（`EVENT_STICKER_CHAT`，events.rs）——`send_sticker` chat 通道的结构化注入：表情行已由 Rust 落库（`persist_sticker_message`），payload 手拼 JSON `{sessionId, entryId(number\|null), label, url, userAdded}`（镜像 `StickerChatPayload`@types/events.ts），接收方仅 ChatView（按 sessionId 匹配追加独立表情气泡；entryId=null 表示落库失败仍显内存条目）。② `ImSendRequestPayload` 增可选 `media: ImMediaPayload{fileName, dataBase64}`（ts-rs 导出，im_send 纯文本恒 None）——`send_sticker` im 通道（仅 QQ）的图片字节直传，IMLifecycle 透传 `OutboundIMMessage.media`，QQ 适配器走 files 上传 → msg_type=7；非 QQ 渠道带 media 回执明确失败。事件名计数口径不变（`grep -c "pub const EVENT" events.rs`：76 → **77**）。 |
 | 2026-11-02 | **新增三条 `im://pairing-*` 前端内部总线（IM 接入安全加固，Rust 不 emit，登记同 `im://login*` 九条先例）**：`pairing-pending`（router → settings，payload `{channel, externalUserId, expiresAt}`，配对挑战发起，设置页「主人配对」卡片据此出现）、`pairing-confirm`（settings → lifecycle，payload `{channel, code}`，本机提交配对码）、`pairing-result`（lifecycle → settings，payload `{channel, ok, externalUserId, error}`）。**单用户口径（设计前提）**：配对码只用于确认"正在发消息的这个 IM 身份是主人本人"并绑定到渠道 owner 位，**不产生任何新用户**；owner 绑定之外的消息一律静默丢弃（委托旁路 `im.delegationViaIm` 同批移除）。常量 `events.rs` 76 → 79，前端 EVENT 表同步镜像，`event-contract` 门禁绿。 |
 | 2026-10-23 | **减法重构：四组零生产者/零消费者事件成对删除（批 265）**。① `settings://open-tab` 整链退役（`broadcastSettingsTab` 全仓 0 生产调用）：删 `src/core/settingsDeepLink.ts` 与单测、`SettingsView` 的 import/订阅、两端常量；② `wechat://login\|poll\|login-cancel\|qrcode\|poll-result\|login-fail` 为 IM 渠道重构残留，Rust 无 emit、前端无 listen，删常量与 `event-contract` GAPS 六行；③ `deskpet://chat-response`（仅 `DeskPetView` 气泡监听、无生产者）与 ④ `im://chat-incoming`（仅 `HubView` addLog、无生产者）连监听块、两端常量、挂载链测试同步删除。`events.rs` 常量 85 → 76，前端 EVENT 77 条，GAPS 13 → 7，契约快照下限 73 仍成立。⚠️ 删除前提是「两侧都查过」：`plugin://log` / `system://dpi-changed` / `live2d://model-loaded` / `audio://stop` 均未动。 |

@@ -94,7 +94,7 @@ export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/runtime/turn.rs': 949, // 2026-12-07 Per-turn Meter 接入 dynamic_tail（三处注入点 + meter_inject/meter_tests 挂载；判定与消息构造已拆入 turn/meter_inject.rs）：935 → 949；2026-12-06 日常档收窄改 local_minimal_tools（保留本机 delegate_to_*）+ IM 路径剔除命令行工具 + tool_set_tests 挂载：926 → 935；2026-12-06 usage 探针与记账迁至 turn/usage.rs（连带回合遥测：缓存读写/耗时、折叠请求消费）：964 → 926；2026-12-06 提示词拼装收口（时间块与目标提案协议迁入 Rust、删内容分拣）：966 → 964；2026-12-06 模式两档化（删模式告知注入与 Pure 分支）：982 → 966；2026-11-12 来源归档迁至 turn/input_history.rs；2026-11-26 chat_history source 映射迁至同文件 chat_row_source
   'src-tauri/crates/yeli-core/src/anima/graph.rs': 1099, // 2026-12-01 Memory 构造补 expires_at 字段：1130 → 1131；2026-11-26 全仓 cargo fmt：1118 → 1130；2026-11-24 夜间去重：1130 → 1118（内联 SystemTime 取时收敛到 runtime::history）；2026-11-24 夜间去重：1140 → 1130（本地 truncate_utf8 收敛到 runtime::history::truncate_str）
   'src-tauri/crates/yeli-core/src/orchestrator/acp/types.rs': 1137,
-  'src-tauri/crates/yeli-core/src/anima/spontaneous.rs': 887, // 2026-12-03 状态持久化与清除代际守卫搬到 spontaneous/store.rs：914 → 887；2026-12-02 全仓 cargo fmt：912 → 914；2026-11-26 内联测试迁至 spontaneous/tests.rs（1124 → 912，同批收紧回应判据）
+  'src-tauri/crates/yeli-core/src/anima/spontaneous.rs': 896, // 2026-12-07 阶段四审计 P0：L11 防重发判据抽成 im_send_counts_as_sent（与 ImManager 超时文案共用同一关键词常量，可被跨模块回归测试锁住）：887 → 896；2026-12-03 状态持久化与清除代际守卫搬到 spontaneous/store.rs：914 → 887；2026-12-02 全仓 cargo fmt：912 → 914；2026-11-26 内联测试迁至 spontaneous/tests.rs（1124 → 912，同批收紧回应判据）
   'src-tauri/crates/yeli-core/src/a2a/server.rs': 1105, // 2026-11-26 全仓 cargo fmt：1094 → 1105
   'src-tauri/crates/yeli-core/src/session_loop/perception/candidates.rs': 1186, // 2026-11-26 全仓 cargo fmt：1051 → 1186
   'src/views/HubView.vue': 883, // 2026-12-05 删除 [Live2D][像素诊断] 一次性诊断块：918 → 883
@@ -110,7 +110,7 @@ export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/ai_chat/tools/skill_tool.rs': 969, // 2026-12-06 技能读 + 管理合并为单一 skill：META + tool_definition + action 分流迁入本模块：917 → 969；2026-11-26 全仓 cargo fmt：922 → 917
   // 2026-11-02 新登记（跨过 800 阈值）：设置页 SFC 内聚，主人配对卡片与 IM 配置强耦合，
   // 拆子组件会扩大改动面 —— 收口阶段不做重构，先入棘轮钉住不再增长。
-  'src/views/settings/ImSettings.vue': 902, // 2026-12-07 阶段四 Commit 3：控制面 emit 改走强类型 RPC（api/im.ts）+ fireIm 留痕辅助：893 → 902；2026-12-07 阶段四 Commit 2：登录提示 promptUrl 改为二维码内容串（Rust 侧无 QR 编码），设置页用 qrcode 库渲染：877 → 893（Commit 3 改走 api/im.ts 后预计回落）
+  'src/views/settings/ImSettings.vue': 945, // 2026-12-07 阶段四审计 P1：确认配对 / 启停开关改为 await RPC，失败回滚乐观状态并展示错误，配对结果落地抽成 applyPairingResult（RPC 返回值与事件共用）：902 → 945；2026-12-07 阶段四 Commit 3：控制面 emit 改走强类型 RPC（api/im.ts）+ fireIm 留痕辅助：893 → 902；2026-12-07 阶段四 Commit 2：登录提示 promptUrl 改为二维码内容串（Rust 侧无 QR 编码），设置页用 qrcode 库渲染：877 → 893（Commit 3 改走 api/im.ts 后预计回落）
   'src-tauri/crates/yeli-core/src/ai_chat/tools/config_tool.rs': 942, // 2026-12-06 读/写配置合并为单一 config：META + tool_definition + execute_config_tool 迁入本模块：891 → 942；2026-12-04 阶段二：去 anima.rhythm 配置项：893 → 891； // 2026-11-26 全仓 cargo fmt：871 → 893
   'src-tauri/crates/yeli-core/src/plugins/manager.rs': 861,
   'src-tauri/crates/yeli-core/src/runtime/mcp_connection.rs': 372, // 2026-11-26 全仓 cargo fmt：307 → 372

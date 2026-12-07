@@ -402,20 +402,20 @@ flowchart TD
 | `ImChannelType`（`as_str`/`label`） | 通道类型枚举（QQ / WeChat）与显示名 | 配置层 | 前端 |
 | `ImChannelStatus` | 通道连接状态 | 前端状态卡 | — |
 | `QqChannelConfig` / `WeChatChannelConfig` / `ImConfig`（`load`） | 通道配置聚合；逐键读取，缺失键/类型不符一律回退默认值；exists 判定 = 凭证值非空 | rpc.rs 配置读取 | ConfigManager |
-| `ImChannelSecrets`（`load`） | IM 回传面：通道凭证（经 keychain，不入明文 config）**+ 微信运行时状态**（`wechatSyncBuf` / `wechatBaseUrl` / `wechatContextTokens`——前端自产自用、非用户配置凭据）。因 `im.wechat.*` 命中 `SENSITIVE_KEY_PREFIXES` 而读侧 `ConfigGet` 恒返回 `Null`，运行时状态只能经此回传面回读 | IM 连接路径 | KeychainManager |
-| `im_send_result(request_id, ok, error)` | 前端回传 IM 发送结果（`im://send-request` 请求-响应闭环） | 前端 IM 窗口 | 待发送队列 |
+| `ImChannelSecrets`（`load`） | **Rust 内部读取层**（阶段四审计：不再序列化给任何前端窗口，`ImGetChannelSecrets` 命令/ts-rs 绑定已移除）：渠道凭证 **+ 微信运行时状态**（`wechatSyncBuf` / `wechatBaseUrl` / `wechatContextTokens`）。`im.wechat.*` 命中 `SENSITIVE_KEY_PREFIXES`，读侧 `ConfigGet` 恒返回 `Null`，所以适配器经 `ImBootContext::secrets()`（`TauriBootContext` 直读 `ConfigManager`）回读 | IM 渠道适配器 boot | ConfigManager |
+| `ImManager`（`im/manager.rs`） | IM 网关生命周期：`start/start_channel/stop_channel/restart`（每渠道异步串行锁，可取消的 `boot()`）、`login/poll_login/cancel_login`（带 `CancellationToken` 的登录会话，`poll_login` 单飞）、`confirm_pairing`、`send`、`shutdown`（终态）。取代原前端 `IMLifecycle` | `lib.rs` setup / `rpc/im.rs` / `im_send` / `send_sticker` | `AdapterRegistry` / `ImRouter` / 各渠道适配器 |
+| `ImRouter`（`im/router.rs`） | 限流 → owner 鉴权/配对挑战 → 非文本提示 → anima 记账 → chat_history → `RuntimeState::push_im_message` → FIFO 待回复队列 → 串行发送队列；经 `RouterHost` trait 隔离 Tauri | `ImManager` 的入站 handler | `TauriRouterHost` |
+| ~~`im_send_result(request_id, ok, error)`~~ **已删除（阶段四 Commit 2）** | 原前端回传 IM 发送结果（`im://send-request` 请求-响应闭环）；已改为 `im_send` 直连 `ImManager::send` | — | — |
 
-IM 入站消息流：QQ/微信 → ws 消息 → 去重 → Owner 绑定 → 路由 → AI 对话（TurnSource::ImMessage，可抢占运行中的 GoalStep 回合）。
+IM 入站消息流：QQ/微信 → Rust 渠道适配器（QQ 网关 WebSocket / 微信长轮询）→ 去重 → `ImRouter`（限流 → Owner 鉴权/配对挑战 → 路由）→ `RuntimeState::push_im_message` → AI 对话（TurnSource::ImMessage，可抢占运行中的 GoalStep 回合）。
 
 ### im/ws.rs — WebSocket 管理
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `WsManager` | WebSocket 连接表（id → 连接） | managed state | 连接生命周期 |
-| `validate_ws_url(url)` | QQ 网关 WS URL 校验（安全核心，纯函数；失败返回结构化错误供前端展示） | 前端连接表单 | — |
-| `ws_connect(window, url, on_message)` | 建立连接，通过 Tauri Channel 回推消息 | 前端 `useIm` | WsManager |
-| `ws_send(state, id, payload)` | 向指定连接发送文本帧 | 前端 | WsManager |
-| `ws_close(state, id)` | 关闭连接 | 前端 / 关机 | WsManager |
+| `connect_validated(url)` | **唯一出站 WebSocket 入口**：先 `validate_ws_url` 再 TLS 握手（校验不过不发任何网络请求） | QQ 网关 `ValidatedWsConnector` | tokio-tungstenite |
+| `validate_ws_url(url)` | QQ 网关 WS URL 校验（安全核心，纯函数：仅 `wss`、禁 userinfo、禁 IP、仅 `api.sgroup.qq.com` / `sandbox.api.sgroup.qq.com` 及子域、仅 443）；失败返回结构化错误 | `connect_validated` | — |
+| ~~`WsManager` / `ws_connect` / `ws_send` / `ws_close`~~ **已删除（阶段四 Commit 4）** | 原前端 WebSocket 会话表与三条 Tauri 命令；QQ 网关整体在 Rust，不再有任何窗口 JS 可触达的 WebSocket 通道 | — | — |
 
 ---
 
@@ -675,7 +675,7 @@ flowchart TD
 | agent_loop → plugins::manager | `pre/post_tool_execute`、`has_hook_subscribers` | 工具执行 hook 拦截（deny/改写） |
 | runtime hooks → plugins::manager | `turn_stop`、`turn_after_agent` | 回合收束裁决（codex Stop/AfterAgent 语义） |
 | 前端设置页 → a2a | `a2a_get_config/set_enabled/set_port` | 启停即 start/stop，端口变更自动重启 |
-| im 前端 → im::ws | `ws_connect/send/close` + Channel | 消息回流经 Channel，不走全局事件 |
+| im::channels::qq → im::ws | `connect_validated`（`validate_ws_url` 门禁） | Rust 内直连，消息经网关状态机转 `ImRouter`，不再有前端 Channel |
 | bash/shell 工具 → exec_runtime::runtime | `ExecRuntime::run`（按 `exec.backend` 选 Git Bash / PowerShell 后端） | 两后端同一 cwd marker 协议、同一确认门与 `ExecPolicy` |
 | 全模块 → events.rs | `EVENT_*` 常量 + Payload | 事件名/载荷单一真相源，前端镜像 |
 | 全模块 → config.rs | `get/set` | 配置唯一入口；密钥例外（keyring） |

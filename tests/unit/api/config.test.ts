@@ -44,14 +44,9 @@ describe('API: config (rpc_handler)', () => {
     expect(args.cmd.type).toBe('imGetConfig')
   })
 
-  it('imGetChannelSecrets calls rpc_handler with imGetChannelSecrets cmd', async () => {
-    mockInvoke.mockResolvedValue({ qqAppSecret: 'x', qqBotToken: '', wechatBotToken: '', wechatSyncBuf: '' })
-    const { imGetChannelSecrets } = await import('@/api/config')
-    await imGetChannelSecrets()
-
-    const [cmd, args] = mockInvoke.mock.calls[0] as any[]
-    expect(cmd).toBe('rpc_handler')
-    expect(args.cmd.type).toBe('imGetChannelSecrets')
+  it('IM 密钥回传面已整体移除：前端不再导出 imGetChannelSecrets（密钥只在 Rust 内流转）', async () => {
+    const mod = (await import('@/api/config')) as Record<string, unknown>
+    expect(mod.imGetChannelSecrets).toBeUndefined()
   })
 
   it('configGet 在 CONFIG_UNAVAILABLE 时返回 null 而非 reject（读类降级，onMounted 不中止）', async () => {

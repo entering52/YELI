@@ -157,6 +157,7 @@ mod tests {
     use crate::config::ConfigManager;
     use crate::im::test_doubles::StubAdapter;
     use std::sync::Arc;
+    use std::time::Duration;
 
     type Mock = tauri::test::MockRuntime;
 
@@ -311,6 +312,40 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("渠道未连接"), "失败应透出错误: {err}");
+    }
+
+    /// 回归（阶段四审计 P0）：`ImManager::send` 的 25s 超时文案曾丢了「发送结果未知」，
+    /// spontaneous 的 L11 防重发保护随之失效（超时被当失败 → 下个窗口重发）。
+    /// 这里端到端锁住：真实超时结果必须被 spontaneous 的分类器认作「已发」，普通失败不能。
+    #[tokio::test(start_paused = true)]
+    async fn send_timeout_is_classified_as_outcome_unknown_by_spontaneous() {
+        let (_app, handle, _lock) = mock_app();
+        reset_rate_limit_for_test();
+        bind_owner(&handle, "im.qq.ownerOpenId", "owner_1");
+        let stub = attach_stub(&handle, "qq");
+        // 适配器比发送预算（25s）慢得多 → 触发超时
+        stub.delays.lock().push_back(Duration::from_secs(120));
+
+        let res = execute_im_send_tool(&handle, r#"{"channel":"qq","text":"hi"}"#).await;
+        let err = res.clone().expect_err("超时应返回 Err");
+        assert!(err.contains("发送超时"), "{err}");
+        assert!(
+            crate::im::manager::is_send_outcome_unknown(&err),
+            "超时文案必须带「结果未知」关键词: {err}"
+        );
+        assert!(
+            crate::anima::spontaneous::im_send_counts_as_sent(&res),
+            "超时属结果未知，spontaneous 必须按已发处理（防重发）"
+        );
+
+        // 普通发送失败仍然是失败（可以重试）
+        *stub.fail_send.lock() = Some("QQ API 403".into());
+        let res = execute_im_send_tool(&handle, r#"{"channel":"qq","text":"hi"}"#).await;
+        assert!(res.is_err());
+        assert!(!crate::anima::spontaneous::im_send_counts_as_sent(&res));
+        assert!(crate::anima::spontaneous::im_send_counts_as_sent(&Ok(
+            "ok".to_string()
+        )));
     }
 
     #[tokio::test]

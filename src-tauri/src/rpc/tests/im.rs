@@ -62,6 +62,15 @@ fn control_commands_wire_matches_the_frontend_api() {
 }
 
 #[test]
+fn channel_secrets_return_surface_is_gone() {
+    // 阶段四审计：IM 密钥回传面整体移除——旧线格式必须反序列化失败（不得被当作未知命令以外的东西接住）
+    assert!(
+        serde_json::from_value::<FrontendCmd>(json!({ "type": "imGetChannelSecrets" })).is_err(),
+        "imGetChannelSecrets 不再是合法的 FrontendCmd"
+    );
+}
+
+#[test]
 fn control_commands_reject_missing_fields() {
     for bad in [
         json!({ "type": "imStart" }),

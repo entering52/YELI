@@ -136,9 +136,10 @@ async fn test_rpc_config_get_batch_sensitive_key_null() {
 
 /// D3 (2026-09-11)：微信运行时状态（baseUrl / contextTokens）的**读/写不对称**回归。
 /// im.wechat.* 属 SENSITIVE_KEY_PREFIXES：ConfigSet 侧对 im.qq/im.wechat 有豁免（写得进），
-/// ConfigGet 侧无豁免（一律 Null）。故这两个键只能经 ImChannelSecrets 回传面回读——走
-/// configGet 恒 null，重启后 baseUrl 静默落硬编码、contextTokens 丢恢复且不报错。
-/// 按真实前端路径（ConfigSet → ImChannelSecrets::load）往返，同时锁住 key 字面量。
+/// ConfigGet 侧无豁免（一律 Null）。所以这两个键只能经 `ImChannelSecrets::load`（Rust 侧读取层，渠道适配器 boot 时使用）
+/// 回读——走 configGet 恒 null，重启后 baseUrl 静默落硬编码、contextTokens 丢恢复且不报错。
+/// （阶段四审计：原「前端回传面」`ImGetChannelSecrets` 已移除，这里只锁 Rust 侧读写对称。）
+/// 按真实路径（ConfigSet → ImChannelSecrets::load）往返，同时锁住 key 字面量。
 #[tokio::test]
 async fn test_im_channel_secrets_roundtrip_wechat_runtime_state() {
     let (_app, handle, _store_lock) = mock_app();

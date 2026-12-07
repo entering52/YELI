@@ -251,8 +251,8 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
                 return Ok(Value::Null);
             }
             // B3 (R2.4.2): 敏感 key 写拦截 —— 与读侧 SENSITIVE_KEY_PREFIXES 对称。
-            // providers/tts.list/mcp.configs 已在上面特判路径处理；im.qq/im.wechat 属既有
-            // 前端 adapter 架构例外（im.rs 头注 DEVIATION R2.4.2，凭证必须经此路径写入），
+            // providers/tts.list/mcp.configs 已在上面特判路径处理；im.qq/im.wechat 是 IM 渠道凭证，
+            // 设置页必须经此路径写入（读回只经 `ImConfig` 掩码的 `*Exists` 标志，运行时凭证只在 Rust 内流转），
             // 其余敏感前缀（providers.list / tts.api_key）一律拒绝。
             if crate::config::SENSITIVE_KEY_PREFIXES
                 .iter()

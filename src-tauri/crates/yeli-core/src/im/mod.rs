@@ -2,8 +2,8 @@
 //! 职责: IM 频道管理; 消息收发适配 (QQ/微信)
 //! 规则: R3.10.1, R3.10.2, R8.6.4
 //!
-//! 阶段四（IM 网关逻辑下沉）：IM 运行时正从前端 `IMLifecycle` 迁回 Rust。
-//! - `types`    渠道类型与 `ImChannelAdapter` trait（对齐 `src/core/im/types.ts`）
+//! 阶段四（IM 网关逻辑下沉）：IM 运行时已整体在 Rust（原前端 `IMLifecycle` / `src/core/im/` 已删除）。
+//! - `types`    渠道类型与 `ImChannelAdapter` trait（原对齐前端 `types.ts`，现为唯一实现）
 //! - `dedup`    有界去重缓存 + TTL
 //! - `pairing`  配对码挑战/确认 + owner 绑定持久化
 //! - `markdown` 出站 Markdown → 纯文本
@@ -152,14 +152,14 @@ impl ImConfig {
     }
 }
 
-// ── 运行层：仅频道启动/恢复调用（adapter 前端化架构，凭证必须到前端）──
-// DEVIATION(R2.4.2/R2.4.3): IM adapter 为纯前端原生 fetch 实现（既有架构决策，
-//   spec 非目标排除 Rust 接管），凭证运行必需经 IPC 回传；回显层已掩码化（ImConfig
-//   exists 标志），泄露面收敛到此单点。此例外仅限 IM 域，禁止推广。
+// ── 运行层：渠道适配器 boot 时从 Rust 内直读凭证/运行时状态（`TauriBootContext::secrets`）──
+// 阶段四审计：旧「前端适配器」架构下凭证必须经 IPC 回传到前端（曾登记为 R2.4.2/R2.4.3 的 IM 域例外）；
+// IM 网关下沉 Rust 后该例外已消失——本结构体**不再序列化给任何前端窗口**（`ImGetChannelSecrets` 命令、
+// ts-rs 绑定、前端类型已全部移除），凭证只在 Rust 进程内流转。前端只拿得到掩码后的
+// `ImConfig`（`*Exists` 标志）。serde 派生保留仅供测试往返。
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-#[ts(export, rename_all = "camelCase")]
 pub struct ImChannelSecrets {
     pub qq_app_secret: String,    // im.qq.appSecret
     pub qq_bot_token: String,     // im.qq.botToken
@@ -179,7 +179,6 @@ pub struct ImChannelSecrets {
     /// 登录确认返回的 IDC baseurl（服务端下发的域名，需沿用而非硬编码）
     pub wechat_base_url: String, // im.wechat.baseUrl
     /// 按用户缓存的被动回复令牌（userId → contextToken）
-    #[ts(type = "Record<string, string>")]
     pub wechat_context_tokens: HashMap<String, String>, // im.wechat.contextTokens
 }
 
