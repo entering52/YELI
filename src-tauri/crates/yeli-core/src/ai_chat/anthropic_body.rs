@@ -44,7 +44,8 @@ pub(crate) const REMINDER_PROVENANCE: &str =
 /// 该 system 消息是否为**动态块**（每轮/每分钟必变，不得进入稳定缓存前缀）。
 ///
 /// 判据与 `runtime/turn.rs` 的分区一致：含「当前时间」（ChatRequest 分支的 `build_time_block` /
-/// IM·Instruction 路径的 `ctx.env_block`）、`<world>` 世界状态、`<environment>` 具身环境。
+/// IM·Instruction 路径的 `ctx.env_block`）、`<world>` 世界状态、`<environment>` 具身环境、
+/// `[meter]`（Per-turn Meter，每回合必变；前缀常量见 [`crate::runtime::meter::METER_PREFIX`]）。
 ///
 /// 为什么需要它：turn.rs 把动态块排在历史之后，但**首轮历史为空**时它们与稳定前缀
 /// 连成一串前导 system，仅凭位置无法区分——旧实现会把它们全提为顶层 system 块，
@@ -53,6 +54,7 @@ pub(crate) fn is_dynamic_system_block(content: &str) -> bool {
     content.contains("当前时间")
         || content.starts_with("<world>")
         || content.starts_with("<environment>")
+        || content.starts_with(crate::runtime::meter::METER_PREFIX)
 }
 
 /// 给一条 wire 消息的**最后一个内容块**打 `cache_control` 断点。
@@ -86,7 +88,7 @@ fn mark_cache_breakpoint(wire: &mut serde_json::Value) -> bool {
 /// 缓存布局（pi/Claude Code 对齐）——Anthropic 缓存按「tools+system+messages
 /// 全前缀字节匹配」，任何**跨轮不一致**的字节出现在断点之前都会让该断点永不命中：
 /// - 前导**稳定** system 消息（env/persona/运行准则/历史摘要）提取为顶层 system 块；
-/// - 动态块（[`is_dynamic_system_block`]：当前时间/WorldState/环境；含首轮历史为空时
+/// - 动态块（[`is_dynamic_system_block`]：当前时间/WorldState/环境/`[meter]`；含首轮历史为空时
 ///   的前导位置）与 system_prompt（记忆/压缩，每 query 必变）不进顶层 system——合并进
 ///   **当前 user 消息**文本（Claude Code `<system-reminder>` 模式）；
 /// - 当前 user 消息带提醒块，而**下一轮它会以不带提醒的原文进入历史**（落库的是原文），

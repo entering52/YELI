@@ -210,6 +210,62 @@ fn matrix() -> Vec<(FrontendCmd, &'static [&'static str])> {
         (FrontendCmd::ImGetConfig, &["settings", "hub"]),
         (FrontendCmd::ImGetChannelSecrets, &["hub"]),
         (
+            FrontendCmd::ImStart {
+                channel: "qq".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImStop {
+                channel: "qq".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImRestart {
+                channel: "qq".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImRequestStatus {
+                channel: "qq".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImLogin {
+                channel: "wechat".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImLoginPoll {
+                channel: "wechat".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImLoginInput {
+                channel: "wechat".into(),
+                input: "1".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImLoginCancel {
+                channel: "wechat".into(),
+            },
+            &["settings"],
+        ),
+        (
+            FrontendCmd::ImPairingConfirm {
+                channel: "qq".into(),
+                code: "000000".into(),
+            },
+            &["settings"],
+        ),
+        (
             FrontendCmd::ProviderTestConnection {
                 base_url: "http://localhost".into(),
                 api_key: String::new(),

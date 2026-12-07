@@ -34,8 +34,8 @@ use tauri::{Listener, Manager};
 
 use yeli_core::ai_chat::tools::todo::TodoStore;
 use yeli_core::ai_chat::types::{
-    ChatRequest, DelegationWaiters, ImSendWaiters, SessionGrants, StreamEventEnvelope,
-    ToolConfirmationWaiters, ToolResultCache, YeliStreamEvent,
+    ChatRequest, DelegationWaiters, SessionGrants, StreamEventEnvelope, ToolConfirmationWaiters,
+    ToolResultCache, YeliStreamEvent,
 };
 use yeli_core::config::{ConfigManager, McpToolCache};
 use yeli_core::events::{
@@ -228,7 +228,6 @@ async fn run(scenario: Scenario) -> Out {
     handle.manage(McpToolCache::new());
     handle.manage(DelegationWaiters::new());
     handle.manage(ToolConfirmationWaiters::new());
-    handle.manage(ImSendWaiters::new());
     handle.manage(SessionGrants::new());
     handle.manage(ToolResultCache::new());
     handle.manage(TodoStore::new());

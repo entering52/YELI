@@ -140,6 +140,39 @@ pub enum FrontendCmd {
     },
     ImGetConfig,
     ImGetChannelSecrets,
+    // IM 渠道控制面（阶段四 Commit 3）：取代设置页经 `im://start|stop|restart|request-status|login|
+    // login-poll|login-input|login-cancel|pairing-confirm` 事件向前端 IMLifecycle 发控制命令。
+    // 仅 settings 窗口可调（acl.rs）；状态/登录结果仍经 `im://status-changed` / `im://login*` /
+    // `im://pairing*` 事件回传（线格式不变）。
+    ImStart {
+        channel: String,
+    },
+    ImStop {
+        channel: String,
+    },
+    ImRestart {
+        channel: String,
+    },
+    ImRequestStatus {
+        channel: String,
+    },
+    ImLogin {
+        channel: String,
+    },
+    ImLoginPoll {
+        channel: String,
+    },
+    ImLoginInput {
+        channel: String,
+        input: String,
+    },
+    ImLoginCancel {
+        channel: String,
+    },
+    ImPairingConfirm {
+        channel: String,
+        code: String,
+    },
     ProviderTestConnection {
         base_url: String,
         api_key: String,
@@ -575,9 +608,17 @@ async fn rpc_handler_impl<R: tauri::Runtime>(
         | FrontendCmd::TtsTestVoice { .. }
         | FrontendCmd::TtsHotSwitchModel { .. }
         | FrontendCmd::VoiceGetStatus { .. }) => media::dispatch(app, cmd).await,
-        cmd @ (FrontendCmd::ImGetConfig { .. } | FrontendCmd::ImGetChannelSecrets { .. }) => {
-            im::dispatch(app, cmd).await
-        }
+        cmd @ (FrontendCmd::ImGetConfig { .. }
+        | FrontendCmd::ImGetChannelSecrets { .. }
+        | FrontendCmd::ImStart { .. }
+        | FrontendCmd::ImStop { .. }
+        | FrontendCmd::ImRestart { .. }
+        | FrontendCmd::ImRequestStatus { .. }
+        | FrontendCmd::ImLogin { .. }
+        | FrontendCmd::ImLoginPoll { .. }
+        | FrontendCmd::ImLoginInput { .. }
+        | FrontendCmd::ImLoginCancel { .. }
+        | FrontendCmd::ImPairingConfirm { .. }) => im::dispatch(app, cmd).await,
         cmd @ (FrontendCmd::OrchestratorSpawn { .. }
         | FrontendCmd::OrchestratorCancel { .. }
         | FrontendCmd::OrchestratorCollectResult { .. }

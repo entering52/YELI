@@ -1,6 +1,6 @@
 [package]
 name = "yeli-core"
-version = "0.1.1"
+version.workspace = true
 description = "夜璃 — agent 核心（对齐 codex-rs core crate：回合循环/工具/委托/记忆/目标引擎，宿主无关业务层）"
 edition = "2021"
 license = "GPL-3.0-only"

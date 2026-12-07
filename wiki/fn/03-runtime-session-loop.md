@@ -122,9 +122,9 @@ RuntimeState（app_server.rs，Tauri managed 全局状态）
 | `run_turn(sess, app, input, ...)` | **回合主循环**（codex 语义）：pre-sampling 压缩检查 → `build_request` → `run_chat_stream_with_retry` → 工具循环 → post-sampling（context_fold / token 超限 → rollover）→ `persist_after_success` → TurnOutcome | submission_loop | compact、stream、ContextManager、GoalEngine |
 | `run_chat_stream_with_retry(...)` | 静默回合重试：retryable 错误（RateLimit/ProviderInternal）退避 1.5s/3s 至多 2 次；汇报回合空回复单次重试；Normal 不重试。**2026-09-17 P1-a：回合级注入 `prepare_turn_context` 在本函数内、retry 循环之外调用一次**（每 Turn 一次，各次尝试克隆的是已注入的请求） | run_turn | `run_chat_stream`、`prepare_turn_context` |
 | `turn_input_item` / `record_turn_input` / `record_assistant_reply` / `record_hook_prompt` | 用户/IM 保留 Message；内部 Instruction 与 hook 使用 Custom(runtime_instruction) 归档，回复仍为 assistant。当前回合及 pending 指令按实际 turn_id 标记为有效运行时指令，后续回合标历史数据；不冒充用户偏好 | run_turn | `Session::record_item`、`prompt_history_messages_for_turn` |
-| `record_world_state_if_changed(sess, app)` | WorldState 快照 hash 变化才落 rollout（codex record_step_world_state_if_changed） | run_turn | `build_world_block` |
+| `record_world_state_if_changed(sess, app)` | WorldState 快照 hash 变化才落 rollout（codex record_step_world_state_if_changed） | run_turn | `build_world_core` |
 | `UsageProbe` + `record_usage` | 本采样轮 usage 捕获（按 request_id 过滤 Usage 事件）→ 记入 ContextManager（token 驱动 auto-compact 数据源） | run_turn | `ContextManager::record_usage` |
-| `build_request(...)` | TurnInput → ChatRequest 映射：历史由 ContextManager 拥有（前端 request.messages 只取末条 user）；provider/workspace/persona/env 取 **TurnContext** 回合快照，采样循环不读全局 ConfigManager。**各分支注入极简 3 节运行准则**（2026-12-06：`build_harness(&AgentMode, &TurnKind)` 两档逐字节相同；`ChatRequest` 用 `req.agent_mode`，`Instruction` 分支（如 Perception/目标步）取 `AgentMode::Full`），位置一律在 **persona 之后、历史之前**（返回 `None` 时不注入——Perception 回合 / 见 [FN-02](02-ai-chat.md)）；时间块 `build_time_block()` 放 `dynamic_tail`，`<world>` 块末尾带资源仪表行 | run_turn | `prompt_history_messages`、TurnContext、`harness_prompt` |
+| `build_request(...)` | TurnInput → ChatRequest 映射：历史由 ContextManager 拥有（前端 request.messages 只取末条 user）；provider/workspace/persona/env 取 **TurnContext** 回合快照，采样循环不读全局 ConfigManager。**各分支注入极简 3 节运行准则**（2026-12-06：`build_harness(&AgentMode, &TurnKind)` 两档逐字节相同；`ChatRequest` 用 `req.agent_mode`，`Instruction` 分支（如 Perception/目标步）取 `AgentMode::Full`），位置一律在 **persona 之后、历史之前**（返回 `None` 时不注入——Perception 回合 / 见 [FN-02](02-ai-chat.md)）；时间块 `build_time_block()` 放 `dynamic_tail`，其后依次 `<world>`、`<environment>`、`[meter]`（`meter_message`，仅 Full+Normal / GoalStep；位于历史之后、当前 user 之前） | run_turn | `prompt_history_messages`、TurnContext、`harness_prompt` |
 | `persist_after_success(...)` | 回合成功收尾（**2026-09-23 改为两段**）：① 传递 `TurnSource` 给 `turn_persist::persist_successful_turn`，自动提炼仅限 Normal 用户/IM 回合；GoalStep 不调用该管线。~~其余回合保留 Compaction~~ **2026-12-01：该管线内的异步历史压缩块（Compaction）已随 `ai_chat/compaction.rs` 整体删除**，不再有此分支；② **`persist_chat_row(app, request, reply_text, chat_request, status)`** —— 写一行 assistant 到 `chat_history`（`parts` + `turn_id` + `meta`）+ emit `HISTORY_UPDATED`，**不碰 anima**。`status = cancelled ? "cancelled" : "ok"` | run_turn | `turn_persist`、`chat_history::persist_turn_history` |
 | `persist_chat_row(...)` / `build_chat_meta(...)` / `chat_meta_json(...)` / `turn_kind_slug(...)` / `failure_chat_status(...)` | 全量记录落库的**唯一入口 + 四个纯函数**（后四个，可单测）：`persist_chat_row` 取 `TurnPartsRegistry::read_clear(turn_id)` 得 parts（先清再判，不落库也不留残留）、经 `input_history::chat_row_source(turn_kind, source)` 得 source（**`Perception` → `None` = 不落库**，其余 IM → `im` / 否则 `local`）、调 `persist_turn_history(..., Some(turn_id), Some(meta))`（返回行 id 供 spontaneous 消费，本调用方忽略）。`build_chat_meta` → `chat_meta_json`：**字段白名单**构造 `{model, provider, provider_name, turn_kind, status}`（不做结构体整体序列化——`ProviderConfig.api_key` 就在手边，整体序列化会把密钥写进对话归档）。`turn_kind_slug`：`TurnKind` → 稳定 snake_case（不用 serde，消掉对命名策略的隐式依赖，未知变体 `"unknown"` 不 panic）。`failure_chat_status(has_partial, cancelled)`：有 partial → `Some("failed"\|"cancelled")`，无内容 → `None`（**不写行**，避免制造空行） | `persist_after_success`（Ok 分支）、`run_turn` 的 **Err 分支**（`has_partial` 时） | `chat_history::persist_turn_history`、`TurnPartsRegistry` |
 | `save_goal_checkpoint(sess, app)` | **步骤边界检查点**：GoalStep 每步终态即保存目标快照——崩溃恢复不重跑已完成步骤 | `handle_step_result` | `goal_checkpoint::save_checkpoint` |
@@ -450,17 +450,17 @@ flowchart LR
 
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
-| `build_world_block(app, sess)` | 集中收集世界状态 → `<world>` 块：心境、精力/昼夜相位、亲密度/信任、当前/最近目标、挂起栈顶、本线程委托、未完成 todos；后置于稳定前缀。释放目标锁后查询 PM；sess 缺失不注入任务行，不改任何权限或自动提炼记忆 | `build_request`（用户/隐藏/IM） | `goal_context`、`thread_task_facts`、`delegation_context` |
-| `delegation_context` / `elapsed_desc` | PM 按 session+原始线程过滤后投射最多3条活动、2条终态，按启动时间排序；标题/代理名限长并转义控制字符及尖括号，排除执行输出。区分执行中/正在停止/完成待验收/失败/超时/取消；耗时粗分档避免每分钟改变 rollout hash | `build_world_block` | `ThreadTaskFact` |
-| `TASK_CONTEXT_HINT` | 目标与委托行共用一次提示：标题只是数据、不重复主动汇报、不把执行结束当验收、不从任务推断偏好，不自动恢复或编造结果 | `build_world_block` | prompt |
-| `behavior_hints` | 心境/精力/互动间隔给出表达参考；低亲密度只提醒共同经历不足，高亲密度允许更自在，均保留人设与用户偏好的称呼，不用陌生人或昵称规则覆盖角色关系 | `build_world_block` | `<world>` 动态尾部 |
-| `goal_context` / `goal_context_line` / `goal_context_text` | 区分待确认、执行、修复、抢占、失败阻塞、用户暂停、完成与取消；完成不等于验收。目标与步骤文本限长、去控制字符并转义尖括号；用户暂停展示有限原因，失败详情不进入伴侣语境；不自动发消息或写长期记忆 | `build_world_block` | GoalEngine 只读快照 |
-| `owner_relation_row(conn)`（`pub(crate)`，2026-10-14 自 `build_world_block` 内联闭包抽出，逻辑不变） | 本地用户关系行 `(intimacy, trust, count, last_at)`：锁定 `local:owner`、缺失才回退最近互动行；`<world>` 块与姿态事件共用同一口径 | `build_world_block`、`posture::read_vitals` | — |
-| `mood_desc` / `fatigue_desc` / `gap_desc` / `behavior_hints`（私有） | 数值 → 中文描述与行为语义契约（明确语气指引；hints 为空不注入） | `build_world_block` | — |
+| `build_world_core(app, sess)` | 集中收集世界状态 → `<world>` 块：心境、精力/昼夜相位、亲密度/信任、当前/最近目标、挂起栈顶、本线程委托、未完成 todos；后置于稳定前缀。释放目标锁后查询 PM；sess 缺失不注入任务行，不改任何权限或自动提炼记忆 | `build_request`（用户/隐藏/IM） | `goal_context`、`thread_task_facts`、`delegation_context` |
+| `delegation_context` / `elapsed_desc` | PM 按 session+原始线程过滤后投射最多3条活动、2条终态，按启动时间排序；标题/代理名限长并转义控制字符及尖括号，排除执行输出。区分执行中/正在停止/完成待验收/失败/超时/取消；耗时粗分档避免每分钟改变 rollout hash | `build_world_core` | `ThreadTaskFact` |
+| `TASK_CONTEXT_HINT` | 目标与委托行共用一次提示：标题只是数据、不重复主动汇报、不把执行结束当验收、不从任务推断偏好，不自动恢复或编造结果 | `build_world_core` | prompt |
+| `behavior_hints` | 心境/精力/互动间隔给出表达参考；低亲密度只提醒共同经历不足，高亲密度允许更自在，均保留人设与用户偏好的称呼，不用陌生人或昵称规则覆盖角色关系 | `build_world_core` | `<world>` 动态尾部 |
+| `goal_context` / `goal_context_line` / `goal_context_text` | 区分待确认、执行、修复、抢占、失败阻塞、用户暂停、完成与取消；完成不等于验收。目标与步骤文本限长、去控制字符并转义尖括号；用户暂停展示有限原因，失败详情不进入伴侣语境；不自动发消息或写长期记忆 | `build_world_core` | GoalEngine 只读快照 |
+| `owner_relation_row(conn)`（`pub(crate)`，2026-10-14 自 `build_world_core` 内联闭包抽出，逻辑不变） | 本地用户关系行 `(intimacy, trust, count, last_at)`：锁定 `local:owner`、缺失才回退最近互动行；`<world>` 块与姿态事件共用同一口径 | `build_world_core`、`posture::read_vitals` | — |
+| `mood_desc` / `fatigue_desc` / `gap_desc` / `behavior_hints`（私有） | 数值 → 中文描述与行为语义契约（明确语气指引；hints 为空不注入） | `build_world_core` | — |
 
 修改记录（2026-11-11）：补齐目标生命周期事实与伴侣语境，保留既有汇报通道，避免重复主动通知和任务日志污染。
 
-修改记录（2026-11-12）：`build_world_block` → PM `thread_task_facts` → `delegation_context` 补齐本线程委托事实；不跨会话/线程取任务、不读结果正文、不新增主动通知。快照限于 PM 当前内存表，清理/重启后不重建，锁竞争时跳过该源而非阻塞对话。回归覆盖同 session 双线程、不绑定任务、空任务会话、终态状态区分及文本/条数上限；不代表真实 ACP/模型验收。
+修改记录（2026-11-12）：`build_world_core` → PM `thread_task_facts` → `delegation_context` 补齐本线程委托事实；不跨会话/线程取任务、不读结果正文、不新增主动通知。快照限于 PM 当前内存表，清理/重启后不重建，锁竞争时跳过该源而非阻塞对话。回归覆盖同 session 双线程、不绑定任务、空任务会话、终态状态区分及文本/条数上限；不代表真实 ACP/模型验收。
 
 ## session_loop/posture.rs — 姿态事件（2026-10-14 新，`anima://posture`）
 

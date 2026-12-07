@@ -134,7 +134,7 @@ fn context_fold_request_take_and_advance_reset() {
     );
 }
 
-/// 资源仪表遥测: record_turn_metrics 写入 last_*；压缩重置基线时一并清零，total_* 保留。
+/// 回合遥测: record_turn_metrics 写入 last_*；压缩重置基线时一并清零，total_* 保留。
 #[test]
 fn turn_metrics_recorded_and_cleared_on_compaction() {
     let mut ctx = ContextManager::default();
@@ -166,6 +166,71 @@ fn turn_metrics_recorded_and_cleared_on_compaction() {
         (0, 0, 0, 0)
     );
     assert_eq!(u.total_input_tokens, 40_000, "会话累计保留");
+}
+
+/// Per-turn Meter：`record_turn_sample` 一次到位（token 记账 + 遥测 + Meter）；
+/// 缓存读 `None` 与 `Some(0)` 在 Meter 里区分，在 `TokenUsage` 里都记 0。
+#[test]
+fn record_turn_sample_feeds_usage_telemetry_and_meter() {
+    let mut ctx = ContextManager::default();
+    assert_eq!(ctx.render_meter(), None, "空会话不出 [meter]");
+    ctx.record_turn_sample(40_000, 500, None, 2_000, 3_200);
+    let u = ctx.usage();
+    assert_eq!(
+        (
+            u.last_input_tokens,
+            u.last_output_tokens,
+            u.last_cache_read_tokens,
+            u.last_cache_write_tokens,
+            u.last_turn_elapsed_ms
+        ),
+        (40_000, 500, 0, 2_000, 3_200)
+    );
+    assert_eq!(
+        ctx.render_meter().unwrap(),
+        "[meter] context: ~40000/200000 (20%) | last: in=40000 out=500 3200ms | window: 1 turns, in=40000, out=500"
+    );
+    ctx.record_turn_sample(41_000, 600, Some(0), 0, 2_500);
+    assert!(ctx.render_meter().unwrap().contains("(cached 0%)"));
+    assert_eq!(ctx.meter().turns_in_window, 2);
+    assert_eq!(ctx.meter().window_input_tokens, 81_000);
+    assert_eq!(ctx.meter().window_cache_read_tokens, 0);
+}
+
+/// 窗口推进（Compacted：context_fold 与 auto-compact 共用此落盘点）→ Meter 窗口计数 + 上轮采样清零，
+/// 不再沿用折叠前的真实 input（估算回落到字符启发）；折叠后新一轮从 1 重新计数。
+#[test]
+fn meter_window_resets_on_compaction_and_counts_again() {
+    let mut ctx = ContextManager::default();
+    ctx.record_turn_sample(150_000, 800, Some(120_000), 0, 2_000);
+    ctx.record_turn_sample(160_000, 900, Some(130_000), 0, 2_100);
+    assert_eq!(ctx.meter().turns_in_window, 2);
+    ctx.apply_compaction(CompactedItem {
+        message: "交接摘要".into(),
+        replacement_history: None,
+        window_number: Some(1),
+        created_at_ms: 0,
+    });
+    assert_eq!(ctx.meter().turns_in_window, 0);
+    assert_eq!(ctx.meter().window_input_tokens, 0);
+    assert_eq!(ctx.meter().window_output_tokens, 0);
+    assert_eq!(ctx.meter().window_cache_read_tokens, 0);
+    assert_eq!(ctx.meter().last(), None);
+    let line = ctx.render_meter().unwrap();
+    assert!(line.ends_with("| window_turns: 0"), "{line}");
+    assert!(
+        !line.contains("~160000"),
+        "折叠前的 input 不再代表当前上下文: {line}"
+    );
+    // 新窗口第一轮从 1 重新计数
+    ctx.record_turn_sample(8_000, 100, None, 0, 500);
+    assert_eq!(ctx.meter().turns_in_window, 1);
+    assert!(ctx
+        .render_meter()
+        .unwrap()
+        .contains("window: 1 turns, in=8000, out=100"));
+    // 会话累计不受影响
+    assert_eq!(ctx.usage().total_input_tokens, 150_000 + 160_000 + 8_000);
 }
 
 #[test]

@@ -176,6 +176,14 @@ const BIND_FACE = [
   // （lib.rs 末尾声明，父链可证），回环 + 随机端口，无鉴权，不进产物。
   { file: 'src-tauri/crates/yeli-core/src/companion_smoke.rs', needle: '"127.0.0.1:0"', testOnly: true,
     why: '关怀链冒烟的假 LLM 对端：回环 + 随机端口，无鉴权；整文件只在测试构建里（父声明 `#[cfg(test)] mod companion_smoke;`）' },
+  // 2026-12-07 阶段四 Commit 2：IM 渠道协议回归用的本地 mock 网络层（mock HTTP 服务器 + mock QQ 网关 WS 监听）。
+  // 整文件是 `im/mod.rs` 里 `#[cfg(test)] pub(crate) mod mock_net;`（父声明链可证），回环 + 随机端口，无鉴权，不进产物。
+  // 生产路径的 WebSocket 仍必经 `validate_ws_url`（只放行 QQ 网关域名的 wss://）；这里的本地 WS 监听只能经
+  // 测试构建独有的 LocalWsConnector 接入。
+  { file: 'src-tauri/crates/yeli-core/src/im/mock_net.rs', needle: '"127.0.0.1:0"', testOnly: true,
+    why: 'mock HTTP 服务器（iLink / QQ OpenAPI 回归）：回环 + 随机端口，无鉴权，只在测试构建里' },
+  { file: 'src-tauri/crates/yeli-core/src/im/mock_net.rs', ord: 1, needle: '"127.0.0.1", 0', testOnly: true,
+    why: 'mock QQ 网关 WS 监听（bind_ws）：回环 + 随机端口，无鉴权，只在测试构建里；生产 WS 出站门禁不受影响' },
   { file: 'src-tauri/crates/yeli-core/src/media/client.rs', needle: '"127.0.0.1:0"', testOnly: true,
     why: '传输失败用例的"占位端口"：绑随机端口后立刻 drop ⇒ 断的是"没人听"，回环、无鉴权、只在测试构建里' },
 ]

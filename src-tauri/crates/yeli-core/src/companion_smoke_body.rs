@@ -223,6 +223,11 @@ async fn smoke_mock_default_config_care_triggers_reach_their_delivery_paths() {
         read_config as read_perception, EnvSnapshot, ProactiveEngine,
     };
     use crate::session_loop::perception::types::{AppCategory, ContextKind, EndReason};
+    // 本用例会 `reset_rate_limit_for_test()` 并让真实关怀链往全局 5s 浮窗节流历史里写入——
+    // 与同模块其它浮窗用例共享这份进程级静态状态，必须与它们一样持串行锁，否则并行时
+    // 互相清空 / 互相占满水位（本用例曾因没持锁，让 `smoke_mock_body_tools_dispatch_emit_frontend_events`
+    // 等邻居偶发 blocked: 触发频率限制，自己也偶发拿不到「应弹出一次」）。
+    let _store_lock = crate::config::test_store_lock();
     // ② 的 show_float_best_effort 与 ③ 关怀链末端都读真机沉浸态：pin 成非全屏（拆 §7.296 引信）
     let _live = crate::session_loop::perception::blockers::pin_detect_live(
         crate::session_loop::perception::blockers::HardState::default,

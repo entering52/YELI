@@ -106,7 +106,7 @@ flowchart LR
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
 | `ThreadTaskFact` / `TaskFactState` | 仅任务标识、代理名、限长目标、状态、启动时间；不带 summary/errors/日志/Diff | ManagedTask | `world_state::delegation_context` |
-| `ProcessManager::thread_task_facts(session_id, thread_id)` | 精确匹配 session + 原始线程，未绑定不补猜；try_lock 读取，忙则跳过，不等执行结束；终态须有 result，按启动时间倒序、同时间按 task_id 稳定排序 | `build_world_block` | PM 内存表及结果状态 |
+| `ProcessManager::thread_task_facts(session_id, thread_id)` | 精确匹配 session + 原始线程，未绑定不补猜；try_lock 读取，忙则跳过，不等执行结束；终态须有 result，按启动时间倒序、同时间按 task_id 稳定排序 | `build_world_core` | PM 内存表及结果状态 |
 
 ```mermaid
 flowchart LR

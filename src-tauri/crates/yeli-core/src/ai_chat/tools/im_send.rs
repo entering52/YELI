@@ -1,26 +1,23 @@
 // L3 Agent 核心 — im_send 工具（IM 主动发送）
-// 职责: Rust 侧校验（渠道白名单 + 收件人白名单 + 限流）→ emit im://send-request →
-//       hub 前端 IMLifecycle 调 adapter.send() → im_send_result 命令回执 → oneshot 唤醒
-// 设计: 往返模式同 ask（request_user_approval）；危险等级 Confirm 且走无条件确认门
-//       （tool_loop 的 ask 族判定），以 owner 名义给真人发消息绝不允许 auto 静默放行。
+// 职责: Rust 侧校验（渠道白名单 + 收件人白名单 + 限流）→ 直接调 `ImManager::send`
+//       （阶段四 Commit 2：IM 网关已下沉 Rust，不再经 emit → hub 前端 IMLifecycle → 回执的往返）
+// 设计: 危险等级 Confirm 且走无条件确认门（tool_loop 的 ask 族判定），
+//       以 owner 名义给真人发消息绝不允许 auto 静默放行。
+//       出站统一经 `ImManager::send` 应用 `im.plainTextReply`（剥离 Markdown）——
+//       此前 agent 主动发的消息不受该开关约束（旧缺陷，见 config-keys 旧登记）。
 // 规则: R3.2.3 #34/#35（确认门）, R2.4（错误文案不含凭据/内部细节）
-use crate::ai_chat::types::ImSendWaiters;
-use crate::events::{ImSendRequestPayload, EVENT_IM_SEND_REQUEST};
+use crate::im::manager::{ImManager, ImSendRequest};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
-use tokio::time::timeout;
-
-/// 回执等待预算：adapter.send() 的网络调用预算（QQ/微信 fetch 各自 15s 超时，此处留余量）
-const SEND_TIMEOUT_SECS: u64 = 20;
+use tauri::Manager;
 
 /// 限流：每渠道每分钟最多主动发送次数（平台主动消息有配额约束，且防 LLM 刷屏）
 const IM_SEND_RATE_LIMIT: usize = 5;
 const IM_SEND_RATE_WINDOW: Duration = Duration::from_secs(60);
 
 /// 渠道白名单：只允许已接入的渠道（防 LLM 臆造渠道 ID）。
-/// 新渠道接入：前端 channels/index.ts 注册工厂 + 此处加一行。
+/// 新渠道接入：`im/channels` 注册工厂 + 此处加一行。
 const KNOWN_CHANNELS: &[&str] = &["qq", "wechat"];
 
 /// 渠道展示名（成功回执文案用）
@@ -32,16 +29,11 @@ fn channel_label(channel: &str) -> &'static str {
     }
 }
 
-/// 收件人白名单的配置键（owner 绑定，镜像前端 ownerBinding.ts 的键约定）：
-/// 既有渠道沿用历史键；新渠道默认 im.<channel>.ownerId。
-/// L12 修复（code review 2026-08-31）：spontaneous.rs 原有一份重复实现（双源
-/// 漂移风险），改为导出此处单一真相源供复用。
+/// 收件人白名单的配置键（owner 绑定）：既有渠道沿用历史键；新渠道默认 im.<channel>.ownerId。
+/// 单一真相源已收到 `im::pairing::owner_config_key`（router / pairing / manager / 本工具 /
+/// spontaneous 共用），此处只做转发以保持既有调用点路径不变。
 pub(crate) fn owner_key(channel: &str) -> String {
-    match channel {
-        "qq" => "im.qq.ownerOpenId".to_string(),
-        "wechat" => "im.wechat.ownerIlinkUserId".to_string(),
-        _ => format!("im.{channel}.ownerId"),
-    }
+    crate::im::pairing::owner_config_key(channel)
 }
 
 // ── 限流器：每渠道滑动窗口（内存态，进程级）──
@@ -136,42 +128,26 @@ pub async fn execute_im_send_tool<R: tauri::Runtime>(
         }
     }
 
-    // ── 注册回执等待器 → emit 请求 → 等待前端回执 ──
-    let waiters = app.state::<ImSendWaiters>();
-    let request_id = uuid::Uuid::new_v4().to_string();
-    let rx = waiters.register(request_id.clone()).await;
-    app.emit(
-        EVENT_IM_SEND_REQUEST,
-        ImSendRequestPayload {
-            request_id: request_id.clone(),
+    // ── 直接经 ImManager 发送（渠道就绪校验 + plainTextReply + 适配器调用均在其内）──
+    let mgr = app
+        .try_state::<ImManager<R>>()
+        .ok_or_else(|| "IM 管理器未就绪（应用仍在启动或已在关闭）".to_string())?;
+    let outcome = mgr
+        .send(ImSendRequest {
             channel: channel.clone(),
             to_user: owner,
             text,
             media: None,
-        },
-    )
-    .map_err(|e| format!("emit ImSendRequest 失败: {e}"))?;
-
-    match timeout(Duration::from_secs(SEND_TIMEOUT_SECS), rx).await {
-        Ok(Ok(result_json)) => {
-            let parsed: serde_json::Value = serde_json::from_str(&result_json).unwrap_or_default();
-            if parsed["ok"].as_bool() == Some(true) {
-                Ok(format!(
-                    "已发送到{}（渠道 {channel}）的 owner",
-                    channel_label(&channel)
-                ))
-            } else {
-                let err = parsed["error"].as_str().unwrap_or("未知错误");
-                Err(format!("发送失败: {err}"))
-            }
-        }
-        _ => {
-            waiters.cleanup(&request_id).await;
-            Err(
-                "20 秒内未收到发送回执（hub 窗口可能未运行或该 IM 渠道未启动），发送结果未知"
-                    .to_string(),
-            )
-        }
+        })
+        .await;
+    if outcome.ok {
+        Ok(format!(
+            "已发送到{}（渠道 {channel}）的 owner",
+            channel_label(&channel)
+        ))
+    } else {
+        let err = outcome.error.unwrap_or_else(|| "未知错误".to_string());
+        Err(format!("发送失败: {err}"))
     }
 }
 
@@ -179,11 +155,14 @@ pub async fn execute_im_send_tool<R: tauri::Runtime>(
 mod tests {
     use super::*;
     use crate::config::ConfigManager;
-    use tauri::Listener;
+    use crate::im::test_doubles::StubAdapter;
+    use std::sync::Arc;
+
+    type Mock = tauri::test::MockRuntime;
 
     fn mock_app() -> (
-        tauri::App<tauri::test::MockRuntime>,
-        tauri::AppHandle<tauri::test::MockRuntime>,
+        tauri::App<Mock>,
+        tauri::AppHandle<Mock>,
         crate::config::TestStoreGuard,
     ) {
         let _store_lock = crate::config::test_store_lock();
@@ -199,15 +178,25 @@ mod tests {
         let store = handle.store("yeli_rust.json").expect("open store");
         store.clear();
         store.save().expect("save cleared store");
-        handle.manage(ImSendWaiters::new());
+        handle.manage(ImManager::new(handle.clone()));
         (app, handle, _store_lock)
     }
 
-    fn bind_owner(handle: &tauri::AppHandle<tauri::test::MockRuntime>, key: &str, id: &str) {
+    fn bind_owner(handle: &tauri::AppHandle<Mock>, key: &str, id: &str) {
         handle
-            .state::<ConfigManager<tauri::test::MockRuntime>>()
+            .state::<ConfigManager<Mock>>()
             .set(key, id.to_string())
             .unwrap();
+    }
+
+    /// 往 manager 注册一个已就绪的渠道桩（StubAdapter 恒 connected），返回它以便断言发送内容。
+    fn attach_stub(handle: &tauri::AppHandle<Mock>, channel: &str) -> Arc<StubAdapter> {
+        let stub = Arc::new(StubAdapter::new(channel, channel_label(channel)));
+        handle
+            .state::<ImManager<Mock>>()
+            .registry()
+            .register_adapter(stub.clone());
+        stub
     }
 
     #[tokio::test]
@@ -251,6 +240,7 @@ mod tests {
         let (_app, handle, _lock) = mock_app();
         reset_rate_limit_for_test();
         bind_owner(&handle, "im.qq.ownerOpenId", "owner_1");
+        let stub = attach_stub(&handle, "qq");
         let err = execute_im_send_tool(
             &handle,
             r#"{"channel":"qq","text":"hi","to":"someone_else"}"#,
@@ -259,81 +249,104 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("白名单"), "非 owner 收件人应拒绝: {err}");
         assert!(!err.contains("owner_1"), "错误文案不得回显 owner ID: {err}");
+        assert!(stub.sent.lock().is_empty(), "白名单拒绝后不得触达适配器");
     }
 
     #[tokio::test]
-    async fn happy_path_emit_and_receipt() {
-        let (app, handle, _lock) = mock_app();
+    async fn happy_path_sends_directly_through_the_manager() {
+        let (_app, handle, _lock) = mock_app();
         reset_rate_limit_for_test();
         bind_owner(&handle, "im.qq.ownerOpenId", "owner_1");
-
-        // 监听发送请求 → 模拟前端回执（ok）
-        let h = handle.clone();
-        let _l = app.listen(EVENT_IM_SEND_REQUEST, move |ev| {
-            let payload: ImSendRequestPayload =
-                serde_json::from_str(ev.payload()).expect("payload 应为合法 JSON");
-            assert_eq!(payload.channel, "qq");
-            assert_eq!(payload.to_user, "owner_1");
-            assert_eq!(payload.text, "你好");
-            let h = h.clone();
-            tauri::async_runtime::spawn(async move {
-                h.state::<ImSendWaiters>()
-                    .notify(&payload.request_id, r#"{"ok":true}"#.to_string())
-                    .await;
-            });
-        });
+        let stub = attach_stub(&handle, "qq");
 
         let ok = execute_im_send_tool(&handle, r#"{"channel":"qq","text":"你好"}"#)
             .await
-            .expect("回执 ok 应成功");
+            .expect("发送应成功");
         assert!(ok.contains("QQ"), "成功文案应含渠道展示名: {ok}");
+        let sent = stub.sent.lock().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].channel, "qq");
+        assert_eq!(sent[0].external_user_id, "owner_1");
+        assert_eq!(sent[0].external_conversation_id, "owner_1");
+        assert_eq!(sent[0].text.as_deref(), Some("你好"));
+        assert!(sent[0].media.is_none());
     }
 
     #[tokio::test]
-    async fn send_failure_receipt_surfaced() {
-        let (app, handle, _lock) = mock_app();
+    async fn proactive_messages_follow_plain_text_reply_switch() {
+        let (_app, handle, _lock) = mock_app();
+        reset_rate_limit_for_test();
+        bind_owner(&handle, "im.qq.ownerOpenId", "owner_1");
+        let stub = attach_stub(&handle, "qq");
+
+        // 默认开启：agent 主动发的消息同样剥离 Markdown（旧缺陷：此前不受该开关约束）
+        execute_im_send_tool(
+            &handle,
+            r###"{"channel":"qq","text":"## 标题\n**重点**"}"###,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stub.sent.lock()[0].text.as_deref(), Some("标题\n重点"));
+
+        // 关闭后原样发送
+        handle
+            .state::<ConfigManager<Mock>>()
+            .set("im.plainTextReply", false)
+            .unwrap();
+        execute_im_send_tool(&handle, r#"{"channel":"qq","text":"**重点**"}"#)
+            .await
+            .unwrap();
+        assert_eq!(stub.sent.lock()[1].text.as_deref(), Some("**重点**"));
+    }
+
+    #[tokio::test]
+    async fn send_failure_is_surfaced() {
+        let (_app, handle, _lock) = mock_app();
         reset_rate_limit_for_test();
         bind_owner(&handle, "im.wechat.ownerIlinkUserId", "wx_owner");
-
-        let h = handle.clone();
-        let _l = app.listen(EVENT_IM_SEND_REQUEST, move |ev| {
-            let payload: ImSendRequestPayload =
-                serde_json::from_str(ev.payload()).expect("payload 应为合法 JSON");
-            let h = h.clone();
-            tauri::async_runtime::spawn(async move {
-                h.state::<ImSendWaiters>()
-                    .notify(
-                        &payload.request_id,
-                        r#"{"ok":false,"error":"渠道未连接"}"#.to_string(),
-                    )
-                    .await;
-            });
-        });
+        let stub = attach_stub(&handle, "wechat");
+        *stub.fail_send.lock() = Some("渠道未连接".into());
 
         let err = execute_im_send_tool(&handle, r#"{"channel":"wechat","text":"hi"}"#)
             .await
             .unwrap_err();
-        assert!(err.contains("渠道未连接"), "失败回执应透出错误: {err}");
+        assert!(err.contains("渠道未连接"), "失败应透出错误: {err}");
+    }
+
+    #[tokio::test]
+    async fn channel_not_started_is_reported() {
+        let (_app, handle, _lock) = mock_app();
+        reset_rate_limit_for_test();
+        bind_owner(&handle, "im.qq.ownerOpenId", "owner_1");
+        let err = execute_im_send_tool(&handle, r#"{"channel":"qq","text":"hi"}"#)
+            .await
+            .unwrap_err();
+        assert!(err.contains("未启动"), "渠道未启动应提示: {err}");
+    }
+
+    #[tokio::test]
+    async fn missing_manager_state_is_reported_not_panicked() {
+        let _store_lock = crate::config::test_store_lock();
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::new().build())
+            .build(crate::test_support::isolated_mock_context())
+            .expect("mock app build failed");
+        let handle = app.handle().clone();
+        handle.manage(ConfigManager::from_app(&handle).expect("ConfigManager"));
+        reset_rate_limit_for_test();
+        bind_owner(&handle, "im.qq.ownerOpenId", "owner_1");
+        let err = execute_im_send_tool(&handle, r#"{"channel":"qq","text":"hi"}"#)
+            .await
+            .unwrap_err();
+        assert!(err.contains("IM 管理器未就绪"), "{err}");
     }
 
     #[tokio::test]
     async fn rate_limit_blocks_after_quota() {
-        let (app, handle, _lock) = mock_app();
+        let (_app, handle, _lock) = mock_app();
         reset_rate_limit_for_test();
         bind_owner(&handle, "im.qq.ownerOpenId", "owner_1");
-
-        // 立即回执 ok（不占等待时间）
-        let h = handle.clone();
-        let _l = app.listen(EVENT_IM_SEND_REQUEST, move |ev| {
-            let payload: ImSendRequestPayload =
-                serde_json::from_str(ev.payload()).expect("payload JSON");
-            let h = h.clone();
-            tauri::async_runtime::spawn(async move {
-                h.state::<ImSendWaiters>()
-                    .notify(&payload.request_id, r#"{"ok":true}"#.to_string())
-                    .await;
-            });
-        });
+        let _stub = attach_stub(&handle, "qq");
 
         for _ in 0..IM_SEND_RATE_LIMIT {
             execute_im_send_tool(&handle, r#"{"channel":"qq","text":"x"}"#)

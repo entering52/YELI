@@ -18,10 +18,12 @@ use crate::runtime::turn_context::TurnContext;
 use crate::session_loop::types::TurnOutcome;
 
 mod input_history;
+mod meter_inject;
 mod persona;
 mod recent_interactions;
 mod usage;
 use input_history::{record_assistant_reply, record_hook_prompt, record_turn_input};
+use meter_inject::meter_message;
 #[cfg(test)]
 use persona::persona_prompt;
 pub(crate) use persona::resolve_persona;
@@ -404,7 +406,7 @@ async fn run_chat_stream_with_retry<R: tauri::Runtime>(
 }
 
 /// WorldState 快照: hash 变化才落 rollout（codex record_step_world_state_if_changed）。
-/// 只取核心块：资源仪表每回合必变，计入 hash 会让每回合都落一条。
+/// 世界块不含每回合必变的 `[meter]`（它是独立的 dynamic_tail 消息），因此不会让每回合都落一条。
 async fn record_world_state_if_changed<R: tauri::Runtime>(sess: &Session, app: &AppHandle<R>) {
     let block = crate::session_loop::world_state::build_world_core(app, Some(sess)).await;
     if block.is_empty() {
@@ -490,7 +492,7 @@ async fn build_request<R: tauri::Runtime>(
             stable_prefix.extend(ctx.profile_message()); // 核心画像：稳定区末块（准则之后、历史之前）
                                                          // WorldState 快照注入（位置: 历史之后、当前 user 消息之前——内容每轮
                                                          // 必变（心情/精力/目标进度/todo），置于头部会作废历史缓存前缀）
-            let world = crate::session_loop::world_state::build_world_block(app, Some(sess)).await;
+            let world = crate::session_loop::world_state::build_world_core(app, Some(sess)).await;
             if !world.is_empty() {
                 dynamic_tail.push(ChatMessage {
                     role: "system".into(),
@@ -504,6 +506,10 @@ async fn build_request<R: tauri::Runtime>(
                     role: "system".into(),
                     content: env,
                 });
+            }
+            // Per-turn Meter：动态尾部最后一块（历史之后、当前 user 之前），绝不进稳定前缀。
+            if let Some(meter) = meter_message(sess, &req.turn_kind, &req.agent_mode).await {
+                dynamic_tail.push(meter);
             }
             // 新 user 消息（前端 messages 的末条 user）
             let user_msg = req
@@ -574,7 +580,7 @@ async fn build_request<R: tauri::Runtime>(
                 ctx.emotion_prefix_enabled,
             ));
             system_parts.extend(ctx.core_profile.clone()); // 核心画像：稳定前缀末块
-            let world = crate::session_loop::world_state::build_world_block(app, Some(sess)).await;
+            let world = crate::session_loop::world_state::build_world_core(app, Some(sess)).await;
             let mut messages: Vec<ChatMessage> = system_parts
                 .into_iter()
                 .map(|c| ChatMessage {
@@ -591,7 +597,8 @@ async fn build_request<R: tauri::Runtime>(
                 });
             }
             // IM 路径不注入环境块（远程渠道不带桌面信息——安全边界，见
-            // world_state::build_environment_block 注释）
+            // world_state::build_environment_block 注释），也不注入 `[meter]`：
+            // IM 回合恒为 Minimal 工具集，模型没有 context_fold 可调。
             messages.push(ChatMessage {
                 role: "user".into(),
                 content: content.clone(),
@@ -635,7 +642,7 @@ async fn build_request<R: tauri::Runtime>(
                 system_parts.push(h);
             }
             system_parts.extend(ctx.core_profile.clone()); // 核心画像：稳定前缀末块（Perception 回合为 None）
-            let world = crate::session_loop::world_state::build_world_block(app, Some(sess)).await;
+            let world = crate::session_loop::world_state::build_world_core(app, Some(sess)).await;
             let user_content = user_message
                 .clone()
                 .or_else(|| system_prompt_override.clone())
@@ -663,6 +670,10 @@ async fn build_request<R: tauri::Runtime>(
                     role: "system".into(),
                     content: env,
                 });
+            }
+            // Per-turn Meter：仅 GoalStep 可能注入（汇报/感知回合不注入，见 meter_applies）
+            if let Some(meter) = meter_message(sess, &request.turn_kind, &AgentMode::Full).await {
+                messages.push(meter);
             }
             messages.push(ChatMessage {
                 role: "user".into(),
@@ -930,6 +941,9 @@ pub(crate) fn build_env_block(workspace: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod meter_tests;
 
 #[cfg(test)]
 mod tool_set_tests;

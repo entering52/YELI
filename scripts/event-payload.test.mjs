@@ -485,9 +485,8 @@ test('E1 采集器是活的：六个来源的量级都要符合实测基线', ()
 const VIA_STRUCT = []
 // (3) 前端自己 emit 的事件：契约在 TS 两侧，不经 Rust ⇒ 本锚不判
 const FRONTEND_EMITTED = [
-  { wire: 'im://message', why: 'src/core/im/router.ts:274 由前端 emit（IM 路由内部总线），Rust 侧除 events.rs:26 的常量声明外零引用' },
-  { wire: 'im://status-changed', why: 'src/core/im/IMLifecycle.ts:100/110/120/127/248 由前端 emit，' +
-    'IMStatusChangedEvent 也在 TS 侧声明；Rust 侧除 events.rs:27 的常量声明外零引用 ⇒ 不经 Rust' },
+  // 2026-12-07 阶段四 Commit 1/2：`im://message`（router）与 `im://status-changed`（ImManager）已由 Rust emit，
+  // 转走 Rust emit 校验，不再列于此表。
 ]
 // (4) Rust 侧确实没有 emit 站点（核实方式：按常量名与线名各 grep 一遍 src-tauri，只命中常量声明）
 // 实测当前为空：本轮曾把 media://generated / float://show / anima://* 四条误登记成"永不发出"，

@@ -26,16 +26,14 @@ pub const EVENT_REPLY_CURRENT_MOTIONS: &str = "motion://reply-current";
 pub const EVENT_DESKPET_CHAT_MESSAGE: &str = "deskpet://chat-message";
 pub const EVENT_IM_MESSAGE: &str = "im://message";
 pub const EVENT_IM_STATUS_CHANGED: &str = "im://status-changed";
-/// im_send 工具主动发送请求（Rust → hub 前端 IMLifecycle）：
-/// 前端调 adapter.send() 后经 im_send_result 命令回执（request_id 配对）
-pub const EVENT_IM_SEND_REQUEST: &str = "im://send-request";
-pub const EVENT_IM_START: &str = "im://start";
-pub const EVENT_IM_STOP: &str = "im://stop";
-pub const EVENT_IM_RESTART: &str = "im://restart";
-pub const EVENT_IM_REQUEST_STATUS: &str = "im://request-status";
 
-// ── 交互式登录总线（前端内部：IMLifecycle ↔ 设置页）──
+// ── 交互式登录总线（Rust ImManager ↔ 设置页）──
 //
+// 阶段四后这九条不再“只在前端”：login-prompt / login-result / login-fail / login-input-required /
+// login-required 由 Rust ImManager（微信会话过期经 RelaySink）发出，设置页监听；
+// login / login-poll / login-cancel / login-input 仍由设置页发出、Rust 监听（过渡期兼容层，
+// 切强类型 RPC 后移除）。下面的描述保留历史语境：**这张表仍是事件名唯一清单，别顺手删。**
+// （以下为阶段四之前的原文）
 // ⚠️ **Rust 侧一条都不发出这九个名字，这不是死代码，别顺手删。**
 // 它们登记在这里只有一个理由：这张表是全应用事件名的唯一清单，前端 `EVENT` 表按它镜像。
 // 留在 `GAPS` 里当"前端自用"豁免也自洽，但豁免名单是会烂掉的——`event-contract.test.mjs`
@@ -46,12 +44,6 @@ pub const EVENT_IM_REQUEST_STATUS: &str = "im://request-status";
 //
 // 链路现状（本轮逐条数过）：九条**都有 emit 也都有 listen**，缺的只是注册表里的家。
 
-/// 用户从设置页发起某渠道交互式登录（payload `{ channel }`）
-pub const EVENT_IM_LOGIN: &str = "im://login";
-/// 向适配器要一次登录状态/二维码刷新（`{ channel }`）
-pub const EVENT_IM_LOGIN_POLL: &str = "im://login-poll";
-/// 用户取消进行中的交互式登录（`{ channel }`）
-pub const EVENT_IM_LOGIN_CANCEL: &str = "im://login-cancel";
 /// 需要用户去扫码：广播二维码/提示页地址（`{ channel, promptUrl }`）
 pub const EVENT_IM_LOGIN_PROMPT: &str = "im://login-prompt";
 /// 登录流程出结果（成功或失败终态，前端据此收尾）
@@ -62,8 +54,6 @@ pub const EVENT_IM_LOGIN_FAIL: &str = "im://login-fail";
 pub const EVENT_IM_LOGIN_REQUIRED: &str = "im://login-required";
 /// 适配器索要用户补充输入，如微信配对验证码（`{ channel, hint }`）
 pub const EVENT_IM_LOGIN_INPUT_REQUIRED: &str = "im://login-input-required";
-/// 用户把补充输入填回来（`{ channel, input }`）
-pub const EVENT_IM_LOGIN_INPUT: &str = "im://login-input";
 
 // ── 主人配对总线（2026-11-02 IM 接入安全加固；前端内部：router ↔ settings）──
 //
@@ -74,8 +64,6 @@ pub const EVENT_IM_LOGIN_INPUT: &str = "im://login-input";
 /// router 对未绑定渠道的入站消息发出配对码挑战后广播（`{ channel, externalUserId, expiresAt }`），
 /// 设置页「主人配对」卡片据此出现
 pub const EVENT_IM_PAIRING_PENDING: &str = "im://pairing-pending";
-/// 设置页提交配对码（`{ channel, code }`），lifecycle 校验并绑定 owner
-pub const EVENT_IM_PAIRING_CONFIRM: &str = "im://pairing-confirm";
 /// 配对结果（`{ channel, ok, externalUserId, error }`；ok 时 externalUserId 为新绑定的主人 ID）
 pub const EVENT_IM_PAIRING_RESULT: &str = "im://pairing-result";
 
@@ -289,37 +277,6 @@ pub const EVENT_CUA_EMERGENCY: &str = "cua://emergency";
 /// send_sticker 的 chat 通道：表情消息已落库，前端据此向对应会话追加气泡
 /// （payload 见 sticker.rs 执行臂，camelCase：sessionId/entryId/label/url/userAdded）。
 pub const EVENT_STICKER_CHAT: &str = "sticker://chat";
-
-/// IM 富媒体载荷（send_sticker im 通道）：图片字节 base64 直传前端，
-/// QQ 适配器走 files 上传（file_type=1, file_data）→ file_info → msg_type=7。
-#[derive(Clone, serde::Serialize, serde::Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, rename_all = "camelCase")]
-pub struct ImMediaPayload {
-    /// 原始文件名（仅作展示/日志，上传内容以 data_base64 为准）
-    pub file_name: String,
-    pub data_base64: String,
-}
-
-/// im_send 工具发送请求 payload（EVENT_IM_SEND_REQUEST）：
-/// hub 前端 IMLifecycle 据此调 adapter.send()，完成后经 im_send_result 命令回执
-#[derive(Clone, serde::Serialize, serde::Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, rename_all = "camelCase")]
-pub struct ImSendRequestPayload {
-    /// 回执配对 ID（uuid）：前端回执时原样带回，Rust 侧 oneshot 按此唤醒
-    pub request_id: String,
-    /// 渠道标识（'qq' / 'wechat' / 开放字符串）
-    pub channel: String,
-    /// 收件人平台用户 ID
-    pub to_user: String,
-    /// 消息文本（router 侧不剥离 Markdown——主动发送不经 router，adapter 自行处理）
-    pub text: String,
-    /// send_sticker 的 IM 表情（仅 QQ）；im_send 纯文本时 None
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub media: Option<ImMediaPayload>,
-}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -74,7 +74,6 @@ pub(super) fn sweep_app(identifier: &str) -> (tauri::App<MockRuntime>, AppHandle
     handle.manage(crate::orchestrator::process_manager::ProcessManager::new());
     handle.manage(crate::ai_chat::types::DelegationWaiters::new());
     handle.manage(crate::ai_chat::types::ToolConfirmationWaiters::new());
-    handle.manage(crate::ai_chat::types::ImSendWaiters::new());
     handle.manage(crate::ai_chat::types::SessionGrants::new());
     handle.manage(crate::ai_chat::types::ToolResultCache::new());
     handle.manage(crate::config::McpToolCache::new());

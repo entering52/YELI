@@ -1,6 +1,6 @@
 [package]
 name = "yeli-protocol"
-version = "0.1.0"
+version.workspace = true
 description = "夜璃 — 跨消费者纯契约层（对齐 codex-rs protocol crate：零 tauri 依赖，serde + ts-rs）"
 edition = "2021"
 license = "GPL-3.0-only"

@@ -445,41 +445,6 @@ pub struct SessionGrants {
     map: tokio::sync::Mutex<HashMap<String, HashSet<String>>>,
 }
 
-/// im_send 工具回执等待器 — 前端 IMLifecycle 调 adapter.send() 后经
-/// im_send_result 命令回执（request_id 配对）。形状同 ToolConfirmationWaiters，
-/// 载荷为发送结果 JSON（{ok, error?}）。
-pub struct ImSendWaiters {
-    waiters: Arc<Mutex<HashMap<String, oneshot::Sender<String>>>>,
-}
-
-impl Default for ImSendWaiters {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ImSendWaiters {
-    pub fn new() -> Self {
-        Self {
-            waiters: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-    pub async fn register(&self, request_id: String) -> oneshot::Receiver<String> {
-        let (tx, rx) = oneshot::channel();
-        self.waiters.lock().await.insert(request_id, tx);
-        rx
-    }
-    pub async fn notify(&self, request_id: &str, result: String) {
-        if let Some(tx) = self.waiters.lock().await.remove(request_id) {
-            let _ = tx.send(result);
-        }
-    }
-    /// 超时/通道关闭后清理残留 sender，防 HashMap 无限增长（对齐 ToolConfirmationWaiters）
-    pub async fn cleanup(&self, id: &str) {
-        self.waiters.lock().await.remove(id);
-    }
-}
-
 impl Default for SessionGrants {
     fn default() -> Self {
         Self::new()

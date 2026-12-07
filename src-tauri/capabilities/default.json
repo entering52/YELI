@@ -62,21 +62,6 @@
         { "path": "$APPDATA/data/**/*" }
       ]
     },
-    "dialog:default",
-    {
-      "identifier": "http:default",
-      "allow": [
-        { "url": "https://api.openai.com/**" },
-        { "url": "https://api.anthropic.com/**" },
-        { "url": "https://api.deepseek.com/**" },
-        { "url": "https://api.xiaomimimo.com/**" },
-        { "url": "https://api.mimo-v2.com/**" },
-        { "url": "https://bots.qq.com/**" },
-        { "url": "https://api.sgroup.qq.com/**" },
-        { "url": "https://sandbox.api.sgroup.qq.com/**" },
-        { "url": "https://ilinkai.weixin.qq.com/**" },
-        { "url": "https://qyapi.weixin.qq.com/**" }
-      ]
-    }
+    "dialog:default"
   ]
 }

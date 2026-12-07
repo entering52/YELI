@@ -688,7 +688,7 @@ fn test_failure_chat_status_decision_table() {
     assert_eq!(failure_chat_status(true, true), Some("cancelled"));
 }
 
-fn provider_with_secret() -> crate::ai_chat::types::ProviderConfig {
+pub(super) fn provider_with_secret() -> crate::ai_chat::types::ProviderConfig {
     crate::ai_chat::types::ProviderConfig {
         id: "deepseek-flash".into(),
         name: "DeepSeek Flash".into(),

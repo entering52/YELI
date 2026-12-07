@@ -125,7 +125,6 @@ fn mock_app() -> (
     handle.manage(crate::runtime::mcp_connection::McpConnectionPool::new());
     handle.manage(crate::ai_chat::types::DelegationWaiters::new());
     handle.manage(crate::ai_chat::types::ToolConfirmationWaiters::new());
-    handle.manage(crate::ai_chat::types::ImSendWaiters::new());
     handle.manage(crate::ai_chat::types::SessionGrants::new());
     handle.manage(crate::ai_chat::tools::todo::TodoStore::new());
     // ProcessManager（P0 2026-08-22：delegate_to_* 直连 task action=create 需要）

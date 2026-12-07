@@ -9,12 +9,13 @@ use crate::ai_chat::types::ChatMessage;
 use super::history::{
     CompactedItem, ResponseItem, ResponseItemEnvelope, RolloutItem, RUNTIME_INSTRUCTION_LABEL,
 };
+use super::meter::{TurnMeter, TurnSample};
 
 /// 默认上下文窗口（token）。Sonnet 5 实际支持 200k，充分利用模型能力。
 /// auto-compact 阈值 = 窗口 × 动态比例（基于活跃度）。
 pub const CONTEXT_WINDOW_DEFAULT: u64 = 200_000;
 /// token 驱动 auto-compact 触发比例基线。自动压缩只是防爆窗兜底：窗口管理的主动权在模型
-/// （资源仪表 + `context_fold`），阈值因此拉到窗口尾部。
+/// （`[meter]` + `context_fold`），阈值因此拉到窗口尾部。
 pub const COMPACT_THRESHOLD_RATIO_BASE: f64 = 0.90;
 /// 活跃会话压缩比例上限。
 pub const COMPACT_THRESHOLD_RATIO_MAX: f64 = 0.92;
@@ -33,7 +34,7 @@ pub struct TokenUsage {
     pub last_output_tokens: u64,
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
-    /// 上一回合最终采样的缓存读 token（0 = 供应商未返回或未命中）。资源仪表遥测。
+    /// 上一回合最终采样的缓存读 token（0 = 供应商未返回或未命中）。
     pub last_cache_read_tokens: u64,
     /// 上一回合最终采样的缓存写 token（0 = 供应商未返回或未写入）。
     pub last_cache_write_tokens: u64,
@@ -106,6 +107,8 @@ pub struct ContextManager {
     pending_context_fold: Option<Option<String>>,
     /// 活跃度指标（动态压缩阈值计算输入）。
     activity: ActivityMetrics,
+    /// Per-turn Meter（窗口累计 + 上轮采样）：`[meter]` 行的数据源，窗口推进时随 `usage.last_*` 一并清零。
+    meter: TurnMeter,
 }
 
 impl Default for ContextManager {
@@ -116,6 +119,7 @@ impl Default for ContextManager {
             context_window: CONTEXT_WINDOW_DEFAULT,
             pending_context_fold: None,
             activity: ActivityMetrics::default(),
+            meter: TurnMeter::default(),
         }
     }
 }
@@ -130,6 +134,7 @@ impl ContextManager {
             context_window: CONTEXT_WINDOW_DEFAULT,
             pending_context_fold: None,
             activity: ActivityMetrics::default(),
+            meter: TurnMeter::default(),
         };
         for item in items {
             match &item {
@@ -188,6 +193,8 @@ impl ContextManager {
                 self.usage.last_cache_read_tokens = 0;
                 self.usage.last_cache_write_tokens = 0;
                 self.usage.last_turn_elapsed_ms = 0;
+                // Meter 窗口计数 + 上轮采样同步清零（context_fold / auto-compact 都经此 Compacted 落盘）。
+                self.meter.reset_window();
                 // 窗口推进（advance）: 待处理的折叠请求作废。
                 self.pending_context_fold = None;
                 // 压缩重置活跃度窗口（新窗口开始重新计数）。
@@ -256,12 +263,43 @@ impl ContextManager {
         self.usage.total_output_tokens += output_tokens;
     }
 
-    /// 回合遥测（资源仪表数据源）：最终采样的缓存读/写 token 与回合耗时。
+    /// 回合遥测：最终采样的缓存读/写 token 与回合耗时。
     /// 与 `record_usage` 同一回合成对调用；压缩重置基线时随 `last_*` 一并清零。
     pub fn record_turn_metrics(&mut self, cache_read: u64, cache_write: u64, elapsed_ms: u64) {
         self.usage.last_cache_read_tokens = cache_read;
         self.usage.last_cache_write_tokens = cache_write;
         self.usage.last_turn_elapsed_ms = elapsed_ms;
+    }
+
+    /// 回合结束记账的唯一入口：token 记账 + 回合遥测 + Meter 采样一次到位。
+    /// `cache_read = None` 表示供应商没返回缓存读数据（Meter 不显示命中率）。
+    pub fn record_turn_sample(
+        &mut self,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read: Option<u64>,
+        cache_write: u64,
+        elapsed_ms: u64,
+    ) {
+        self.record_usage(input_tokens, output_tokens);
+        self.record_turn_metrics(cache_read.unwrap_or(0), cache_write, elapsed_ms);
+        self.meter.record(TurnSample {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens: cache_read,
+            elapsed_ms,
+        });
+    }
+
+    /// `[meter]` 行（Per-turn Meter）。空会话（无上下文估算且无采样）返回 `None`——没有可喂的信息。
+    pub fn render_meter(&self) -> Option<String> {
+        let est = self.estimated_context_tokens();
+        (est > 0 || self.meter.last().is_some())
+            .then(|| self.meter.render(est, self.context_window))
+    }
+
+    pub fn meter(&self) -> &TurnMeter {
+        &self.meter
     }
 
     pub fn usage(&self) -> TokenUsage {

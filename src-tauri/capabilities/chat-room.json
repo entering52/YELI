@@ -51,7 +51,6 @@
     "allow-rpc-handler",
     "allow-claim-turn",
     "allow-turn-poll",
-    "allow-push-im-message",
     "allow-goal-confirm",
     "allow-goal-confirm-steps",
     "allow-goal-cancel",

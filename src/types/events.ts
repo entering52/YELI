@@ -65,18 +65,6 @@ export const EVENT = {
   DESKPET_CHAT_MESSAGE: 'deskpet://chat-message',
   IM_MESSAGE: 'im://message',
   IM_STATUS_CHANGED: 'im://status-changed',
-  /** im_send 工具主动发送请求（Rust → hub IMLifecycle）：payload ImSendRequestPayload，
-   *  前端调 adapter.send() 后经 im_send_result 命令回执（requestId 配对） */
-  IM_SEND_REQUEST: 'im://send-request',
-  IM_START: 'im://start',
-  IM_STOP: 'im://stop',
-  IM_RESTART: 'im://restart',
-  IM_REQUEST_STATUS: 'im://request-status',
-  /** 通用交互式登录（2026-08-21 渠道开放化）：settings ↔ lifecycle ↔ adapter，渠道无关。
-   *  payload 均携带 { channel }；支持扫码/授权链接的 adapter 实现 LoginCapableAdapter 即可接入 */
-  IM_LOGIN: 'im://login',
-  IM_LOGIN_POLL: 'im://login-poll',
-  IM_LOGIN_CANCEL: 'im://login-cancel',
   IM_LOGIN_PROMPT: 'im://login-prompt',
   IM_LOGIN_RESULT: 'im://login-result',
   IM_LOGIN_FAIL: 'im://login-fail',
@@ -84,14 +72,10 @@ export const EVENT = {
   IM_LOGIN_REQUIRED: 'im://login-required',
   /** 登录流程需要用户补充输入（如微信配对验证码）：payload { channel, hint } */
   IM_LOGIN_INPUT_REQUIRED: 'im://login-input-required',
-  /** settings 提交登录补充输入（验证码等）：payload { channel, input }，adapter 经 submitLoginInput 消费 */
-  IM_LOGIN_INPUT: 'im://login-input',
   /** 主人配对（2026-11-02 IM 接入安全加固）：router 对未绑定渠道的入站消息发出配对码挑战后广播
    *  payload { channel, externalUserId, expiresAt }，设置页「主人配对」卡片据此出现。
    *  单用户口径：配对码只用于确认"这就是主人本人"，不产生新用户 */
   IM_PAIRING_PENDING: 'im://pairing-pending',
-  /** settings 提交配对码：payload { channel, code }，lifecycle 校验并绑定 owner */
-  IM_PAIRING_CONFIRM: 'im://pairing-confirm',
   /** 配对结果：payload { channel, ok, externalUserId, error }（ok 时 externalUserId 为新绑定的主人 ID） */
   IM_PAIRING_RESULT: 'im://pairing-result',
   TASK_STATUS: 'orchestrator://task-status-changed',

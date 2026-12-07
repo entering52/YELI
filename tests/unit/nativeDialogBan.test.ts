@@ -37,7 +37,9 @@ const BANNED: Record<string, number> = {}
  *  实测 **215**（2026-10-22）：`src/` 下 `.ts/.vue/.tsx` 共 229 个，减掉 EXCLUDE 的 14 个
  *  （`__tests__/`、`*.test.ts`、`useConfirm.ts`、`AppConfirmDialog.vue`）。
  *  ⚠️ 别拿 `errorSinkRatchet` 的 343 当对照 —— 那个数走的是它自己的口径，两边不同名也不同面。 */
-const FACE_FLOOR = 215
+// 2026-12-07 阶段四 Commit 3：src/core/im/ 整目录（14 个非测试文件）下沉 Rust 后删除、新增 src/types/im.ts：215 → 203，等于实测，未低于实测。
+// 2026-12-07 阶段四 Commit 4：孤儿 src/api/ws.ts 与 src/core/http.ts 删除：203 → 201，等于实测，未低于实测。
+const FACE_FLOOR = 201
 
 /** .vue 只取 `<script>` 块（可能有两个：普通 + setup）；偏移按整份原文算，好让行号对得上人眼。 */
 function scriptChunks(rel: string, src: string): Array<{ text: string, base: number }> {

@@ -84,7 +84,6 @@ fn main() {
     // 但本 bin 不产出 ⇒ codegen 结果与前端依赖不一致，且 bindings/ 被 gitignore 无从发现）
     yeli_lib::events::AgentStatePayload::export_all().unwrap_or_default();
     yeli_lib::events::ConfigChangedPayload::export_all().unwrap_or_default();
-    yeli_lib::events::ImSendRequestPayload::export_all().unwrap_or_default();
     // R4.2.3: L2 GoalEngine 跨 IPC structs
     yeli_lib::session_loop::goal_engine::GoalStatus::export_all().unwrap_or_default();
     yeli_lib::session_loop::goal_engine::PauseReason::export_all().unwrap_or_default();

@@ -96,15 +96,10 @@ async function bootstrap() {
       await showInitialWindow(win)
     }
 
-    if (win.label === WINDOW_LABELS.hub) {
-      // 动态导入：IM 模块链（router + QQ/微信适配器 + ws 封装）仅 hub 窗口需要，
-      // 其余 7 个窗口不再为此付出模块解析与执行开销。
-      const { IMLifecycle } = await import("@/core/im/IMLifecycle");
-      IMLifecycle.getInstance().init().catch(console.error);
-    }
+    // IM 网关已下沉 Rust（yeli-core/src/im/manager.rs，由 setup 启动、ordered_shutdown 回收），
+    // 前端不再在 hub 窗口拉起 IMLifecycle。
     if (import.meta.env.DEV) {
       performance.mark('im-init-end')
-      performance.measure('IMLifecycle.init (fire)', 'mount-end', 'im-init-end')
       performance.measure('bootstrap (total)', 'bootstrap-start', 'im-init-end')
     }
   } catch (e) {

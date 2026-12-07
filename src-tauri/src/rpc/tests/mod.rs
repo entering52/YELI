@@ -6,6 +6,7 @@ mod chat;
 mod chat_history;
 mod config;
 mod files;
+mod im;
 mod media;
 mod provider;
 mod routing;

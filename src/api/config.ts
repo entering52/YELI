@@ -1,5 +1,5 @@
 import type { ProviderInfo, ProviderConfig, McpConfig, TtsInfoEntry } from '@/types/config'
-import type { ImConfig, ImChannelSecrets } from '@/core/im/types'
+import type { ImConfig, ImChannelSecrets } from '@/types/im'
 import { invokeRpc } from '@/api/rpc'
 
 /** ConfigManager 降级时的类型安全默认（避免 null 穿透调用方属性访问崩溃，如 .wechat.loginTime） */

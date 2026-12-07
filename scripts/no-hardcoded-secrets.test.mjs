@@ -527,6 +527,7 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
     'src-tauri/crates/yeli-core/src/real_machine_verify.rs',
     'src-tauri/crates/yeli-core/src/runtime/context/tests.rs',
     'src-tauri/crates/yeli-core/src/runtime/turn/tool_set_tests.rs',
+    'src-tauri/crates/yeli-core/src/runtime/turn/meter_tests.rs',
     'src-tauri/crates/yeli-core/src/runtime/cua_goal/acl_gate_tests.rs',
     'src-tauri/crates/yeli-core/src/runtime/cua_goal/tests.rs',
     'src-tauri/crates/yeli-core/src/runtime/mcp_connection/tests.rs',
@@ -552,6 +553,16 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
     'src-tauri/crates/yeli-core/src/db_merge/startup_tests.rs',
     'src-tauri/crates/yeli-core/src/db_merge/test_kit.rs',
     'src-tauri/crates/yeli-core/src/db_merge/tests.rs',
+    // 2026-12-07 阶段四 Commit 2/1：IM 模块测试支撑整文件只进测试构建（父声明 `#[cfg(test)] mod tests;` / `mod test_doubles;`）
+    'src-tauri/crates/yeli-core/src/im/router/tests.rs',
+    'src-tauri/crates/yeli-core/src/im/test_doubles.rs',
+    'src-tauri/crates/yeli-core/src/im/mock_net.rs', // Commit 2：本地 mock HTTP/WS 服务器，父声明 `#[cfg(test)] mod mock_net;`
+    // 2026-12-07 阶段四 Commit 2/3：渠道适配器 / 生命周期 / RPC 控制面的整文件测试模块（父声明 `#[cfg(test)] mod tests;`）
+    'src-tauri/crates/yeli-core/src/im/channels/qq/tests.rs',
+    'src-tauri/crates/yeli-core/src/im/channels/wechat/adapter/tests.rs',
+    'src-tauri/crates/yeli-core/src/im/channels/wechat/ilink/tests.rs',
+    'src-tauri/crates/yeli-core/src/im/manager/tests.rs',
+    'src-tauri/src/rpc/tests/im.rs',
     'src-tauri/src/rpc/tests/chat.rs',
     'src-tauri/src/rpc/tests/chat_history.rs',
     'src-tauri/crates/yeli-core/src/chat_history/frontend_tests.rs',

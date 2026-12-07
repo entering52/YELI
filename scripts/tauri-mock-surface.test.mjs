@@ -138,11 +138,6 @@ const REGISTERED = [
     why: '桌宠初始位置的回退分支（catch { /* 默认值 */ } ⇒ 恒落 (100,100)）。要修就得连「按 ' +
       'workArea 右下角摆放」这条行为一起测，而 useDeskPet 一个测试都没有 ⇒ 只补 mock 键是装饰性的。',
   },
-  {
-    mod: '@tauri-apps/api/core', name: 'Channel', file: 'src/api/ws.ts',
-    why: '唯一消费者 gateway 的测试用 vi.mock("@/api/ws") 把整模块置空 ⇒ 今天不触达。真要触达就' +
-      '按 new Channel() + 可写 onmessage 的契约补桩（ws.ts:43-45 是唯一用法）。',
-  },
 ]
 
 const SETUP = setupFiles()
@@ -183,7 +178,7 @@ test('T2 采集面非空洞，且 rename/homeDir 两个键在场', () => {
   for (const s of importedNames(PROD_FILES, realRead).values()) names += s.size
   assert.ok(names >= 350, `调用形态名字只扫到 ${names} 个，低于 350（实测 368）⇒ import/调用采集局部烂掉了`)
   const swallowing = PROD_FILES.filter(f => hasSwallowingCatch(realRead(f))).length
-  assert.ok(swallowing >= 80, `只有 ${swallowing} 个生产文件带吞错 catch，低于 80（实测 86/224）⇒ catch 体配对烂掉了`)
+  assert.ok(swallowing >= 70, `只有 ${swallowing} 个生产文件带吞错 catch，低于 70（实测 77；2026-12-07 阶段四 Commit 3 删除 src/core/im/ 整目录后由 86 降至 77，下限 80 → 70 仍留 7 个的余量）⇒ catch 体配对烂掉了`)
   // 两条具名断言堵的是"形状即豁免"：mockedKeys 只认 `vi.mock('m', () => ({…}))` 一种写法，
   // factory 少解析到一个模块就走 `if (!keys) continue` 全员放行 —— 光靠模块数下限抓不到
   // "少掉的恰好是装着这两个键的那两个"。

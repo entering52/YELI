@@ -413,8 +413,8 @@ pub(crate) async fn execute_send_sticker_tool<R: tauri::Runtime>(
 }
 
 /// IM 表情发送（仅 QQ，2026-11-05 用户裁决：免确认、不限流、不做跨平台抽象）。
-/// 复用 im_send 的 owner 配置键与回执通道（ImSendWaiters / EVENT_IM_SEND_REQUEST），
-/// 图片字节 base64 随载荷直传，前端 QQ 适配器走富媒体上传。
+/// 复用 im_send 的 owner 配置键；图片字节 base64 直传给 `ImManager::send`，
+/// QQ 适配器走富媒体上传（阶段四 Commit 2：不再经前端往返回执）。
 async fn execute_im_sticker<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     st: &Sticker,
@@ -434,38 +434,25 @@ async fn execute_im_sticker<R: tauri::Runtime>(
     })?;
 
     let bytes = sticker_bytes(app, st)?;
-    let waiters = app.state::<crate::ai_chat::types::ImSendWaiters>();
-    let request_id = uuid::Uuid::new_v4().to_string();
-    let rx = waiters.register(request_id.clone()).await;
-    app.emit(
-        crate::events::EVENT_IM_SEND_REQUEST,
-        crate::events::ImSendRequestPayload {
-            request_id: request_id.clone(),
+    let mgr = app
+        .try_state::<crate::im::manager::ImManager<R>>()
+        .ok_or_else(|| "IM 管理器未就绪（应用仍在启动或已在关闭）".to_string())?;
+    let outcome = mgr
+        .send(crate::im::manager::ImSendRequest {
             channel: "qq".to_string(),
             to_user: owner,
             text: String::new(),
-            media: Some(crate::events::ImMediaPayload {
+            media: Some(crate::im::types::OutboundImMedia {
                 file_name: st.file.clone(),
                 data_base64: STANDARD.encode(bytes),
             }),
-        },
-    )
-    .map_err(|e| format!("emit ImSendRequest 失败: {e}"))?;
-
-    match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
-        Ok(Ok(result_json)) => {
-            let parsed: serde_json::Value = serde_json::from_str(&result_json).unwrap_or_default();
-            if parsed["ok"].as_bool() == Some(true) {
-                Ok(format!("已通过 QQ 发送表情 {}「{}」", st.id, st.label))
-            } else {
-                let err = parsed["error"].as_str().unwrap_or("未知错误");
-                Err(format!("QQ 表情发送失败: {err}"))
-            }
-        }
-        _ => {
-            waiters.cleanup(&request_id).await;
-            Err("30 秒内未收到发送回执（hub 窗口可能未运行或 QQ 渠道未启动），发送结果未知".into())
-        }
+        })
+        .await;
+    if outcome.ok {
+        Ok(format!("已通过 QQ 发送表情 {}「{}」", st.id, st.label))
+    } else {
+        let err = outcome.error.unwrap_or_else(|| "未知错误".to_string());
+        Err(format!("QQ 表情发送失败: {err}"))
     }
 }
 
@@ -606,7 +593,7 @@ mod tests {
         let store = handle.store("yeli_rust.json").expect("open store");
         store.clear();
         store.save().expect("save cleared store");
-        handle.manage(crate::ai_chat::types::ImSendWaiters::new());
+        handle.manage(crate::im::manager::ImManager::new(handle.clone()));
         (app, handle, _store_lock)
     }
 
@@ -699,36 +686,45 @@ mod tests {
 
     #[tokio::test]
     async fn im_channel_sends_base64_media_via_qq() {
-        use tauri::Listener;
-        let (app, handle, _lock) = mock_app();
+        let (_app, handle, _lock) = mock_app();
         handle
             .state::<crate::config::ConfigManager<tauri::test::MockRuntime>>()
             .set("im.qq.ownerOpenId", "owner_1".to_string())
             .unwrap();
-        let h = handle.clone();
-        let _l = app.listen(crate::events::EVENT_IM_SEND_REQUEST, move |ev| {
-            let payload: crate::events::ImSendRequestPayload =
-                serde_json::from_str(ev.payload()).expect("payload JSON");
-            assert_eq!(payload.channel, "qq");
-            assert_eq!(payload.to_user, "owner_1");
-            assert!(payload.text.is_empty(), "表情消息不应带文本");
-            let media = payload.media.as_ref().expect("应带媒体载荷");
-            assert_eq!(media.file_name, "s17.png");
-            use base64::{engine::general_purpose::STANDARD, Engine as _};
-            let bytes = STANDARD.decode(&media.data_base64).expect("合法 base64");
-            assert!(!bytes.is_empty());
-            let h = h.clone();
-            tauri::async_runtime::spawn(async move {
-                h.state::<crate::ai_chat::types::ImSendWaiters>()
-                    .notify(&payload.request_id, r#"{"ok":true}"#.to_string())
-                    .await;
-            });
-        });
+        let stub = std::sync::Arc::new(crate::im::test_doubles::StubAdapter::new("qq", "QQ"));
+        handle
+            .state::<crate::im::manager::ImManager<tauri::test::MockRuntime>>()
+            .registry()
+            .register_adapter(stub.clone());
         let ok =
             execute_send_sticker_tool(&handle, r#"{"id":"s17","channel":"im"}"#, "sess1", None)
                 .await
-                .expect("回执 ok 应成功");
+                .expect("发送应成功");
         assert!(ok.contains("QQ"), "{ok}");
+        let sent = stub.sent.lock().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].channel, "qq");
+        assert_eq!(sent[0].external_user_id, "owner_1");
+        assert!(sent[0].text.is_none(), "表情消息不应带文本");
+        let media = sent[0].media.as_ref().expect("应带媒体载荷");
+        assert_eq!(media.file_name, "s17.png");
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let bytes = STANDARD.decode(&media.data_base64).expect("合法 base64");
+        assert!(!bytes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn im_channel_without_ready_qq_reports_failure() {
+        let (_app, handle, _lock) = mock_app();
+        handle
+            .state::<crate::config::ConfigManager<tauri::test::MockRuntime>>()
+            .set("im.qq.ownerOpenId", "owner_1".to_string())
+            .unwrap();
+        let err =
+            execute_send_sticker_tool(&handle, r#"{"id":"s17","channel":"im"}"#, "sess1", None)
+                .await
+                .unwrap_err();
+        assert!(err.contains("未启动"), "{err}");
     }
 
     #[test]

@@ -1,16 +1,36 @@
 //! L3 Agent 核心层 — 即时通讯集成
-//! 职责: IM 频道管理; 消息收发适配 (QQ/Telegram 等)
+//! 职责: IM 频道管理; 消息收发适配 (QQ/微信)
 //! 规则: R3.10.1, R3.10.2, R8.6.4
 //!
-//! 注: IM 运行时由前端 IMLifecycle 全权驱动（adapter 前端化架构），
-//! 本模块只保留跨 IPC 的类型层（回显配置 + 凭证回传），
-//! 上一代 Rust ImManager/ImRouter/adapter 运行时已随 2026-08-02 清理删除。
+//! 阶段四（IM 网关逻辑下沉）：IM 运行时正从前端 `IMLifecycle` 迁回 Rust。
+//! - `types`    渠道类型与 `ImChannelAdapter` trait（对齐 `src/core/im/types.ts`）
+//! - `dedup`    有界去重缓存 + TTL
+//! - `pairing`  配对码挑战/确认 + owner 绑定持久化
+//! - `markdown` 出站 Markdown → 纯文本
+//! - `router`   每用户限流 / owner 鉴权 / 投递 SessionLoop / FIFO 回发
+//! - `host`     router 的 Tauri 宿主适配（配置/落库/事件/RuntimeState）
+//! - `ws`       QQ 网关 WebSocket URL 门禁（`validate_ws_url`，安全核心，勿放宽）
+//!
+//! 本文件保留跨 IPC 的类型层（回显配置 + 凭证回传）。
 
+pub mod channels;
+pub mod dedup;
+pub mod host;
+pub mod manager;
+pub mod markdown;
+pub mod pairing;
+pub mod registry;
+pub mod router;
+pub mod types;
 pub mod ws;
+
+#[cfg(test)]
+pub(crate) mod mock_net;
+#[cfg(test)]
+pub(crate) mod test_doubles;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tauri::Manager;
 use ts_rs::TS;
 
 use crate::config::ConfigManager;
@@ -44,13 +64,30 @@ impl std::fmt::Display for ImChannelType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]
 pub enum ImChannelStatus {
     Disconnected,
     Connecting,
     Connected,
+    /// 断线后自动重连中
+    Reconnecting,
+    /// 启动/运行出错（原因见日志）
+    Error,
+}
+
+impl ImChannelStatus {
+    /// 线格式字符串（与 serde camelCase 与前端 `IMChannelStatus` 一致）
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ImChannelStatus::Disconnected => "disconnected",
+            ImChannelStatus::Connecting => "connecting",
+            ImChannelStatus::Connected => "connected",
+            ImChannelStatus::Reconnecting => "reconnecting",
+            ImChannelStatus::Error => "error",
+        }
+    }
 }
 
 // ── 公开层：设置页回显 + owner 判定（R2.4.2：凭证值不出 Rust，只回传存在标志）──
@@ -164,27 +201,10 @@ impl ImChannelSecrets {
     }
 }
 
-// ── im_send 工具回执通道（2026-08-22）──
-
-/// im_send 工具回执：hub 前端 IMLifecycle 调 adapter.send() 完成后调用，
-/// 按 request_id 唤醒 Rust 侧 ImSendWaiters 的 oneshot。
-/// ACL：仅 hub（IMLifecycle 只在 hub 窗口初始化，见 main.ts）。
-#[tauri::command]
-pub async fn im_send_result<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    request_id: String,
-    ok: bool,
-    error: Option<String>,
-) -> Result<(), String> {
-    let result = match error {
-        Some(e) if !ok => serde_json::json!({ "ok": false, "error": e }).to_string(),
-        _ => serde_json::json!({ "ok": ok }).to_string(),
-    };
-    app.state::<crate::ai_chat::types::ImSendWaiters>()
-        .notify(&request_id, result)
-        .await;
-    Ok(())
-}
+// ── 主动发送（im_send / send_sticker）──
+//
+// 阶段四 Commit 2：不再有 emit → hub 前端 → `im_send_result` 回执的往返链路；
+// 工具层直接调 `manager::ImManager::send`。
 
 #[cfg(test)]
 mod tests {

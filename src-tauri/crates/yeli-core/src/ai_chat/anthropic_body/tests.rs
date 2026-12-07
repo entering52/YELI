@@ -369,7 +369,7 @@ fn stable() -> Vec<ChatMessage> {
     ]
 }
 
-/// 动态尾部（时间 / world / environment）——每轮内容不同。
+/// 动态尾部（时间 / world / environment / `[meter]`）——每轮内容不同。
 fn dynamic(n: u32) -> Vec<ChatMessage> {
     vec![
         msg(
@@ -381,13 +381,18 @@ fn dynamic(n: u32) -> Vec<ChatMessage> {
             "system",
             &format!("<environment>\nidle: {n}s\n</environment>"),
         ),
+        msg(
+            "system",
+            &format!("[meter] context: ~{n}000/200000 ({n}%) | window_turns: {n}"),
+        ),
     ]
 }
 
-const DYN_MARKERS: [&str; 5] = [
+const DYN_MARKERS: [&str; 6] = [
     "当前时间",
     "<world>",
     "<environment>",
+    "[meter]",
     "system-reminder",
     "记忆",
 ];
@@ -530,7 +535,10 @@ fn test_anthropic_first_turn_dynamic_blocks_not_in_system_and_anchor_stable() {
     for b in sys {
         let t = b["text"].as_str().unwrap();
         assert!(
-            !t.contains("当前时间") && !t.contains("<world>") && !t.contains("<environment>"),
+            !t.contains("当前时间")
+                && !t.contains("<world>")
+                && !t.contains("<environment>")
+                && !t.contains("[meter]"),
             "动态块混进了顶层 system: {t}"
         );
     }
@@ -542,7 +550,7 @@ fn test_anthropic_first_turn_dynamic_blocks_not_in_system_and_anchor_stable() {
     assert!(sys[0].get("cache_control").is_none() && sys[1].get("cache_control").is_none());
     // 动态内容全部进入当前 user 消息的提醒块，且 user 消息不带断点（无历史可缓存）
     let text = body["messages"][0]["content"].as_str().unwrap();
-    for need in ["当前时间", "<world>", "<environment>"] {
+    for need in ["当前时间", "<world>", "<environment>", "[meter]"] {
         assert!(text.contains(need), "提醒块缺 {need}: {text}");
     }
     assert!(message_breakpoints(&body).is_empty());

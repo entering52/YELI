@@ -1,10 +1,30 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRustConfig } from '@/composables/useRustConfig'
-import type { IMChannelStatus, ImConfig } from '@/core/im/types'
-import { listen, emit } from '@tauri-apps/api/event'
+import type { IMChannelStatus, ImConfig } from '@/types/im'
+import { imStop, imRestart, imRequestStatus, imLogin, imLoginPoll, imLoginInput, imLoginCancel, imPairingConfirm } from '@/api/im'
+import { listen } from '@tauri-apps/api/event'
 import { createUnlistenRegistry } from '@/composables/useTauriEvents'
 import { EVENT } from '@/types/events'
+import QRCode from 'qrcode'
+import { getErrorMessage } from '@/core/errors'
+
+/**
+ * 控制面调用（阶段四 Commit 3：强类型 RPC，取代 im://* 控制事件）的不等待结果调用：结果仍由 im://status-changed /
+ * im://login* / im://pairing* 事件驱动界面；RPC 自身失败（如管理器尚未就绪）要留痕，不能吞掉。
+ */
+function fireIm(task: Promise<unknown>, what: string): void {
+  task.catch((e) => console.error(`[im-settings] ${what} 调用失败:`, getErrorMessage(e)))
+}
+
+/**
+ * 登录提示 → 可显示的图片 URL：Rust 侧 ImManager 不渲染二维码（无 QR 编码依赖），
+ * promptUrl 是二维码内容串；已经是 data URL 的原样返回。
+ */
+async function promptToImageUrl(prompt: string): Promise<string> {
+  if (prompt.startsWith('data:')) return prompt
+  return QRCode.toDataURL(prompt, { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } })
+}
 
 const qqEnabled = ref(false)
 const qqAppId = ref('')
@@ -124,10 +144,15 @@ onMounted(async () => {
   )
 
   listeners.track(
-    await listen<{ channel: string; promptUrl: string }>(EVENT.IM_LOGIN_PROMPT, (e) => {
+    await listen<{ channel: string; promptUrl: string }>(EVENT.IM_LOGIN_PROMPT, async (e) => {
       if (e.payload.channel !== 'wechat') return
       if (loginFeedbackTimer) { clearTimeout(loginFeedbackTimer); loginFeedbackTimer = null }
-      qrcodeUrl.value = e.payload.promptUrl
+      try {
+        qrcodeUrl.value = await promptToImageUrl(e.payload.promptUrl)
+      } catch (err) {
+        qrError.value = `二维码图片生成失败: ${getErrorMessage(err)}`
+        return
+      }
       scanning.value = true
       qrError.value = ''
       resetVerifyState()
@@ -234,8 +259,8 @@ onMounted(async () => {
   }
 
   // 4. 向 hub 请求当前状态
-  emit(EVENT.IM_REQUEST_STATUS, { channel: 'qq' })
-  emit(EVENT.IM_REQUEST_STATUS, { channel: 'wechat' })
+  fireIm(imRequestStatus('qq'), 'request_status')
+  fireIm(imRequestStatus('wechat'), 'request_status')
 })
 
 onUnmounted(() => {
@@ -257,10 +282,10 @@ async function toggleQQ() {
     return
   }
   if (enabled) {
-    emit(EVENT.IM_RESTART, { channel: 'qq' })
+    fireIm(imRestart('qq'), 'restart')
     qqStatus.value = 'connecting'
   } else {
-    emit(EVENT.IM_STOP, { channel: 'qq' })
+    fireIm(imStop('qq'), 'stop')
     qqStatus.value = 'disconnected'
   }
 }
@@ -287,7 +312,7 @@ async function saveQQ() {
     console.warn('[im] 读取 QQ 配置回读失败:', e)
   }
   flashSaved('qq')
-  emit(EVENT.IM_RESTART, { channel: 'qq' })
+  fireIm(imRestart('qq'), 'restart')
 }
 
 async function toggleWechat() {
@@ -301,10 +326,10 @@ async function toggleWechat() {
     return
   }
   if (enabled) {
-    emit(EVENT.IM_RESTART, { channel: 'wechat' })
+    fireIm(imRestart('wechat'), 'restart')
     wechatStatus.value = 'connecting'
   } else {
-    emit(EVENT.IM_STOP, { channel: 'wechat' })
+    fireIm(imStop('wechat'), 'stop')
     wechatStatus.value = 'disconnected'
     wechatLoggedIn.value = false
   }
@@ -316,7 +341,7 @@ function confirmPairing() {
   if (!code || pairingBusy.value) return
   pairingBusy.value = true
   pairingError.value = ''
-  emit(EVENT.IM_PAIRING_CONFIRM, { channel: pairingChannel.value, code })
+  fireIm(imPairingConfirm(pairingChannel.value, code), 'pairing-confirm')
 }
 
 /** 主人配对：放弃本次挑战（渠道保持未绑定，下次消息会重新挑战） */
@@ -349,7 +374,7 @@ async function startWechatLogin() {
     }
   }, 5000)
   try {
-    await emit(EVENT.IM_LOGIN, { channel: 'wechat' })
+    await imLogin('wechat')
   } catch (e) {
     console.error('[im] emit IM_LOGIN failed:', e)
     if (loginFeedbackTimer) { clearTimeout(loginFeedbackTimer); loginFeedbackTimer = null }
@@ -364,7 +389,7 @@ function startPolling() {
     qrError.value = '二维码已过期，请重新获取'
   }, QR_TIMEOUT)
   pollTimer = setInterval(() => {
-    emit(EVENT.IM_LOGIN_POLL, { channel: 'wechat' })
+    fireIm(imLoginPoll('wechat'), 'login_poll')
   }, POLL_INTERVAL)
 }
 
@@ -376,7 +401,7 @@ function stopPolling() {
 function submitVerifyCode() {
   const code = verifyCode.value.trim()
   if (!code) return
-  emit(EVENT.IM_LOGIN_INPUT, { channel: 'wechat', input: code })
+  fireIm(imLoginInput('wechat', code), 'login-input')
   verifyCode.value = ''
   // 输入框保留：验证码错误时服务端会再次 need_verifycode（经 IM_LOGIN_INPUT_REQUIRED 更新提示）
 }
@@ -387,7 +412,7 @@ function cancelScan() {
   qrcodeUrl.value = ''
   qrError.value = ''
   resetVerifyState()
-  emit(EVENT.IM_LOGIN_CANCEL, { channel: 'wechat' })
+  fireIm(imLoginCancel('wechat'), 'login_cancel')
 }
 
 async function saveWechatOwner() {

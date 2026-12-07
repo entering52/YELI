@@ -52,28 +52,8 @@ pub async fn turn_poll(
     state.inner().turn_poll(&session_id).await
 }
 
-/// 1d IM 迁移：IM 渠道用户消息投递（前端 router.ts 分支）。
-///
-/// `delegated` wire 参数已于 2026-11-02 移除：单用户口径下非 owner 消息在前端
-/// router 即被静默丢弃，不存在「非机主委托」形态（原「仅问答禁特权」收窄分支
-/// 随之删除，见 build_request 的 ImMessage 分支注释）。
-#[tauri::command]
-pub async fn push_im_message(
-    app: tauri::AppHandle,
-    state: State<'_, RuntimeState>,
-    session_id: String,
-    user_id: String,
-    content: String,
-) -> Result<(), String> {
-    if content.trim().is_empty() {
-        return Err("IM 消息内容为空".into());
-    }
-    state
-        .inner()
-        .push_im_message(&app, &session_id, &user_id, &content)
-        .await
-        .map(|_| ())
-}
+// IM 渠道用户消息不再有前端投递命令：阶段四起由 Rust `im::router` 经
+// `RuntimeState::push_im_message` 直接投递（原 `push_im_message` Tauri 命令随之移除）。
 
 /// L2 目标提案确认：触发拆解，返回 goal_id（有 Active 目标时自动暂停压栈，不拒绝）。
 #[tauri::command]

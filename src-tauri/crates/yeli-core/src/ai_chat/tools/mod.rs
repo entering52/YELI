@@ -810,8 +810,8 @@ pub fn builtin_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> 
         ToolDefinition { name: "goal_control".into(), description: "控制当前目标的执行状态（恢复/暂停/跳过步骤/取消）。仅当目标处于暂停状态或用户明确指示时调用；步骤执行中不得自行调用".into(),
             input_schema: serde_json::json!({"type":"object","properties":{"action":{"type":"string","enum":["resume","pause","skip_step","cancel"]},"goal_id":{"type":"string"},"step_id":{"type":"string"},"reason":{"type":"string"}},"required":["action","goal_id"]}),
             output_schema: None, danger_level: DangerLevel::Safe },
-        // ── 模型自主折叠上下文窗口（资源仪表驱动）──
-        ToolDefinition { name: "context_fold".into(), description: "主动折叠或重置当前上下文窗口（下一轮采样生效）。看到资源仪表显示上下文占比较高、或一个子任务已彻底收尾且中间工具输出不再需要时调用。传 summary 时将旧历史折叠为你写的交接摘要（保留关键结论、文件路径、待决事项，零额外摘要开销）；不传 summary 时清空旧历史开启干净窗口。原始记录仍可用 memory(exact:true) 检索，文件与任务状态不受影响。注意：频繁折叠会破坏前缀缓存，建议按阶段批量折叠；折叠后继续手头工作，不从头重做".into(),
+        // ── 模型自主折叠上下文窗口（`[meter]` 驱动）──
+        ToolDefinition { name: "context_fold".into(), description: "主动折叠或重置当前上下文窗口（下一轮采样生效）。可结合每回合动态尾部的 [meter] 行（context 为当前上下文占比，last/window 为上轮与本窗口的真实 token 消耗）判断：占比较高、或一个子任务已彻底收尾且中间工具输出不再需要时调用。传 summary 时将旧历史折叠为你写的交接摘要（保留关键结论、文件路径、待决事项，零额外摘要开销）；不传 summary 时清空旧历史开启干净窗口。原始记录仍可用 memory(exact:true) 检索，文件与任务状态不受影响。注意：频繁折叠会破坏前缀缓存，建议按阶段批量折叠；折叠后继续手头工作，不从头重做".into(),
             input_schema: serde_json::json!({"type":"object","properties":{"summary":{"type":"string","description":"可选：保留给下一轮的精炼交接摘要；省略则做无摘要重置"}}}),
             output_schema: None, danger_level: DangerLevel::Safe },
         // ── CUA 桌面任务入口（Phase 1 第二批）──

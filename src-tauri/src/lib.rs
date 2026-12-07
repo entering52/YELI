@@ -223,6 +223,12 @@ async fn ordered_shutdown(app: &AppHandle) {
         a2a_svc.stop().await;
     }
 
+    // IM 网关（阶段四）：停 router + 所有渠道适配器（QQ WebSocket / 微信长轮询后台任务），幂等。
+    // 不再依赖 hub 窗口是否加载；前端 IMLifecycle 不再参与。
+    if let Some(im) = app.try_state::<crate::im::manager::ImManager<tauri::Wry>>() {
+        im.shutdown().await;
+    }
+
     // Shut down orchestrator ACP clients (kill agent child processes + abort monitors)
     // 必须在 exit 前显式调用：Drop 无法异步 kill，否则 opencode acp 子进程泄漏
     if let Some(pm) = app.try_state::<ProcessManager>() {
@@ -332,13 +338,11 @@ pub fn run() {
         .manage(shell::ShellManager::new())
         .manage(ai_chat::DelegationWaiters::new())
         .manage(ai_chat::ToolConfirmationWaiters::new())
-        .manage(ai_chat::ImSendWaiters::new())
         .manage(ai_chat::SessionGrants::new())
         .manage(ai_chat::ToolResultCache::new())
         .manage(crate::config::McpToolCache::new())
         .manage(crate::runtime::mcp_connection::McpConnectionPool::new()) // 持久 MCP 连接池（修 cua 等有状态 server 跨调用会话丢失）
         .manage(crate::sherpa::SherpaState::new())
-        .manage(crate::im::ws::WsManager::default())
         .manage(crate::ai_chat::tools::todo::TodoStore::new())
         // A2A 服务句柄（setup 末尾按 a2a.enabled 自启动）
         .manage(std::sync::Arc::new(crate::a2a::A2aService::new()))
@@ -486,7 +490,6 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
             request_app_exit,
             // CUA 急停热键健康状态（设置面「急停不可用」警示）
@@ -526,11 +529,6 @@ pub fn run() {
             crate::builtin_model::get_builtin_model_path,
             crate::window_manager::window_restore_position,
             crate::window_manager::toggle_mouse_tracking,
-            crate::im::ws::ws_connect,
-            crate::im::ws::ws_send,
-            crate::im::ws::ws_close,
-            // im_send 工具回执通道（hub IMLifecycle → ImSendWaiters）
-            crate::im::im_send_result,
             // A2A 服务（设置页开关 / 端口 / 令牌 / 监听模式 / 每日上限 / 状态查询）
             crate::a2a::a2a_get_config,
             crate::a2a::a2a_set_enabled,
@@ -548,7 +546,6 @@ pub fn run() {
             // SessionLoop 渲染交接 + IM 迁移 + L2 GoalEngine（prewire 接口 stub，行为并行 agent 填充）
             crate::session_loop::commands::claim_turn,
             crate::session_loop::commands::turn_poll,
-            crate::session_loop::commands::push_im_message,
             crate::session_loop::commands::goal_confirm,
             crate::session_loop::commands::goal_confirm_steps,
             crate::session_loop::commands::goal_cancel,
@@ -830,6 +827,29 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
             let _ = tokio::task::spawn_blocking(move || {
                 crate::chat_history::log_growth_sample(&sampler)
             });
+        });
+    }
+
+    // IM 网关自启动（阶段四）：Rust 侧 ImManager 取代前端 IMLifecycle——setup 内创建并 manage，
+    // 后台自启动已启用渠道（不再依赖 hub 窗口是否加载/刷新）；启动失败仅日志，不阻断应用。
+    // 阶段四：设置页经强类型 RPC（rpc/im.rs）控制渠道，结果经 im://* 事件回传。
+    {
+        let handle = app.clone();
+        let mgr = crate::im::manager::ImManager::new(handle.clone());
+        handle.manage(mgr.clone());
+        tauri::async_runtime::spawn(async move {
+            let cancelled = |h: &tauri::AppHandle| {
+                h.state::<startup::StartupState>()
+                    .cancelled
+                    .load(Ordering::SeqCst)
+            };
+            if cancelled(&handle) {
+                return;
+            }
+            mgr.start().await;
+            if cancelled(&handle) {
+                mgr.shutdown().await;
+            }
         });
     }
 

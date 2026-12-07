@@ -51,12 +51,6 @@ fn main() {
             // 窗口管理与鼠标跟踪
             "window_restore_position",
             "toggle_mouse_tracking",
-            // QQ 网关受控 WebSocket
-            "ws_connect",
-            "ws_send",
-            "ws_close",
-            // im_send 工具回执通道（hub IMLifecycle → ImSendWaiters）
-            "im_send_result",
             // Todo 状态查询（agent-space 待办展示；T11 唯一消费者）
             // + todo_edit 用户编辑（2026-08-22 Agent 空间编辑模式）
             "get_todo_state",
@@ -66,11 +60,10 @@ fn main() {
             // show_float 浮窗挂载后拉取暂存载荷（float-overlay 窗口唯一消费；
             // 首建窗口 webview 未就绪时事件丢失的补偿路径）
             "get_pending_float",
-            // SessionLoop 渲染交接 + IM 迁移 + L2 GoalEngine（prewire 接口 stub）
+            // SessionLoop 渲染交接 + L2 GoalEngine（prewire 接口 stub；IM 消息已由 Rust ImRouter 直投，无前端命令）
             // ACL 放行窗：hub / chat-room / agent-space
             "claim_turn",
             "turn_poll",
-            "push_im_message",
             "goal_confirm",
             "goal_confirm_steps",
             "goal_cancel",

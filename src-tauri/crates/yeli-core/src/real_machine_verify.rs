@@ -253,7 +253,7 @@ async fn verify_world_block_behavior_hints() {
     }
 
     // TodoStore：1 条未完成待办（world 块的待办行来源）——必须 manage 进 app
-    // （build_world_block 经 app.try_state::<TodoStore> 读取）
+    // （build_world_core 经 app.try_state::<TodoStore> 读取）
     let store = TodoStore::new();
     handle.manage(store);
     handle
@@ -272,7 +272,7 @@ async fn verify_world_block_behavior_hints() {
         })
         .await;
 
-    let block = crate::session_loop::world_state::build_world_block(&handle, None).await;
+    let block = crate::session_loop::world_state::build_world_core(&handle, None).await;
 
     assert!(block.starts_with("<world>\n"), "world 块格式: {block}");
     assert!(block.contains("与用户关系: 亲密度0.80"), "{block}");
@@ -294,7 +294,7 @@ async fn verify_world_block_behavior_hints() {
         )
         .unwrap();
     }
-    let block2 = crate::session_loop::world_state::build_world_block(&handle, None).await;
+    let block2 = crate::session_loop::world_state::build_world_core(&handle, None).await;
     assert!(block2.contains("亲密度0.20"), "{block2}");
     assert!(block2.contains("共同经历尚少"), "{block2}");
     assert!(block2.contains("亲近感仍沿用人设"), "{block2}");

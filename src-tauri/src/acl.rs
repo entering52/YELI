@@ -117,6 +117,18 @@ fn allowed_windows(cmd: &FrontendCmd) -> &'static [&'static str] {
         // settings + hub —— IM 配置读取
         FrontendCmd::ImGetConfig => &["settings", "hub"],
 
+        // 仅 settings —— IM 渠道控制面（启停/登录/配对确认）。配对码只在本机设置页输入才算“显式放行”，
+        // 所以其它窗口一律不开。
+        FrontendCmd::ImStart { .. }
+        | FrontendCmd::ImStop { .. }
+        | FrontendCmd::ImRestart { .. }
+        | FrontendCmd::ImRequestStatus { .. }
+        | FrontendCmd::ImLogin { .. }
+        | FrontendCmd::ImLoginPoll { .. }
+        | FrontendCmd::ImLoginInput { .. }
+        | FrontendCmd::ImLoginCancel { .. }
+        | FrontendCmd::ImPairingConfirm { .. } => &["settings"],
+
         // 仅 hub —— IM 密钥/motion 别名等 hub 专属配置与结果回收
         FrontendCmd::ImGetChannelSecrets
         | FrontendCmd::MotionAliasSet { .. }

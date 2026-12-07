@@ -78,7 +78,7 @@ pub const LEGACY_MEMORY_DB_FILE: &str = "yeli_memory.db";
 /// 旧库备份前缀（`db_merge` 改名产物: `<文件名>.bak-<ts>`）— 派生自 LEGACY_MEMORY_DB_FILE，须与其一致
 pub const LEGACY_BACKUP_PREFIX: &str = "yeli_memory.db.bak-";
 
-/// A2 / R2.4.4 日志脱敏 — 复刻 `src/core/im/sanitize.ts` 的 token 模式，
+/// A2 / R2.4.4 日志脱敏 — 覆盖历史前端脱敏器（阶段四随 `src/core/im/` 整目录删除）的 token 模式，
 /// 并补齐审计要求的 `sk-...` / `Bearer ...` 密钥形态。
 /// 策略：先脱敏再截断（避免 token 跨 200 字符截断边界泄漏部分明文）；
 /// 替换占位符统一 `***REDACTED***`，在 console-room 展示与日志文件两侧都可识别。

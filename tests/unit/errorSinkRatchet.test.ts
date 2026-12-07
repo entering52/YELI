@@ -257,10 +257,6 @@ const CEILINGS: Record<string, number> = {
   'src/composables/useEmotionExpression.ts': 1,
   'src/composables/useStarMap.ts': 1,
   'src/composables/useTTS.ts': 1,
-  'src/core/im/channels/qq/gateway.ts': 1,
-  'src/core/im/channels/qq/QQChannelAdapter.ts': 1,
-  'src/core/im/channels/wechat/ilinkClient.ts': 1,
-  'src/core/im/channels/wechat/WeChatChannelAdapter.ts': 1,
   'src/core/orchestrator/delegation.ts': 1,
   'src/live2d/expression.ts': 1,
   'src/views/HubView.vue': 2,
@@ -279,7 +275,9 @@ const CEILINGS: Record<string, number> = {
 // ⚠️ 常数名不许改：④⑤按名字从历史版本里取值，改名等于把对照断掉。
 const FACE_FLOOR = 200
 // 2026-12-04 性格/作息/关系三张设置卡随阶段二删除（各含 catch）：CATCH_FACE_FLOOR 93 → 90，等于实测，未低于实测。
-const CATCH_FACE_FLOOR = 90
+// 2026-12-07 阶段四 Commit 3：src/core/im/ 整目录（含 4 个带 catch 的渠道文件）下沉 Rust 后删除：CATCH_FACE_FLOOR 90 → 86，等于实测，未低于实测。
+// 2026-12-07 阶段四 Commit 4：孤儿 src/api/ws.ts（含 catch）与 src/core/http.ts 删除：CATCH_FACE_FLOOR 86 → 85，等于实测，未低于实测。
+const CATCH_FACE_FLOOR = 85
 
 type Baseline = { counts: Map<string, number>, faceFloor: number, catchFloor: number }
 /**

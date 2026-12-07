@@ -1,5 +1,5 @@
 // 私有终态提交 → SessionListeners 路由 → drainer/Pump/TodoStore；公开事件仅展示。
-// 共用同一套 Session 夹具，附带 world 块资源仪表与 context_fold 折叠落盘的会话级测试。
+// 共用同一套 Session 夹具，附带 Per-turn Meter（`[meter]`）与 context_fold 折叠落盘的会话级测试。
 // 不调用 LLM、ConfigManager 或桌面，发布返回即为回填屏障。
 use super::listeners::SessionListeners;
 use super::*;
@@ -599,7 +599,7 @@ async fn aborted_loop_drops_listener_guard() {
 #[tokio::test]
 async fn world_block_only_shows_delegations_bound_to_this_thread() {
     use crate::orchestrator::process_manager::ProcessManager;
-    use crate::session_loop::world_state::build_world_block;
+    use crate::session_loop::world_state::build_world_core;
 
     let app = mock_app();
     let app = app.handle();
@@ -613,7 +613,7 @@ async fn world_block_only_shows_delegations_bound_to_this_thread() {
         .await;
     pm.seed_for_test("unbound", "A", None, "running").await;
 
-    let block = build_world_block(app, Some(&mine.sess)).await;
+    let block = build_world_core(app, Some(&mine.sess)).await;
     assert!(
         block.contains("委托任务「objective of mine」(test): 执行中"),
         "{block}"
@@ -623,7 +623,7 @@ async fn world_block_only_shows_delegations_bound_to_this_thread() {
     assert!(block.contains("不等于产物已验收"), "{block}");
 
     let empty = session(app, "B").await;
-    let block = build_world_block(app, Some(&empty.sess)).await;
+    let block = build_world_core(app, Some(&empty.sess)).await;
     assert!(
         !block.contains("委托任务"),
         "无本线程任务时不出现任务行：{block}"
@@ -631,49 +631,39 @@ async fn world_block_only_shows_delegations_bound_to_this_thread() {
     assert!(!block.contains("不等于产物已验收"), "{block}");
 }
 
-/// 资源仪表：空会话不出；有消耗后作为 `<world>` 末行出现（核心块为空时单独成块）；
-/// 仪表不进 WorldState 落盘口径（`build_world_core` 不含仪表）。
+/// Per-turn Meter：空会话不出；回合记账后出 `[meter]` 行；`[meter]` 不在 `<world>` 核心块里
+/// （不影响 WorldState 落盘 hash）。缓存读缺失等格式边界见 `runtime::meter` / `context` 单测。
 #[tokio::test]
-async fn world_block_meter_only_after_consumption() {
-    use crate::session_loop::world_state::{build_world_block, build_world_core};
+async fn meter_line_only_after_consumption() {
+    use crate::session_loop::world_state::build_world_core;
 
     let app = mock_app();
     let app = app.handle();
     let fresh = session(app, "M").await;
     assert_eq!(
-        build_world_block(app, Some(&fresh.sess)).await,
-        "",
-        "空会话（无消耗）不出仪表"
+        fresh.sess.context().lock().await.render_meter(),
+        None,
+        "空会话（无上下文、无采样）不出 [meter]"
     );
 
-    {
-        let mut ctx = fresh.sess.context().lock().await;
-        ctx.record_usage(42_100, 500);
-        ctx.record_turn_metrics(35_400, 0, 3_200);
-    }
-    assert_eq!(
-        build_world_block(app, Some(&fresh.sess)).await,
-        "<world>\n资源仪表: 上下文 42.1k/200k (21%) · 缓存命中 84% · 上轮 3.2s\n</world>"
-    );
-    assert_eq!(
-        build_world_core(app, Some(&fresh.sess)).await,
-        "",
-        "仪表不进核心块（不影响 WorldState 落盘 hash）"
-    );
-
-    // 供应商没返回缓存读数 → 省略缓存段
     fresh
         .sess
         .context()
         .lock()
         .await
-        .record_turn_metrics(0, 0, 3_200);
-    let block = build_world_block(app, Some(&fresh.sess)).await;
-    assert!(
-        block.contains("资源仪表: 上下文 42.1k/200k (21%) · 上轮 3.2s"),
-        "{block}"
+        .record_turn_sample(42_100, 500, Some(35_400), 0, 3_200);
+    assert_eq!(
+        fresh.sess.context().lock().await.render_meter().as_deref(),
+        Some(
+            "[meter] context: ~42100/200000 (21%) | last: in=42100 (cached 84%) out=500 3200ms \
+             | window: 1 turns, in=42100, out=500"
+        )
     );
-    assert!(!block.contains("缓存命中"), "{block}");
+    assert_eq!(
+        build_world_core(app, Some(&fresh.sess)).await,
+        "",
+        "[meter] 不进 world 核心块（不影响 WorldState 落盘 hash）"
+    );
 }
 
 /// context_fold 折叠的两条落盘路径（经 pre-sampling 消费）。
@@ -702,11 +692,28 @@ async fn context_fold_with_summary_lands_model_summary_without_llm() {
     let app = app.handle();
     let t = session(app, "F1").await;
     seed_history(&t.sess).await;
+    // 折叠前已有采样：窗口计数 > 0
+    t.sess
+        .context()
+        .lock()
+        .await
+        .record_turn_sample(150_000, 800, Some(120_000), 0, 2_000);
+    assert_eq!(t.sess.context().lock().await.meter().turns_in_window, 1);
 
     t.sess
         .request_context_fold(Some("交接：已改 src/export.rs；待决：CSV 编码".into()))
         .await;
     crate::runtime::compact::run_pre_sampling_compact(&t.sess, app).await;
+
+    // 折叠落盘推进窗口 → Meter 窗口计数 + 上轮采样清零，回到「无上轮」格式
+    {
+        let ctx = t.sess.context().lock().await;
+        assert_eq!(ctx.meter().turns_in_window, 0);
+        assert_eq!(ctx.meter().last(), None);
+        let line = ctx.render_meter().unwrap();
+        assert!(line.ends_with("| window_turns: 0"), "{line}");
+        assert!(!line.contains("last:"), "{line}");
+    }
 
     assert_eq!(
         t.sess.take_context_fold_request().await,

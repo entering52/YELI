@@ -9,6 +9,7 @@
 //   rollout.rs    — JSONL 记录器 + zstd 收口压缩（对应 codex rollout crate）
 //   thread_store.rs — ThreadStore trait + LocalThreadStore（rollout 主真相 + SQLite 索引）
 //   context.rs    — ContextManager（内存历史 + token 预算 + auto-compact 触发）
+//   meter.rs      — TurnMeter（Per-turn Meter：上下文占用 + 上轮/本窗口消耗 → dynamic_tail 的 `[meter]` 行）
 //   compact.rs    — 压缩执行（replacement_history + 压缩后 lookup）
 //   turn.rs       — run_turn（单回合循环: 采样→工具→反馈→完成）
 //   turn_context.rs — TurnContext（per-turn provider/auth/workspace/persona 回合快照）
@@ -38,6 +39,7 @@ pub mod cua_goal;
 pub mod history;
 pub mod hooks;
 pub mod mcp_connection;
+pub mod meter;
 pub mod migrate;
 pub mod protocol;
 pub mod rollout;

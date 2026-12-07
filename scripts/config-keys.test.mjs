@@ -234,7 +234,6 @@ const NO_RUST_DEFAULT = [
   { key: 'chat.showToolTrace', why: '聊天轨迹显示纯前端消费（MessageList.vue:73/82 读，Rust 不读）⇒ 无后端默认值可比' },
   { key: 'deskpet.alwaysOnTop', why: '桌宠窗口置顶由前端 `appWindow.setAlwaysOnTop` 消费（useDeskPet.ts:50），Rust 侧 `grep "deskpet.` 零命中 ⇒ 前端自有键' },
   { key: 'deskpet.enabled', why: '同上（useDeskPet.ts:110 读、75/90 写），Rust 无读点' },
-  { key: 'im.plainTextReply', why: '同上，消费者是 router.ts:285（前端出站前剥 markdown）。⚠️ 已登记待裁决：Rust `im_send` 工具这条路不读此键，agent 主动发的消息不受该开关约束（见 §7.35）' },
   { key: 'live2d.enhanced_scheduler', why: 'Rust 零引用；消费点是 Live2DManager.ts:119/124 + EmotionLinkSettings.vue:26 ⇒ 纯前端调度开关' },
   { key: 'perception.proactive.quiet_hours_start', why: 'Rust 侧经 `quiet()` 局部闭包读（snapshot.rs:785），helper 形态不携带默认值；两侧语义已核：UI `?? ""` = 未配置，Rust `None` = 回退夜间节律' },
   { key: 'perception.proactive.quiet_hours_end', why: '同上（snapshot.rs:786）' },

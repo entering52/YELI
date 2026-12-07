@@ -1,4 +1,4 @@
-// usage 探针与回合遥测记账：本采样轮的 Usage 事件 → ContextManager（auto-compact 数据源 + 资源仪表）。
+// usage 探针与回合遥测记账：本采样轮的 Usage 事件 → ContextManager（auto-compact 数据源 + Per-turn Meter）。
 
 use std::sync::Arc;
 
@@ -16,12 +16,13 @@ pub(super) struct UsageProbe {
     captured: Arc<std::sync::Mutex<UsageSnapshot>>,
 }
 
-/// 探针捕获的最终 Usage 帧（最后一次采样的真值；缓存读/写为 0 = 供应商未返回）。
+/// 探针捕获的最终 Usage 帧（最后一次采样的真值）。
+/// `cache_read`: `None` = 供应商没返回缓存读数据；`cache_write` 沿用 0 = 未返回。
 #[derive(Debug, Default, Clone, Copy)]
 struct UsageSnapshot {
     input: u64,
     output: u64,
-    cache_read: u64,
+    cache_read: Option<u64>,
     cache_write: u64,
 }
 
@@ -49,7 +50,7 @@ impl UsageProbe {
                     *g = UsageSnapshot {
                         input: *input_tokens as u64,
                         output: *output_tokens as u64,
-                        cache_read: cache_read_tokens.unwrap_or(0) as u64,
+                        cache_read: cache_read_tokens.map(u64::from),
                         cache_write: cache_write_tokens.unwrap_or(0) as u64,
                     };
                 }
@@ -60,7 +61,7 @@ impl UsageProbe {
 }
 
 /// 回合结束: 读探针捕获的 usage 记入 ContextManager（token 驱动 auto-compact 数据源），
-/// 同时记入资源仪表遥测（缓存读/写 + 回合耗时）。
+/// 同时记入回合遥测（缓存读/写 + 回合耗时）与 Per-turn Meter 采样（`record_turn_sample` 一次到位）。
 pub(super) async fn record_usage<R: tauri::Runtime>(
     sess: &Session,
     probe: &UsageProbe,
@@ -71,8 +72,7 @@ pub(super) async fn record_usage<R: tauri::Runtime>(
     if u.input > 0 || u.output > 0 {
         {
             let mut ctx = sess.context().lock().await;
-            ctx.record_usage(u.input, u.output);
-            ctx.record_turn_metrics(u.cache_read, u.cache_write, elapsed_ms);
+            ctx.record_turn_sample(u.input, u.output, u.cache_read, u.cache_write, elapsed_ms);
         }
         sess.send_event(ThreadEvent::TokenCount {
             thread_id: sess.thread_id.clone(),

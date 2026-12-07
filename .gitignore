@@ -132,3 +132,6 @@ docs/harness2-main.zip
 
 # Claude Code 本机权限设置（每台机器各自不同；*.local 规则匹配不到 .local.json）
 .claude/settings.local.json
+
+# Agent 过程文件（进度记录 / 临时笔记；src-tauri/.claude/ 曾误入库，不再入库）
+src-tauri/.claude/
