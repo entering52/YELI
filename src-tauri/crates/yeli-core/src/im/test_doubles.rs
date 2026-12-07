@@ -97,6 +97,9 @@ pub struct MockHost {
     pub inserted: Mutex<Vec<(String, String)>>,
     pub fail_insert: Mutex<bool>,
     pub pushed: Mutex<Vec<(String, String, String)>>,
+    /// 每次成功 push 返回的 turn_id（与 `pushed` 同序；唯一，供 `fire_turn` 精确对号）
+    pub pushed_turns: Mutex<Vec<String>>,
+    turn_seq: AtomicUsize,
     pub push_error: Mutex<Option<String>>,
     pub emitted: Mutex<Vec<(String, Value)>>,
     pub listen_calls: AtomicUsize,
@@ -116,6 +119,8 @@ impl MockHost {
             inserted: Mutex::new(Vec::new()),
             fail_insert: Mutex::new(false),
             pushed: Mutex::new(Vec::new()),
+            pushed_turns: Mutex::new(Vec::new()),
+            turn_seq: AtomicUsize::new(0),
             push_error: Mutex::new(None),
             emitted: Mutex::new(Vec::new()),
             listen_calls: AtomicUsize::new(0),
@@ -136,8 +141,13 @@ impl MockHost {
 
     /// 模拟 `turn://completed`：投递给**所有仍订阅**的监听器（与 Tauri 事件总线一致）。
     pub fn fire(&self, session_id: &str, reply: &str) {
+        self.fire_turn(session_id, &format!("t-{reply}"), reply);
+    }
+
+    /// 同 `fire`，但指定 `turn_id`（可传 `pushed_turns` 里的真实 id，模拟某条消息自己的回合完成）。
+    pub fn fire_turn(&self, session_id: &str, turn_id: &str, reply: &str) {
         let payload = TurnCompletedPayload {
-            turn_id: format!("t-{reply}"),
+            turn_id: turn_id.into(),
             session_id: session_id.into(),
             reply_text: reply.into(),
             source: "im".into(),
@@ -209,7 +219,9 @@ impl RouterHost for MockHost {
         self.pushed
             .lock()
             .push((session_id.into(), user_id.into(), text.into()));
-        Ok("turn-1".into())
+        let turn_id = format!("turn-{}", self.turn_seq.fetch_add(1, Ordering::SeqCst) + 1);
+        self.pushed_turns.lock().push(turn_id.clone());
+        Ok(turn_id)
     }
     fn listen_turn_completed(&self, handler: TurnCompletedHandler) -> Result<Unlisten, String> {
         self.listen_calls.fetch_add(1, Ordering::SeqCst);

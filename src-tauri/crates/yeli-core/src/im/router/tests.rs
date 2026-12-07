@@ -268,11 +268,126 @@ async fn timeout_advances_to_the_next_queued_message() {
     assert_eq!(f.qq.texts().len(), 1, "只有队首超时");
     assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 1);
 
-    // 第二条成为队首后重新计时，再满 30s 才超时
+    // 第二条成为队首后重新计时，再满 STREAM_TIMEOUT 才超时
     tokio::time::advance(STREAM_TIMEOUT + Duration::from_millis(1)).await;
     settle().await;
     f.router.flush().await;
     assert_eq!(f.qq.texts().len(), 2);
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 0);
+}
+
+/// 短超时夹具：同 `fx()`，但队首超时改为 50ms（配合 `start_paused` 的虚拟时钟）。
+fn fx_short_timeout() -> Fx {
+    let host = MockHost::new();
+    let qq = Arc::new(StubAdapter::new("qq", "QQ"));
+    host.add_adapter(qq.clone());
+    let owners = Arc::new(MemOwners::default());
+    owners.map.lock().insert("qq".into(), "user1".into());
+    let events = Arc::new(RecEvents::default());
+    let pairing = Arc::new(PairingManager::new(owners.clone(), events.clone()));
+    let router = ImRouter::with_timeout(
+        host.clone(),
+        owners.clone(),
+        pairing.clone(),
+        Handle::current(),
+        Duration::from_millis(50),
+    );
+    Fx {
+        router,
+        host,
+        qq,
+        owners,
+        events,
+        pairing,
+    }
+}
+
+const TIMEOUT_NOTICE: &str = "这次思考太久了，我有点累了...";
+
+#[tokio::test(start_paused = true)]
+async fn late_completion_of_a_timed_out_message_does_not_shift_the_fifo() {
+    // 第一条超时被弹出后，其迟到的 completed 不能把第二条弹掉、把回复一发给第二条。
+    let f = fx_short_timeout();
+    tokio::join!(
+        f.router.handle_message(msg("qq", "user1", "msg1")),
+        f.router.handle_message(msg("qq", "user1", "msg2")),
+    );
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 2);
+    let turns = f.host.pushed_turns.lock().clone();
+    assert_eq!(turns.len(), 2);
+
+    // msg1 超时：发出超时提示，msg2 成为队首（重新计时 50ms，尚未到期）
+    tokio::time::advance(Duration::from_millis(51)).await;
+    settle().await;
+    f.router.flush().await;
+    assert_eq!(f.qq.texts(), vec![TIMEOUT_NOTICE]);
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 1);
+
+    // msg1 的迟到 completed（带 msg1 自己的 turn_id）：必须被丢弃，不弹出 msg2
+    f.host.fire_turn("im-owner", &turns[0], "reply1");
+    f.router.flush().await;
+    assert_eq!(f.qq.texts().len(), 1, "迟到的 reply1 不得发送");
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 1, "msg2 仍在队首");
+
+    // msg2 自己的 completed：正常匹配 msg2
+    f.host.fire_turn("im-owner", &turns[1], "reply2");
+    f.router.flush().await;
+    let texts = f.qq.texts();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts[1], "reply2", "msg2 应收到 reply2 而不是 reply1");
+    assert!(!texts.iter().any(|t| t == "reply1"), "{texts:?}");
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 0);
+    assert_eq!(f.host.active_listeners(), 0, "队列清空后退订");
+}
+
+#[tokio::test(start_paused = true)]
+async fn lost_completion_of_a_timed_out_message_does_not_swallow_the_next_reply() {
+    // 超时那条消息的 completed 永远不来（回合被中断 / 被 steer 合并等）：
+    // 下一条消息的真实回复不能被「待跳过」误吞（计数器方案会在这里丢回复）。
+    let f = fx_short_timeout();
+    tokio::join!(
+        f.router.handle_message(msg("qq", "user1", "msg1")),
+        f.router.handle_message(msg("qq", "user1", "msg2")),
+    );
+    let turns = f.host.pushed_turns.lock().clone();
+
+    tokio::time::advance(Duration::from_millis(51)).await;
+    settle().await;
+    f.router.flush().await;
+    assert_eq!(f.qq.texts(), vec![TIMEOUT_NOTICE]);
+
+    // msg1 的 completed 永远不来；msg2 的真实回复必须正常送达
+    f.host.fire_turn("im-owner", &turns[1], "reply2");
+    f.router.flush().await;
+    assert_eq!(f.qq.texts(), vec![TIMEOUT_NOTICE, "reply2"]);
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_completion_after_the_queue_emptied_does_not_hit_a_new_message() {
+    // 单条消息超时 → 队列清空、退订、session 状态删除；之后新消息重建监听，
+    // 旧消息迟到的 completed 仍不能被当成新消息的回复。
+    let f = fx_short_timeout();
+    f.router.handle_message(msg("qq", "user1", "msg1")).await;
+    tokio::time::advance(Duration::from_millis(51)).await;
+    settle().await;
+    f.router.flush().await;
+    assert_eq!(f.qq.texts(), vec![TIMEOUT_NOTICE]);
+    assert_eq!(f.host.active_listeners(), 0);
+
+    f.router.handle_message(msg("qq", "user1", "msg2")).await;
+    let turns = f.host.pushed_turns.lock().clone();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 1);
+
+    f.host.fire_turn("im-owner", &turns[0], "reply1");
+    f.router.flush().await;
+    assert_eq!(f.qq.texts().len(), 1, "迟到的 reply1 不得发给 msg2");
+    assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 1);
+
+    f.host.fire_turn("im-owner", &turns[1], "reply2");
+    f.router.flush().await;
+    assert_eq!(f.qq.texts(), vec![TIMEOUT_NOTICE, "reply2"]);
     assert_eq!(f.router.pending_count(OWNER_SESSION_ID), 0);
 }
 

@@ -110,7 +110,7 @@ export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/ai_chat/tools/skill_tool.rs': 969, // 2026-12-06 技能读 + 管理合并为单一 skill：META + tool_definition + action 分流迁入本模块：917 → 969；2026-11-26 全仓 cargo fmt：922 → 917
   // 2026-11-02 新登记（跨过 800 阈值）：设置页 SFC 内聚，主人配对卡片与 IM 配置强耦合，
   // 拆子组件会扩大改动面 —— 收口阶段不做重构，先入棘轮钉住不再增长。
-  'src/views/settings/ImSettings.vue': 945, // 2026-12-07 阶段四审计 P1：确认配对 / 启停开关改为 await RPC，失败回滚乐观状态并展示错误，配对结果落地抽成 applyPairingResult（RPC 返回值与事件共用）：902 → 945；2026-12-07 阶段四 Commit 3：控制面 emit 改走强类型 RPC（api/im.ts）+ fireIm 留痕辅助：893 → 902；2026-12-07 阶段四 Commit 2：登录提示 promptUrl 改为二维码内容串（Rust 侧无 QR 编码），设置页用 qrcode 库渲染：877 → 893（Commit 3 改走 api/im.ts 后预计回落）
+  'src/views/settings/ImSettings.vue': 951, // 2026-12-07 真机扫码收尾：扫码成功自动开启并持久化 im.wechat.enabled、轮询失败展示 qrError、断线/关停不再清空已登录态：945 → 951；2026-12-07 阶段四审计 P1：确认配对 / 启停开关改为 await RPC，失败回滚乐观状态并展示错误，配对结果落地抽成 applyPairingResult（RPC 返回值与事件共用）：902 → 945；2026-12-07 阶段四 Commit 3：控制面 emit 改走强类型 RPC（api/im.ts）+ fireIm 留痕辅助：893 → 902；2026-12-07 阶段四 Commit 2：登录提示 promptUrl 改为二维码内容串（Rust 侧无 QR 编码），设置页用 qrcode 库渲染：877 → 893（Commit 3 改走 api/im.ts 后预计回落）
   'src-tauri/crates/yeli-core/src/ai_chat/tools/config_tool.rs': 942, // 2026-12-06 读/写配置合并为单一 config：META + tool_definition + execute_config_tool 迁入本模块：891 → 942；2026-12-04 阶段二：去 anima.rhythm 配置项：893 → 891； // 2026-11-26 全仓 cargo fmt：871 → 893
   'src-tauri/crates/yeli-core/src/plugins/manager.rs': 861,
   'src-tauri/crates/yeli-core/src/runtime/mcp_connection.rs': 372, // 2026-11-26 全仓 cargo fmt：307 → 372

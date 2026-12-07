@@ -23,7 +23,7 @@
 //! 所有外部依赖（适配器查找、配置、落库、投递、事件、时钟）收在 [`RouterHost`] 一个 trait
 //! 后面；生产实现见 `host.rs`（`TauriRouterHost`），本文件的单测用内存替身。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,10 +46,13 @@ use crate::events::{TurnCompletedPayload, EVENT_IM_MESSAGE};
 /// 换通道不换人：会话、上下文、历史跨通道共享。
 pub const OWNER_SESSION_ID: &str = "im-owner";
 
-/// 队首消息的回合超时兜底。
-pub const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+/// 队首消息的回合超时兜底（对齐全局工具 / LLM 回合超时，慢回合不应被 30s 误判超时）。
+pub const STREAM_TIMEOUT: Duration = Duration::from_secs(120);
 /// 每用户每分钟默认上限。
 pub const DEFAULT_RATE_LIMIT_PER_MINUTE: usize = 10;
+/// 「已超时回合」登记簿上限：超出后淘汰最旧的。turn_id 是 UUID，不会与其它回合撞车，
+/// 登记满后的唯一代价是极老的迟到 completed 不再被识别（退回到队首弹出）。
+const STALE_TURNS_CAP: usize = 256;
 const RATE_WINDOW_MS: i64 = 60_000;
 /// 限流表超过该规模时顺手清扫已全部过期的键。
 const RATE_PRUNE_THRESHOLD: usize = 64;
@@ -109,6 +112,8 @@ struct QueueItem {
     msg: InboundImMessage,
     adapter: Arc<dyn ImChannelAdapter>,
     timer: Option<JoinHandle<()>>,
+    /// `push_im_message` 返回的回合 id（push 返回前为 `None`）：超时弹出时据此登记「已超时回合」。
+    turn_id: Option<String>,
 }
 
 impl QueueItem {
@@ -125,6 +130,35 @@ struct SessionState {
     /// 监听器世代：旧监听器（尚未被消费者退订）的回调凭此识别并忽略，防双弹出
     generation: u64,
     unlisten: Option<Unlisten>,
+}
+
+/// 已超时被弹出、但回合可能仍在跑的消息登记簿。其迟到的 `turn://completed` 按 **turn_id 精确识别并丢弃**，
+/// 否则会错弹出后面的消息、把前一条的回复发给后一条（FIFO 错位）。
+///
+/// 相比「待跳过计数器」：登记的是身份而不是次数，所以 completed 永远不来时只留下一条无害的旧 id，
+/// 不会误吞下一条真实回复；且登记簿挂在 router 上、不随 session 状态删除而丢失，队列清空后再来新消息也认得。
+#[derive(Default)]
+struct StaleTurns {
+    /// 已知 turn_id 的超时回合（有界，最旧的先淘汰）
+    ids: VecDeque<String>,
+    /// 超时时 push 尚未返回、turn_id 未知的队列项 id：push 返回后补登
+    in_flight: HashSet<u64>,
+}
+
+impl StaleTurns {
+    fn mark(&mut self, turn_id: String) {
+        if self.ids.contains(&turn_id) {
+            return;
+        }
+        if self.ids.len() >= STALE_TURNS_CAP {
+            self.ids.pop_front();
+        }
+        self.ids.push_back(turn_id);
+    }
+
+    fn contains(&self, turn_id: &str) -> bool {
+        self.ids.iter().any(|t| t == turn_id)
+    }
 }
 
 /// 串行发送队列的任务。
@@ -153,6 +187,8 @@ pub struct ImRouter {
     timeout: Duration,
     rate: Mutex<HashMap<String, Vec<i64>>>,
     sessions: Mutex<HashMap<String, SessionState>>,
+    /// 锁序：先 `sessions` 后 `stale`，不可反向。
+    stale: Mutex<StaleTurns>,
     next_id: AtomicU64,
     deliver_tx: mpsc::UnboundedSender<Delivery>,
     weak: Weak<ImRouter>,
@@ -185,6 +221,7 @@ impl ImRouter {
             timeout,
             rate: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
+            stale: Mutex::new(StaleTurns::default()),
             next_id: AtomicU64::new(1),
             deliver_tx,
             weak: weak.clone(),
@@ -313,6 +350,7 @@ impl ImRouter {
             msg,
             adapter,
             timer: None,
+            turn_id: None,
         };
         if let Err(e) = self.enqueue_with_listener(session_id, item) {
             tracing::error!("订阅 turn://completed 失败: {e}");
@@ -321,19 +359,40 @@ impl ImRouter {
             return;
         }
 
-        if let Err(e) = self.host.push_im_message(session_id, &user_id, &text).await {
-            // push 异常：该消息未进入 SessionLoop，从本地队列移除（不等待回复）
-            self.dequeue_item(session_id, item_id);
-            tracing::error!("SessionLoop IM 投递失败: {e}");
-            let feedback = if e.contains("API_KEY_INVALID") {
-                MSG_API_KEY_INVALID
-            } else if e.contains("RATE_LIMIT_REACHED") {
-                MSG_RATE_LIMIT_REACHED
-            } else {
-                MSG_NETWORK
-            };
-            self.send_reply(&reply_adapter, &reply_msg, feedback.to_string())
-                .await;
+        match self.host.push_im_message(session_id, &user_id, &text).await {
+            Ok(turn_id) => self.bind_turn_id(session_id, item_id, turn_id),
+            Err(e) => {
+                // push 异常：该消息未进入 SessionLoop，从本地队列移除（不等待回复）
+                self.stale.lock().in_flight.remove(&item_id);
+                self.dequeue_item(session_id, item_id);
+                tracing::error!("SessionLoop IM 投递失败: {e}");
+                let feedback = if e.contains("API_KEY_INVALID") {
+                    MSG_API_KEY_INVALID
+                } else if e.contains("RATE_LIMIT_REACHED") {
+                    MSG_RATE_LIMIT_REACHED
+                } else {
+                    MSG_NETWORK
+                };
+                self.send_reply(&reply_adapter, &reply_msg, feedback.to_string())
+                    .await;
+            }
+        }
+    }
+
+    /// push 返回后把回合 id 绑到队列项上（超时弹出时据此登记「已超时回合」）。
+    /// 若该项已不在队列里：是「push 返回前就超时被弹出」的补登；否则（已被正常回复弹出）无需任何登记。
+    fn bind_turn_id(&self, session_id: &str, item_id: u64, turn_id: String) {
+        let mut sessions = self.sessions.lock();
+        if let Some(item) = sessions
+            .get_mut(session_id)
+            .and_then(|st| st.queue.iter_mut().find(|i| i.id == item_id))
+        {
+            item.turn_id = Some(turn_id);
+            return;
+        }
+        let mut stale = self.stale.lock();
+        if stale.in_flight.remove(&item_id) {
+            stale.mark(turn_id);
         }
     }
 
@@ -407,6 +466,11 @@ impl ImRouter {
             if st.generation != generation {
                 return; // 已被取代的旧监听器
             }
+            if self.stale.lock().contains(&p.turn_id) {
+                // 已超时消息的迟到 completed：按 turn_id 识别并丢弃，不弹出后面的消息，
+                // 也不发送 / 退订。不从登记簿里删：多个监听器同时收到同一事件时都应丢弃。
+                return;
+            }
             let Some(mut item) = st.queue.pop_front() else {
                 // 无待回复消息（杂散/乱序 completed）→ 忽略，防双发
                 return;
@@ -468,6 +532,15 @@ impl ImRouter {
             };
             // 计时器任务就是当前任务：不 abort 自己，只摘掉句柄
             item.timer = None;
+            // 该消息的回合可能仍在跑：登记其 turn_id，迟到的 completed 不能算到后面（或队列清空后新来）的消息头上。
+            // 无论队列是否为空都要登记：队列清空后会退订、删除 session 状态，之后新消息会重建监听。
+            match item.turn_id.take() {
+                Some(turn_id) => self.stale.lock().mark(turn_id),
+                None => {
+                    // push 尚未返回，turn_id 未知：等 push 返回时补登
+                    self.stale.lock().in_flight.insert(item.id);
+                }
+            }
             let mut unlisten = None;
             if st.queue.is_empty() {
                 unlisten = sessions.remove(session_id).and_then(|s| s.unlisten);

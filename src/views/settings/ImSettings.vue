@@ -138,7 +138,6 @@ onMounted(async () => {
       if (e.payload.channel === 'qq') qqStatus.value = e.payload.status
       if (e.payload.channel === 'wechat') {
         wechatStatus.value = e.payload.status
-        if (e.payload.status === 'disconnected') wechatLoggedIn.value = false
       }
     })
   )
@@ -170,11 +169,20 @@ onMounted(async () => {
         wechatLoggedIn.value = true
         qrError.value = ''
         resetVerifyState()
+        // 扫码成功后 Rust 侧 poll_login 会自动 restart('wechat') 连上微信：开关与持久化配置同步置 true，
+        // 否则界面开关仍为关、重启应用后微信不会自启动。
+        if (!wechatEnabled.value) {
+          wechatEnabled.value = true
+          await useRustConfig()
+            .set('im.wechat.enabled', true)
+            .catch((err) => console.warn('[im] 自动开启微信开关持久化失败:', getErrorMessage(err)))
+        }
         const cfg = await useRustConfig().getImConfig()
         wechatLoginTime.value = cfg.wechat.loginTime || Date.now()
         startSessionTicker()
       } else if (e.payload.error) {
         stopPolling()
+        qrError.value = e.payload.error
         console.error('[im] wechat poll failed:', e.payload.error)
       }
     })
@@ -326,20 +334,18 @@ async function toggleWechat() {
   }
   // 同 toggleQQ：RPC 失败回滚乐观状态，不卡在「连接中」
   const prevStatus = wechatStatus.value
-  const prevLoggedIn = wechatLoggedIn.value
   try {
     if (enabled) {
       wechatStatus.value = 'connecting'
       await imRestart('wechat')
     } else {
+      // 关停不清除已登录态：凭证仍在配置里，界面与后端凭证保持一致
       wechatStatus.value = 'disconnected'
-      wechatLoggedIn.value = false
       await imStop('wechat')
     }
   } catch (e) {
     console.error(`[im-settings] ${enabled ? 'restart' : 'stop'} 调用失败:`, getErrorMessage(e))
     wechatStatus.value = prevStatus
-    wechatLoggedIn.value = prevLoggedIn
     qrError.value = `${enabled ? '启动' : '停止'}微信渠道失败：${getErrorMessage(e)}`
   }
 }
