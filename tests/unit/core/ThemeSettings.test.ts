@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { mockOpen } from '../../mocks/tauri-dialog'
+import { mockConvertFileSrc } from '../../mocks/tauri-core'
 import ThemeSettings from '../../../src/views/settings/ThemeSettings.vue'
 
 const config = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }))
@@ -83,6 +84,61 @@ describe('ThemeSettings', () => {
     expect(fsMocks.copyToAppData).toHaveBeenCalledWith('C:/pics/wall.png', expect.stringMatching(/^hub_bg\.\d+\.png$/))
     expect(config.set).toHaveBeenCalledWith('hub.background', expect.objectContaining({ imagePath: 'C:/bg/hub_bg.1789130702813.png' }))
     expect(log).toHaveBeenCalledWith('删除旧背景文件失败:', expect.anything())
+    wrapper.unmount()
+  })
+
+  // ── 已选背景图的预览整合进「背景图片」卡片（2026-12-07）──
+  const BG = 'C:\\Users\\me\\AppData\\backgrounds\\hub_bg.1789130702812.png'
+  const bgCard = (w: Awaited<ReturnType<typeof mountWithBg>>) =>
+    w.findAll('.bg-setting-card').find(c => c.find('.bg-setting-label').text() === '背景图片')!
+
+  it('已选背景图：缩略图 + 文件名在「背景图片」卡片内，不再有独立的纯文字框', async () => {
+    mockConvertFileSrc.mockImplementation((p: string) => `asset://localhost/${encodeURIComponent(p)}`)
+    const wrapper = await mountWithBg(BG)
+    expect(wrapper.find('.image-preview').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('已选择背景图片 — 点击更换')
+    const preview = bgCard(wrapper).find('.bg-image-preview')
+    expect(preview.exists()).toBe(true)
+    // 缩略图 URL 与主界面 HubView 同一个 convertFileSrc(imagePath)
+    expect(preview.find('img').attributes('src')).toBe(`asset://localhost/${encodeURIComponent(BG)}`)
+    expect(preview.find('.bg-image-name').text()).toBe('hub_bg.1789130702812.png')
+    expect(preview.attributes('title')).toContain(BG)
+    wrapper.unmount()
+  })
+
+  it('没有背景图时不渲染预览', async () => {
+    const wrapper = await mountWithBg('')
+    expect(wrapper.find('.bg-image-preview').exists()).toBe(false)
+    expect(wrapper.find('.image-preview').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('点击缩略图 = 更换图片（弹出文件选择）', async () => {
+    mockConvertFileSrc.mockImplementation((p: string) => `asset://localhost/${p}`)
+    const wrapper = await mountWithBg(BG)
+    await bgCard(wrapper).find('.bg-image-preview').trigger('click')
+    await flushPromises()
+    expect(mockOpen).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('缩略图加载失败 → 隐藏破图，仍保留文件名与更换入口', async () => {
+    mockConvertFileSrc.mockImplementation((p: string) => `asset://localhost/${p}`)
+    const wrapper = await mountWithBg(BG)
+    await bgCard(wrapper).find('img').trigger('error')
+    expect(bgCard(wrapper).find('img').exists()).toBe(false)
+    expect(bgCard(wrapper).find('.bg-image-name').text()).toBe('hub_bg.1789130702812.png')
+    wrapper.unmount()
+  })
+
+  it('模糊/透明度滑块的填充进度跟随当前值（--range-pct）', async () => {
+    const wrapper = await mountWithBg('')
+    await flushPromises()
+    const sliders = wrapper.findAll('input[type="range"]')
+    expect(sliders).toHaveLength(2)
+    // bgBlur 0 / 0..30 → 0%；bgOpacity 0.15 / 0.05..1 → (0.15-0.05)/0.95 ≈ 10.5%
+    expect((sliders[0].element as HTMLInputElement).style.getPropertyValue('--range-pct')).toBe('0%')
+    expect(parseFloat((sliders[1].element as HTMLInputElement).style.getPropertyValue('--range-pct'))).toBeCloseTo(10.526, 1)
     wrapper.unmount()
   })
 })

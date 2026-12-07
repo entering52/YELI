@@ -16,6 +16,9 @@ import { listen } from '@tauri-apps/api/event'
 import { createUnlistenRegistry } from '@/composables/useTauriEvents'
 import { EVENT } from '@/types/events'
 import WindowControls from '@/components/WindowControls.vue'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
+// 滑块（range）的统一外观：全部滑块都在设置窗里，随设置窗 chunk 加载
+import '@/styles/settings-controls.css'
 import { getErrorMessage } from '@/core/errors'
 // 子组件
 import PersonaSettings from './settings/PersonaSettings.vue'
@@ -574,8 +577,7 @@ onUnmounted(() => {
       <div class="settings-page-inner">
         <!-- 常规 -->
         <div v-if="activeSettingsTab === 'general'" class="settings-page general-page">
-          <div class="page-title">常规设置</div>
-          <p class="page-desc">配置桌宠基础功能与系统行为。</p>
+          <SettingsPageHeader title="常规设置" desc="配置桌宠基础功能与系统行为。" />
 
           <!-- Agent 工具（tools.confirmWrites 开关，写类 fire-and-forget R5.4.3；
                tools.enabled 已移除：日常/工作模式切换即工具权限的唯一开关） -->
@@ -670,7 +672,7 @@ onUnmounted(() => {
             <div class="setting-row">
               <div class="setting-text">
                 <span class="setting-label">感知前台应用</span>
-                <div class="setting-desc">默认开启：只读你在用的应用名，**不读窗口标题**；选「应用名+标题」时标题也经隐私黑名单打码；隐私名单内只显示进程名。</div>
+                <div class="setting-desc">默认开启：只读你在用的应用名，<strong>不读窗口标题</strong>；选「应用名+标题」时标题也经隐私黑名单打码；隐私名单内只显示进程名。</div>
               </div>
               <label class="switch">
                 <input type="checkbox" :disabled="!perceptionGate.foreground" :checked="perceptionFgEnabled" @change="onPerceptionFgChange" />
@@ -838,29 +840,24 @@ onUnmounted(() => {
 
         <!-- Skill 管理（2026-08-19 自聊天室 SkillPanel 迁入） -->
         <div v-if="activeSettingsTab === 'skills'" class="settings-page">
-          <div class="page-title">Skill 管理</div>
-          <p class="page-desc">编写夜璃的「行为说明书」——开启的 Skill 作为规则注入她的潜意识。</p>
+          <SettingsPageHeader title="Skill 管理" desc="编写夜璃的「行为说明书」——开启的 Skill 作为规则注入她的潜意识。" />
           <SkillSettings />
         </div>
 
         <!-- MCP 节点（2026-08-19 自聊天室 McpPanel 迁入） -->
         <div v-if="activeSettingsTab === 'mcp'" class="settings-page">
-          <div class="page-title">MCP 节点</div>
-          <p class="page-desc">管理本地 MCP 技能节点——为夜璃接入文件系统、浏览器等外部工具进程。</p>
+          <SettingsPageHeader title="MCP 节点" desc="管理本地 MCP 技能节点——为夜璃接入文件系统、浏览器等外部工具进程。" />
           <McpSettings />
         </div>
 
-        <!-- 插件管理（2026-08-18：安装/审批/启停/卸载） -->
+        <!-- 插件管理（2026-08-18：安装/审批/启停/卸载）——页头由 PluginManagerView 自己渲染 -->
         <div v-if="activeSettingsTab === 'plugins'" class="settings-page">
-          <div class="page-title">插件管理</div>
-          <p class="page-desc">为夜璃扩展外部工具、技能与 hook——安装后逐项审批权限，AI 即可调用。</p>
           <PluginManagerView />
         </div>
 
         <!-- 记忆管理 -->
         <div v-if="activeSettingsTab === 'memory'" class="settings-page">
-          <div class="page-title">记忆管理</div>
-          <p class="page-desc">管理夜璃的 Anima 记忆系统——查看、搜索与反思。</p>
+          <SettingsPageHeader title="记忆管理" desc="管理夜璃的 Anima 记忆系统——查看、搜索与反思。" />
 
           <!-- ── 分区1：心境状态 ── -->
           <section class="memory-section">
@@ -1102,7 +1099,10 @@ onUnmounted(() => {
   font-size: 12px;          /* T2 */
   font-weight: 400;
   color: var(--text-tertiary);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  /* 仅背景/文字颜色平滑过渡（原 “all 0.25s” 会把布局类属性也卷进去） */
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth);
   letter-spacing: -0.01em;
 }
 
@@ -1116,9 +1116,10 @@ onUnmounted(() => {
   color: var(--interactive-primary);
   font-weight: 500;
   /* 指示条即选项卡右边界：选项卡宽 = 侧栏宽，故 2px 边框天然贴齐侧栏右边缘。
+     2026-12-07：指示条改取品牌微光强调色（原为中性主色），文字仍保持中性主色以维持对比度。
      ⚠️ 不要再加 margin-right 负值外扩：那会让行宽超出滚动端口（哪怕 0.5px），
      导航里就会冒出横向滚动条。 */
-  border-right: 2px solid var(--interactive-primary);
+  border-right: 2px solid var(--yeli-accent);
 }
 
 .sb-icon {
@@ -1131,7 +1132,7 @@ onUnmounted(() => {
 }
 
 .sidebar-item.active .sb-icon {
-  color: var(--interactive-primary);
+  color: var(--yeli-text-accent);
 }
 
 .sb-icon :deep(svg) {
@@ -1152,23 +1153,19 @@ onUnmounted(() => {
   max-width: 720px;
 }
 
-/* 页面标题 — T1 + Semibold，替代 h2 */
-.page-title {
-  margin: 0 0 4px;
-  font-size: 13px;          /* T1 */
-  font-weight: 600;
-  color: var(--text-primary);
-  letter-spacing: -0.01em;
+/* Tab 切换的渐入微位移（opacity 0→1 + translateY 4px→0，150ms ease-out）。
+   为什么直接挂在「页面根」上、而不是给内容区加 :key 或 <Transition>：
+   · v-show 页面（模型/人格/外观/AI/媒体/语音/IM/A2A/情绪）从 display:none 切回显示时 CSS 动画会自动重新开始；
+     v-if 页面（常规/Skill/MCP/插件/记忆/关于）每次重建也会播。不需要任何 JS，跟手。
+   · 给内容区加 :key 会销毁重建全部 v-show 子组件（丢未保存的编辑态、重跑加载），不可取。
+   无滚动条闪烁：transform 会计入滚动溢出，但 translateY(4px) 小于 .settings-content 底部的 24px 内边距，
+   页面底边超不出滚动区域，所以不会让原本没有滚动条的页面瞬间冒出一条。
+   ⚠️ 不要改成 fill-mode: both/forwards —— 见 yeli-tokens.css 里 @keyframes yeli-fade-rise 的说明。 */
+.settings-page-inner > * {
+  animation: yeli-fade-rise var(--duration-fast) var(--ease-out);
 }
 
-.page-desc {
-  margin: 0 0 20px;
-  font-size: 11px;          /* T3 */
-  font-weight: 400;
-  /* 与下方「共享对比度层」（`.settings-container .page-desc`）同值：那条按层叠顺序恒压过
-     本条（同为 0,2,0 但它在后），写 tertiary 只会让人以为这里是三级灰。别改回去。 */
-  color: var(--text-secondary);
-}
+/* 页面标题/副标题已统一由 components/SettingsPageHeader.vue 渲染（2026-12-07），不再保留旧的 .page-title / .page-desc。 */
 
 /* ═══════════════════════════════════════════════════════════════════
    常规设置 — Section 布局
@@ -1230,8 +1227,6 @@ onUnmounted(() => {
    以留白与行内 padding 取代 hairline 分隔线，形成稳定扫描节奏。
    仅作用于常规页，其他页面沿用 Section 布局基线。
    ═══════════════════════════════════════════════════════════════════ */
-.general-page .page-desc { margin-bottom: 0; }
-
 .general-page .settings-section {
   margin-top: 26px;
   margin-bottom: 0;
@@ -1311,12 +1306,18 @@ onUnmounted(() => {
   color: var(--text-secondary);
   border: none;
   cursor: pointer;
-  transition: background 0.15s cubic-bezier(0.4, 0, 0.2, 1), color 0.15s;
+  /* hover 用背景/文字颜色平滑过渡；按压缩收（transform）用 instant 档，跟手。按压规则见下方非 scoped 块的
+     `.settings-container button:…:active`。 */
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 .seg-btn + .seg-btn { border-left: 0.5px solid var(--border-subtle); }
 .seg-btn.active {
   background: var(--interactive-primary);
-  color: var(--text-on-accent);
+  /* 落在中性主色底上：用 --clr-on-primary，不是 --text-on-accent（后者现在是品牌强调色上的深靛墨色） */
+  color: var(--clr-on-primary);
   font-weight: 500;
 }
 .seg-btn:not(.active):hover { background: var(--btn-glass-hover); }
@@ -1561,26 +1562,22 @@ select.setting-input {
 .settings-container .settings-sidebar { overflow: hidden; }
 .settings-container .settings-content { min-width: 0; }
 .settings-container .sidebar-item:not(.active),
-.settings-container .page-desc,
 .settings-container .setting-desc { color: var(--text-secondary); }
-.settings-container .primary-btn:not(.outline):not(.danger) { background: var(--interactive-primary); color: var(--text-on-accent); border-color: transparent; }
+/* 落在中性主色底上的文字用 --clr-on-primary；--text-on-accent 专指「品牌强调色底」（2026-12-07 起两者不再同值） */
+.settings-container .primary-btn:not(.outline):not(.danger) { background: var(--interactive-primary); color: var(--clr-on-primary); border-color: transparent; }
 .settings-container :is(button, input, select, textarea, [role=button]):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+/* 按压微反馈（统一基线）：设置窗里所有可点的按钮——主要/次级/药丸/分段控件选项/开关——按下时轻量缩收。
+   · 只用 transform；比例取 --press-scale（0.975，prefers-reduced-motion 下归 1）。
+   · 禁用态取消缩放：:not(:disabled)，异步进行中的 [aria-busy=true] 一并排除。
+   · 整行展开类按钮（[aria-expanded]）和侧栏导航项不缩放：大面积一缩收像整行在抖。
+   · 特意写成「无类名主段」（button）：不与任何组件私有类的 scoped 规则形成同特异度的次序赌博面。
+   transition（100ms ease-out）由各按钮类自己的 transition 声明带上（见下方 .primary-btn / .test-btn / …）。 */
+.settings-container button:not(:disabled, [aria-busy='true'], [aria-expanded], .sidebar-item):active {
+  transform: scale(var(--press-scale));
+}
 .settings-container .card-actions { flex-wrap: wrap; }
 /* ── 页面通用 ── */
-.page-header-flex {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-  gap: 16px;
-}
-
-.header-with-back {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
+/* 页头布局（原 .page-header-flex / .header-with-back）已由 components/SettingsPageHeader.vue 统一接管，不再保留。 */
 .back-btn {
   background: transparent;
   border: 0.5px solid var(--border-default);
@@ -1590,7 +1587,11 @@ select.setting-input {
   cursor: pointer;
   font-size: 11px;          /* T3 */
   font-family: inherit;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 
 .back-btn:hover {
@@ -1723,10 +1724,7 @@ select.setting-input {
   flex: 1;
 }
 
-.theme-slider {
-  width: 100%;
-  accent-color: var(--interactive-primary);
-}
+/* 滑块（range）的统一外观已拆到 src/styles/settings-controls.css（只有设置窗加载）。 */
 
 .range-marks {
   display: flex;
@@ -1749,8 +1747,15 @@ select.setting-input {
   font-weight: 500;
   font-family: inherit;
   background: var(--interactive-primary);
-  color: var(--text-on-accent);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  color: var(--clr-on-primary);
+  /* hover：背景/边框/文字颜色平滑过渡；按压缩收用 instant 档。按压规则见文件顶部的
+     `.settings-container button:…:active`（禁用态不缩放）。 */
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    filter var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 
 .primary-btn.outline {
@@ -1780,10 +1785,6 @@ select.setting-input {
   background: var(--clr-error-container);
 }
 
-.primary-btn:active {
-  transform: scale(0.97);
-}
-
 .test-section {
   margin-top: 16px;
   display: flex;
@@ -1800,7 +1801,11 @@ select.setting-input {
   cursor: pointer;
   font-size: 12px;          /* T2 */
   font-family: inherit;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 
 .test-btn:hover {
@@ -1895,7 +1900,11 @@ select.setting-input {
   cursor: pointer;
   font-size: 11px;          /* T3 */
   font-family: inherit;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
   line-height: 1.2;
 }
 
@@ -2148,7 +2157,11 @@ select.setting-input {
   cursor: pointer;
   font-size: 12px;          /* T2 */
   font-family: inherit;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 
 .add-engine-btn:hover {
@@ -2183,9 +2196,27 @@ select.setting-input {
   bottom: 0;
   background: var(--border-strong);
   border-radius: var(--radius-2xl);
-  transition: 0.3s;
+  transition: background-color var(--duration-fast) var(--ease-smooth);
 }
 
+/* 开启态的轻微微光（--yeli-accent-glow）：用伪元素静态画好外扩光晕，只对 opacity 做过渡——
+   不直接过渡 box-shadow（非合成属性，会每帧重绘）。外扩光晕只在边框盒外绘制，不压到圆点上。 */
+.switch .slider::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 8px 1px var(--yeli-accent-glow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-smooth);
+}
+
+/* 2026-12-07：圆点的垂直居中改用固定 top: 4px（= (轨道 24 − 圆点 16) / 2），位移只剩 translateX；
+   切换用 --duration-fast + --ease-spring。下面的几何说明仍然成立。 */
 /* 圆点 16px；关态左留白 5px、开态右留白 4px（刻意不等），行程 = 44 − 5 − 16 − 4 = 19px。
    为什么关态多 1px：关态是「白圆点在深轨道上」，亮色圆点视觉上会膨胀、留白看着比实际小；
    开态是「深圆点在浅轨道上」，圆点显小，4px 已经足够。这 1px 差用来抵消视觉膨胀。
@@ -2197,22 +2228,26 @@ select.setting-input {
   height: 16px;
   width: 16px;
   left: 5px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 4px;
+  transform: translateX(0);
   background: var(--toggle-knob-bg);
   border-radius: var(--radius-full);
-  transition: 0.3s;
+  transition:
+    transform var(--duration-fast) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-smooth);
 }
 
 .switch input:checked + .slider {
-  background: var(--interactive-primary);
+  background: var(--yeli-accent);
+}
+.switch input:checked + .slider::after {
+  opacity: 1;
 }
 
-/* 开态圆点转「强调色上的文字色」：暗色主题里 --interactive-primary 是 #ededed、
-   圆点是 #ffffff，亮度只差 2%，不改这一条「开」态就是一块看不出圆点的白胶囊。
-   亮色主题下该值为 #ffffff，与圆点原色一致，等于无变化。 */
+/* 开态圆点转「强调色上的文字色」：圆点原色 #ffffff 落在暗色主题的淡紫蓝轨道上只有约 2.7:1，
+   改成 --text-on-accent（深靛墨，6.97:1）后「开」态圆点清晰可辨；亮色主题下该值为 #ffffff，与圆点原色一致。 */
 .switch input:checked + .slider::before {
-  transform: translate(19px, -50%);
+  transform: translateX(19px);
   background: var(--text-on-accent);
 }
 
@@ -2229,7 +2264,7 @@ select.setting-input {
 
 /* ── 统一滑动开关 · 按钮/div 结构（与上面 .switch 同一套外观）──
    「常规设置」页的 .switch 是设置窗口的开关基准样式：轨道 44×24、圆点 18、
-   关态留边 3px、开态位移 20px、轨道关 --border-strong / 开 --interactive-primary、圆点 --toggle-knob-bg。
+   关态留边 3px、开态位移 20px、轨道关 --border-strong / 开 --yeli-accent、圆点 --toggle-knob-bg。
    Im / Mcp / Skill / A2a 的开关是 button[role=switch]（靠 .on 类而非 :checked 判定状态），
    情感链接是 div，结构不同但外观必须一致，故几何与配色在这里统一定义一次。
    ⚠️ 各组件的私有用例只保留布局与焦点环，不得再写 width/height/left/background 等外观属性。 */
@@ -2244,10 +2279,28 @@ select.setting-input {
   border-radius: var(--radius-2xl);
   background: var(--border-strong);
   cursor: pointer;
-  transition: background 0.3s;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+.toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 8px 1px var(--yeli-accent-glow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-smooth);
 }
 .toggle-track.on {
-  background: var(--interactive-primary);
+  background: var(--yeli-accent);
+}
+.toggle-track.on::after {
+  opacity: 1;
 }
 .toggle-track:disabled {
   opacity: 0.6;
@@ -2255,17 +2308,19 @@ select.setting-input {
 }
 .toggle-knob {
   position: absolute;
-  top: 50%;
+  top: 4px;
   left: 5px;
   width: 16px;
   height: 16px;
   border-radius: var(--radius-full);
   background: var(--toggle-knob-bg);
-  transform: translateY(-50%);
-  transition: transform 0.3s;
+  transform: translateX(0);
+  transition:
+    transform var(--duration-fast) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-smooth);
 }
 .toggle-track.on .toggle-knob {
-  transform: translate(19px, -50%); /* 同 .switch：5 + 19 + 16 + 4 = 44 */
+  transform: translateX(19px); /* 同 .switch：5 + 19 + 16 + 4 = 44 */
   background: var(--text-on-accent); /* 同 .switch：暗色主题下保证开态圆点可辨 */
 }
 

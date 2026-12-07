@@ -276,7 +276,7 @@ onBeforeUnmount(() => {
 .lb-meta { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .lb-download {
   padding: 2px 10px; border-radius: var(--radius-full);
-  color: var(--text-on-accent, var(--text-primary)); background: var(--interactive-primary);
+  color: var(--clr-on-primary); background: var(--interactive-primary);
   text-decoration: none; font-size: 11px;
 }
 @media (prefers-reduced-motion: reduce) {

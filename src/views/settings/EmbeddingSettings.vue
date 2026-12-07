@@ -237,8 +237,12 @@ select.setting-input {
   font-weight: 500;
   font-family: inherit;
   background: var(--interactive-primary);
-  color: var(--text-on-accent);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  color: var(--clr-on-primary);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 .embed-btn.outline {
   background: transparent;
@@ -251,9 +255,6 @@ select.setting-input {
 .embed-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-.embed-btn:active {
-  transform: scale(0.97);
 }
 :is(button, input, select):focus-visible {
   outline: 2px solid var(--border-focus);

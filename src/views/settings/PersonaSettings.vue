@@ -5,6 +5,9 @@ import { isConfigDegradedError } from '@/api/rpc'
 // 打包内置默认人设（单一真相源：本页初值 + useChatConfig 首次启动 seed 同源）
 import { DEFAULT_PERSONA_PROMPT, resolvePersonaPrompt } from '@/core/persona/default'
 import type { PersonaConfig } from '@/types/config'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
+import { useSuccessFlash } from '@/composables/useSuccessFlash'
+import { vRangeFill } from '@/directives/rangeFill'
 
 const emit = defineEmits<{
   saved: []
@@ -12,7 +15,8 @@ const emit = defineEmits<{
 
 // 创造力温度默认留空（null = 不下发 temperature，由引擎默认值决定）
 const personaConfig = ref<{ temperature: number | null; prompt: string }>({ temperature: null, prompt: DEFAULT_PERSONA_PROMPT })
-const isPersonaSaved = ref(false)
+// 保存成功的短暂确认反馈（~1.5s），只在真正保存成功时触发
+const { flash, isFlashing } = useSuccessFlash()
 /** 未设置时滑块停在中位仅作视觉锚点，不写值；拖动即成为真实值 */
 const TEMP_UNSET_KNOB = 1
 
@@ -36,12 +40,11 @@ const loadPersona = async () => {
 const savePersona = async () => {
   try {
     await useRustConfig().set('persona', personaConfig.value)
-    isPersonaSaved.value = true
-    setTimeout(() => isPersonaSaved.value = false, 2000)
+    flash('save')
     emit('saved')
   } catch (err) {
     if (!isConfigDegradedError(err)) throw err
-    // CONFIG_UNAVAILABLE：降级状态由全局 banner 呈现；这里不置"已保存"、不 emit，绝不虚报保存成功
+    // CONFIG_UNAVAILABLE：降级状态由全局 banner 呈现；这里不 flash、不 emit，绝不虚报保存成功
   }
 }
 
@@ -52,15 +55,13 @@ const UI_SAVE = '<svg viewBox="0 0 256 256"><path fill="none" stroke="currentCol
 
 <template>
   <div class="settings-page">
-    <div class="page-header-flex">
-      <div>
-        <h2>人格设定</h2>
-        <p class="desc">定制你的 AI 伙伴的人格特质、说话风格与核心记忆。</p>
-      </div>
-      <button class="primary-btn flex-center-btn" @click="savePersona">
-        <span class="btn-icon" v-html="UI_SAVE"></span> {{ isPersonaSaved ? '已保存' : '保存' }}
-      </button>
-    </div>
+    <SettingsPageHeader title="人格设定" desc="定制你的 AI 伙伴的人格特质、说话风格与核心记忆。">
+      <template #actions>
+        <button class="primary-btn flex-center-btn" :class="{ 'is-confirmed': isFlashing('save') }" @click="savePersona">
+          <span class="btn-icon" v-html="UI_SAVE"></span> {{ isFlashing('save') ? '已保存' : '保存' }}
+        </button>
+      </template>
+    </SettingsPageHeader>
 
     <div class="persona-container">
 
@@ -76,9 +77,13 @@ const UI_SAVE = '<svg viewBox="0 0 256 256"><path fill="none" stroke="currentCol
               {{ personaConfig.temperature ?? '未设置' }}
             </span>
           </div>
+          <!-- 未设置（temperature === null）：.is-unset 把填充段和拇指都置灰弱化——拇指停在中位只是视觉锚点，
+               不能让轨道在半程高亮填满（那会误导成「已经选了中间值」）。拖动后 class 摘掉，填充色平滑过渡到强调色 -->
           <input
             type="range"
             class="theme-slider"
+            :class="{ 'is-unset': personaConfig.temperature === null }"
+            v-range-fill
             :value="personaConfig.temperature ?? TEMP_UNSET_KNOB"
             @input="setTemperature"
             min="0" max="2" step="0.1"

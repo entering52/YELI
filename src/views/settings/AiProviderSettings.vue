@@ -7,6 +7,8 @@ import { setProviderApiKey } from '@/api/config'
 import { isConfigDegradedError } from '@/api/rpc'
 import { useConfirm } from '@/composables/useConfirm'
 import type { ProviderInfo, ProviderConfig } from '@/types/config'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
+import { useSuccessFlash } from '@/composables/useSuccessFlash'
 
 const emit = defineEmits<{
   saved: []
@@ -39,7 +41,8 @@ const aiProviders = ref<ProviderConfig[]>([
 ])
 const activeAiId = ref('1')
 const currentEditAi = ref<ProviderConfig | null>(null)
-const isAiSaved = ref(false)
+// 异步按钮成功态的短暂确认反馈（~1.5s）：key = 'save'（编辑页保存）/ 'test'（测试连通性）
+const { flash, isFlashing } = useSuccessFlash()
 const isTesting = ref(false)
 const testResult = ref<{ status: 'idle' | 'success' | 'error', message: string }>({ status: 'idle', message: '' })
 /** 防止 watch 在 editAi() 加载已保存数据时覆盖 baseUrl/modelName 为默认值 */
@@ -160,11 +163,12 @@ const saveAiProviders = async () => {
     await useRustConfig().setProviders(aiProviders.value)
     // 持久化当前选中的 AI 引擎 ID，避免重启后丢失选择
     await useRustConfig().set('providers.activeId', activeAiId.value)
-    isAiSaved.value = true; setTimeout(() => isAiSaved.value = false, 2000)
+    // 只在真正保存成功后确认；下面 catch 里的降级/失败路径绝不调 flash
+    flash('save')
     emit('saved')
   } catch (err) {
     if (!isConfigDegradedError(err)) throw err
-    // CONFIG_UNAVAILABLE：降级状态由全局 banner 呈现，此处用面板自带 testResult 通道呈现错误（isAiSaved 不置、不 emit，绝不虚报保存成功）
+    // CONFIG_UNAVAILABLE：降级状态由全局 banner 呈现，此处用面板自带 testResult 通道呈现错误（不 flash、不 emit，绝不虚报保存成功）
     testResult.value = { status: 'error', message: `配置保存失败: ${getErrorMessage(err)}` }
   }
 }
@@ -244,6 +248,7 @@ const testAiConnection = async () => {
     })
     if (result.ok) {
       testResult.value = { status: 'success', message: result.message }
+      flash('test')
     } else {
       // 分类弹窗（2026-08-26）：Rust 已分类 network/api_key/base_url/model/server，
       // 消息自带修复指引 + 服务端原始返回摘要；行内 testResult 保留短句兜底
@@ -273,15 +278,13 @@ defineExpose({ loadAiProviders })
 <template>
   <div class="settings-page">
     <div v-if="!currentEditAi" class="ai-list-view">
-      <div class="page-header-flex">
-        <div>
-          <h2>AI 引擎管理</h2>
-          <p class="desc">添加和管理各个大语言模型服务商。</p>
-        </div>
-        <button class="primary-btn outline flex-center-btn" @click="createNewAi">
-          <span class="btn-icon" v-html="UI_PLUS"></span>新增
-        </button>
-      </div>
+      <SettingsPageHeader title="AI 引擎管理" desc="添加和管理各个大语言模型服务商。">
+        <template #actions>
+          <button class="primary-btn outline flex-center-btn" @click="createNewAi">
+            <span class="btn-icon" v-html="UI_PLUS"></span>新增
+          </button>
+        </template>
+      </SettingsPageHeader>
       <div v-if="testResult.status === 'error'" class="test-result error">{{ testResult.message }}</div>
       <div class="provider-list">
         <div v-for="ai in aiProviders" :key="ai.id" :class="['provider-card', { active: activeAiId === ai.id }]">
@@ -315,15 +318,18 @@ defineExpose({ loadAiProviders })
     </div>
 
     <div v-else class="ai-edit-view">
-      <div class="page-header-flex">
-        <div class="header-with-back">
+      <SettingsPageHeader :title="currentEditAi.id.startsWith('ai_') ? '新增引擎' : '编辑引擎'">
+        <template #actions>
           <button class="back-btn" @click="currentEditAi = null"> 返回 </button>
-          <h2>{{ currentEditAi.id.startsWith('ai_') ? '新增引擎' : '编辑引擎' }}</h2>
-        </div>
-        <button class="primary-btn flex-center-btn" @click="confirmSaveEditAi">
-          <span class="btn-icon" v-html="UI_SAVE"></span> {{ isAiSaved ? '已保存 ✓' : '保存' }}
-        </button>
-      </div>
+          <button
+            class="primary-btn flex-center-btn"
+            :class="{ 'is-confirmed': isFlashing('save') }"
+            @click="confirmSaveEditAi"
+          >
+            <span class="btn-icon" v-html="UI_SAVE"></span> {{ isFlashing('save') ? '已保存 ✓' : '保存' }}
+          </button>
+        </template>
+      </SettingsPageHeader>
       <div class="edit-form-card">
         <div class="input-field">
           <label>配置备注名称</label>
@@ -388,7 +394,13 @@ defineExpose({ loadAiProviders })
           <span class="field-hint">单次回复的最大输出长度；开启思考后 Anthropic 会自动抬高以保证正文空间</span>
         </div>
         <div class="test-section">
-          <button class="test-btn" :disabled="isTesting" @click="testAiConnection">
+          <button
+            class="test-btn"
+            :class="{ 'is-confirmed': isFlashing('test') }"
+            :aria-busy="isTesting"
+            :disabled="isTesting"
+            @click="testAiConnection"
+          >
             {{ isTesting ? '请求中...' : '测试连通性' }}
           </button>
           <div v-if="testResult.status !== 'idle'" :class="['test-result', testResult.status]">{{ testResult.message }}</div>
@@ -421,7 +433,10 @@ defineExpose({ loadAiProviders })
   font-size: 12px;
   font-family: inherit;
   white-space: nowrap;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 .model-fetch-btn:hover:not(:disabled) {
   background: var(--interactive-hover);

@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { convertFileSrc } from '@tauri-apps/api/core'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { isConfigDegradedError } from '@/api/rpc'
 import { copyToAppData, clearHubBackground } from '@/api/fs'
 import { THEME_REGISTRY, applyTheme, normalizeTheme, type ThemeId } from '@/core/theme'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
+import { vRangeFill } from '@/directives/rangeFill'
 
 const rc = useRustConfig()
 
@@ -90,12 +93,20 @@ async function clearHubBg() {
 
 onMounted(loadHubBg)
 
+// 已选背景图的缩略图 + 文件名（整合进「背景图片」卡片）。
+// URL 用和主界面 HubView 完全同一个 convertFileSrc(imagePath)：预览显示的就是主界面实际会加载的那张。
+const bgPreviewSrc = computed(() => (hubBg.imagePath ? convertFileSrc(hubBg.imagePath) : ''))
+const bgImageName = computed(() => hubBg.imagePath.split(/[\\/]/).pop() ?? '')
+// 图片加载失败（文件被删/不在 asset scope）：隐藏破图图标，只留文件名，点击仍可更换
+const bgPreviewFailed = ref(false)
+watch(() => hubBg.imagePath, () => { bgPreviewFailed.value = false })
+
 defineExpose({ loadTheme })
 </script>
 
 <template>
   <div class="settings-page">
-    <h2>个性化外观</h2>
+    <SettingsPageHeader title="个性化外观" />
     <div class="theme-grid">
       <button v-for="theme in themeRegistry" :key="theme.id" type="button"
         :class="['theme-card', { 'is-active': activeThemeId === theme.id }]"
@@ -126,12 +137,23 @@ defineExpose({ loadTheme })
           <button class="adapter-test-btn" @click="selectHubBgImage">选择图片</button>
           <button v-if="hubBg.imagePath" class="action-text-btn" @click="clearHubBg">清除</button>
         </div>
+        <!-- 已选择：缩略图 + 文件名（点击更换）；完整路径放在 title。取代原卡片下方那个只有一行字的独立框 -->
+        <button
+          v-if="hubBg.imagePath"
+          type="button"
+          class="bg-image-preview"
+          :title="`${hubBg.imagePath}\n点击更换`"
+          @click="selectHubBgImage"
+        >
+          <img v-if="!bgPreviewFailed" class="bg-image-thumb" :src="bgPreviewSrc" alt="已选择的背景图片预览" @error="bgPreviewFailed = true" />
+          <span class="bg-image-name">{{ bgImageName }}</span>
+        </button>
       </div>
 
       <div class="bg-setting-card">
         <span class="bg-setting-label">模糊</span>
         <div class="bg-setting-row">
-          <input type="range" min="0" max="30" step="1" class="theme-slider" v-model.number="hubBg.bgBlur" @input="saveHubBg" />
+          <input type="range" min="0" max="30" step="1" class="theme-slider" v-model.number="hubBg.bgBlur" v-range-fill @input="saveHubBg" />
           <span class="val-badge">{{ hubBg.bgBlur }}px</span>
         </div>
       </div>
@@ -139,14 +161,10 @@ defineExpose({ loadTheme })
       <div class="bg-setting-card">
         <span class="bg-setting-label">透明度</span>
         <div class="bg-setting-row">
-          <input type="range" min="0.05" max="1" step="0.05" class="theme-slider" v-model.number="hubBg.bgOpacity" @input="saveHubBg" />
+          <input type="range" min="0.05" max="1" step="0.05" class="theme-slider" v-model.number="hubBg.bgOpacity" v-range-fill @input="saveHubBg" />
           <span class="val-badge">{{ Math.round(hubBg.bgOpacity * 100) }}%</span>
         </div>
       </div>
-    </div>
-
-    <div v-if="hubBg.imagePath" class="image-preview" @click="selectHubBgImage">
-      <span>已选择背景图片 — 点击更换</span>
     </div>
   </div>
 </template>
@@ -233,25 +251,45 @@ defineExpose({ loadTheme })
 .action-text-btn:hover {
   background: color-mix(in srgb, var(--status-danger) 10%, transparent);
 }
-.image-preview {
-  margin-top: 8px;
-  cursor: pointer;
-  padding: 8px 12px;
-  background: var(--clr-surface-container);
-  border-radius: 8px;
-  border: 0.5px dashed var(--border-default);
-  display: inline-flex;
-  align-items: center;
+/* 已选背景图的缩略图 + 文件名：整张都是一个按钮（点击更换），按压缩收由设置窗的统一基线提供 */
+.bg-image-preview {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  transition: border-color 0.2s;
+  width: 100%;
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--duration-instant) var(--ease-out);
 }
-.image-preview:hover {
+.bg-image-thumb {
+  display: block;
+  width: 100%;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  border: 0.5px solid var(--border-default);
+  transition: border-color var(--duration-fast) var(--ease-smooth);
+}
+.bg-image-preview:hover .bg-image-thumb {
   border-color: var(--border-strong);
+}
+.bg-image-name {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .theme-slider {
   flex: 1;
   max-width: 140px;
-  accent-color: var(--interactive-primary);
 }
 .val-badge {
   font-size: 11px;

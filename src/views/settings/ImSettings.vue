@@ -8,6 +8,7 @@ import { createUnlistenRegistry } from '@/composables/useTauriEvents'
 import { EVENT } from '@/types/events'
 import QRCode from 'qrcode'
 import { getErrorMessage } from '@/core/errors'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 /**
  * 控制面调用（阶段四 Commit 3：强类型 RPC，取代 im://* 控制事件）的不等待结果调用：结果仍由 im://status-changed /
@@ -477,8 +478,8 @@ async function saveWechatOwner() {
 </script>
 
 <template>
-  <div class="settings-section">
-    <h3 class="settings-title">IM 接入</h3>
+  <div class="settings-page">
+    <SettingsPageHeader title="IM 接入" desc="把夜璃接入 QQ 与微信，在聊天客户端里与她对话。" />
 
     <!-- ═══ QQ 渠道 ═══ -->
     <div class="settings-card im-card" :class="{ 'is-off': !qqEnabled }">
@@ -703,8 +704,6 @@ async function saveWechatOwner() {
 </template>
 
 <style scoped>
-.settings-section { padding: 16px; }
-.settings-title { font-size: 16px; margin-bottom: 16px; }
 .settings-card { background: var(--panel-bg); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 12px; border: 0.5px solid var(--panel-border); transition: border-color var(--duration-fast) var(--ease-smooth), opacity var(--duration-normal) var(--ease-smooth); }
 .im-card:hover { border-color: var(--border-strong); }
 .im-card.is-off { opacity: 0.72; }
@@ -773,10 +772,9 @@ async function saveWechatOwner() {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   background: var(--yeli-accent); border: none; border-radius: var(--radius-sm);
   color: var(--text-on-accent); font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit;
-  transition: filter var(--duration-fast) var(--ease-smooth), transform var(--duration-fast) var(--ease-smooth);
+  transition: filter var(--duration-fast) var(--ease-smooth), transform var(--duration-instant) var(--ease-out);
 }
 .im-primary-btn:hover { filter: brightness(1.1); }
-.im-primary-btn:active { transform: scale(0.98); }
 .im-primary-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 
 /* ── 微信会话面板 ── */
@@ -912,7 +910,10 @@ async function saveWechatOwner() {
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 
 .glass-btn:hover {
@@ -921,8 +922,11 @@ async function saveWechatOwner() {
 }
 
 .glass-btn:active {
-  transform: scale(0.97);
   background: var(--btn-glass-active);
+}
+/* 弹窗通过 <Teleport to="body"> 挂到 .settings-container 之外，吃不到设置窗的统一按压基线，这里用同一个 Token 单独声明。 */
+.glass-btn:active:not(:disabled) {
+  transform: scale(var(--press-scale));
 }
 
 .glass-btn:disabled {

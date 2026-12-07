@@ -6,6 +6,12 @@ export interface ParamDef {
   type: ParamType
   group: string
   description?: string
+  /** text 输入框的占位符：只放「示例值 / 空值含义」这类短提示。说明性文字写 description（渲染在输入框下方），
+   *  两处不得是同一句话——原先 placeholder 直接取 description，同一段话在框里、框下各出现一遍。 */
+  placeholder?: string
+  /** range 滑块右侧数值徽标的单位后缀（如倍速的 'x'）。缺省不带单位；
+   *  不再按 step 推断——旧逻辑把所有整数步长的滑块都显示成「2x」（音色编号、推理线程），数值并不是倍数。 */
+  unit?: string
   defaultValue?: unknown
   cssClass?: string
   subgroup?: string

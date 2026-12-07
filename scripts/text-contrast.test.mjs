@@ -153,6 +153,8 @@ const TEXT_TOKENS = [
   '--clr-error',
   '--clr-success',
   '--clr-info',
+  // 品牌微光强调色的文字档（按钮文字/强调标签/图标文字走它），两主题各自过 4.5:1
+  '--yeli-text-accent',
 ]
 const NEUTRAL_SURFACES = [
   '--clr-surface',
@@ -259,6 +261,47 @@ test('语义文本档位在两主题的中性容器面上都达到 AA 正文 4.5
       assert.ok(!p.chain.includes('--clr-outline'), `${theme} 主题 ${p.token} 又指回了描边灰 ${p.chain.join(' -> ')}`)
     }
   }
+})
+
+// ④b 品牌微光强调色（任务 1）：实心强调色底上的前景色、强调色本身作图形件。
+//   · --text-on-accent 落在 --yeli-accent 上（发送键 / 开关圆点 / 强调按钮的文字）：文字 → 4.5:1
+//   · --yeli-accent 作开关轨道 / 滑块填充 / 侧栏指示条：非文本图形件 → WCAG 1.4.11 的 3:1
+//   · 不得再指回中性主色 --clr-primary（那正是「全站缺少视觉锚点」的成因）
+//   --yeli-accent 的“开关轨道/填充”用途和 --yeli-text-accent 的文字用途分开判，因为门槛不同。
+test('品牌强调色：前景色落在强调色上 ≥4.5:1，强调色在中性表面上作图形件 ≥3:1', () => {
+  const src = readFileSync(join(ROOT, TOKENS), 'utf8')
+  const { dark, light } = themeMaps(src)
+  for (const [theme, props] of [['dark', dark], ['light', light]]) {
+    const onAccent = violations(colorPairs(props, ['--text-on-accent'], ['--yeli-accent']))
+    assert.deepEqual(
+      onAccent.map((p) => `${theme} 主题：${p.token}(${p.hex}) 落在 ${p.surface}(${p.bg}) 上只有 ${p.ratio.toFixed(2)}:1`),
+      [],
+    )
+    const graphic = violations(colorPairs(props, ['--yeli-accent'], NEUTRAL_SURFACES), 3)
+    assert.deepEqual(
+      graphic.map((p) => `${theme} 主题：${p.token}(${p.hex}) 落在 ${p.surface}(${p.bg}) 上只有 ${p.ratio.toFixed(2)}:1`),
+      [],
+    )
+    // 结构护栏：强调色必须是一个独立的色值，不能再代理到中性主色
+    for (const t of ['--yeli-accent', '--yeli-text-accent', '--text-on-accent']) {
+      assert.ok(!resolveColor(t, props).path.includes('--clr-primary'), `${theme} 主题 ${t} 又指回了中性主色`)
+    }
+  }
+  // 深/亮两主题的强调色必须是两个值（亮色下沿用暗色那档淡紫蓝，白底上只有 ~2.7:1）
+  assert.notEqual(resolveColor('--yeli-accent', dark).hex, resolveColor('--yeli-accent', light).hex)
+})
+
+// ④c 正对照：把亮色主题的强调色换成暗色主题那档淡紫蓝，落到亮色表面上，锁必须报违规
+test('强调色锁能抓到不达标的取值，而不是恒真', () => {
+  const bad = new Map([
+    ['--yeli-accent', '#949cdf'],
+    ['--yeli-text-accent', '#a6aee8'],
+    ['--text-on-accent', '#ffffff'],
+    ['--clr-surface', '#ffffff'],
+  ])
+  assert.equal(violations(colorPairs(bad, ['--yeli-text-accent'], ['--clr-surface'])).length, 1)
+  assert.equal(violations(colorPairs(bad, ['--text-on-accent'], ['--yeli-accent'])).length, 1)
+  assert.equal(violations(colorPairs(bad, ['--yeli-accent'], ['--clr-surface']), 3).length, 1)
 })
 
 // ── 机制护栏采集：组件样式里的 `color: var(--text-disabled)` ───────────────

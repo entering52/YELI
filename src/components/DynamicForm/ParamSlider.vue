@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ParamDef } from '@/core/ParameterRegistry'
+import { vRangeFill } from '@/directives/rangeFill'
 
 defineProps<{ def: ParamDef; modelValue: number }>()
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
@@ -9,10 +10,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
   <div class="param-slider" :class="def.cssClass">
     <div class="flex-label">
       <label>{{ def.label }}</label>
-      <span class="val-badge">{{ modelValue }}{{ def.step && def.step < 1 ? '' : 'x' }}</span>
+      <span class="val-badge">{{ modelValue }}{{ def.unit ?? '' }}</span>
     </div>
     <input
-      type="range" class="theme-slider"
+      type="range" class="theme-slider" v-range-fill
       :value="modelValue"
       :min="def.min ?? 0" :max="def.max ?? 100" :step="def.step ?? 1"
       @input="emit('update:modelValue', Number(($event.target as HTMLInputElement).value))"

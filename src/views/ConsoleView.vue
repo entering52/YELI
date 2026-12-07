@@ -405,10 +405,10 @@ onUnmounted(() => {
 .console-container .chip { background: var(--interactive-hover); color: var(--text-primary); border-color: var(--border-strong); }
 .console-container .chip.inactive { opacity: 1; background: transparent; color: var(--text-secondary); border-color: var(--border-default); filter: none; }
 .console-container .chip:hover { transform: none; filter: none; background: var(--interactive-hover); }
-.config-btn.active { background: var(--interactive-primary); border-color: transparent; color: var(--text-on-accent); }
+.config-btn.active { background: var(--interactive-primary); border-color: transparent; color: var(--clr-on-primary); }
 .clear-btn:hover { background: var(--clr-error-container); }
 .auto-scroll-toggle, .setting-item label { color: var(--text-secondary); }
-.auto-scroll-toggle input, .theme-slider { accent-color: var(--interactive-primary); }
+.auto-scroll-toggle input, .theme-slider { accent-color: var(--yeli-accent); }
 .terminal-body { min-height: 0; }
 .log-row:hover { background: var(--interactive-hover); }
 .log-source { max-width: 30%; overflow-wrap: anywhere; flex-shrink: 1; }

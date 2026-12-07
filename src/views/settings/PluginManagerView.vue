@@ -9,6 +9,7 @@ import { listen } from '@tauri-apps/api/event'
 import { EVENT } from '@/types/events'
 import { useTauriEvents } from '@/composables/useTauriEvents'
 import { useConfirm } from '@/composables/useConfirm'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 import {
   pluginList, pluginInstallFromDir, pluginApprove, pluginSetEnabled, pluginUninstall,
   type PluginInfoDto,
@@ -124,10 +125,11 @@ useTauriEvents(() => [
 
 <template>
   <div class="plugin-manager">
-    <div class="pm-header">
-      <h2 class="pm-title">插件管理</h2>
-      <button class="pm-install-btn" @click="installFromDir">从目录安装…</button>
-    </div>
+    <SettingsPageHeader title="插件管理" desc="为夜璃扩展外部工具、技能与 hook——安装后逐项审批权限，AI 即可调用。">
+      <template #actions>
+        <button class="pm-install-btn" @click="installFromDir">从目录安装…</button>
+      </template>
+    </SettingsPageHeader>
     <p v-if="actionError" class="pm-error">{{ actionError }}</p>
     <p v-if="!loading && !plugins.length" class="pm-empty">
       暂无已安装插件。插件目录须包含 manifest.json（apiVersion: "1"）。
@@ -215,15 +217,6 @@ useTauriEvents(() => [
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-.pm-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.pm-title {
-  margin: 0;
-  font-size: 16px;
 }
 .pm-install-btn {
   padding: 6px 14px;

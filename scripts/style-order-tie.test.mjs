@@ -230,7 +230,6 @@ const REGISTRY = [
   'ORDER | src/views/SettingsView.vue [.emo-tab:hover] 0020 × src/views/settings/EmotionLinkSettings.vue [.emo-tab[data-v-pin]] 0020',
   'ORDER | src/views/SettingsView.vue [.motion-check-item.checked] 0020 × src/views/settings/EmotionLinkSettings.vue [.motion-check-item[data-v-pin]] 0020',
   'ORDER | src/views/SettingsView.vue [.motion-check-item:hover] 0020 × src/views/settings/EmotionLinkSettings.vue [.motion-check-item[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.settings-container .page-desc] 0020 × src/views/SettingsView.vue [.page-desc[data-v-pin]] 0020',
   'ORDER | src/views/SettingsView.vue [.settings-container .setting-desc] 0020 × src/views/SettingsView.vue [.setting-desc[data-v-pin]] 0020',
   'ORDER | src/views/SettingsView.vue [.settings-container .settings-sidebar] 0020 × src/views/SettingsView.vue [.settings-sidebar[data-v-pin]] 0020',
   'ORDER | src/views/SettingsView.vue [.settings-container .sidebar-item:not(.active)] 0030 × src/views/SettingsView.vue [.sidebar-item[data-v-pin]:hover] 0030',

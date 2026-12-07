@@ -1,0 +1,71 @@
+/* ═══════════════════════════════════════════════════════════════════
+    设置窗「滑块（range）」统一外观 — settings-controls.css（2026-12-07 UI 优化 Step 1）
+
+    受众：设置窗里所有 `<input type="range" class="theme-slider">`
+    （PersonaSettings 创造力温度 / ThemeSettings 背景模糊与透明度 / DynamicForm 的 ParamSlider）。
+    由 SettingsView.vue 引入，随设置窗口的 chunk 加载；Console 窗口的 .theme-slider 仍走自己的原生外观。
+
+    约束：颜色/圆角/动效时长全部取 yeli-tokens.css 的 Token；动效只用 transform / opacity，
+    唯一的例外是规格点名要求的「未设置置灰 → 拖动激活」填充色过渡（--range-fill 已在 yeli-tokens.css 注册为 <color>）。
+
+    轨道：用 linear-gradient 在 --range-pct 处断开——左段 = 已激活填充（品牌微光强调色），右段 = 未填充轨道。
+    --range-pct 由 v-range-fill 指令（src/directives/rangeFill.ts）写入，用户拖动与程序改值都会同步；
+    没挂指令的滑块填充为 0%，不会错填。
+   ═══════════════════════════════════════════════════════════════════ */
+
+.theme-slider {
+  --range-fill: var(--yeli-accent);
+  --range-rail: var(--border-strong);
+  --range-pct: 0%;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 16px;            /* = thumb 高，点击区域不比拇指小 */
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: --range-fill var(--duration-fast) var(--ease-smooth);
+}
+
+/* 未设置（如 PersonaSettings 的 temperature === null）：填充段与轨道同色 = 整条置灰，不会在半程高亮填满。
+   拖动后摘掉该类，--range-fill 平滑过渡回强调色。 */
+.theme-slider.is-unset {
+  --range-fill: var(--border-strong);
+}
+
+.theme-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(to right,
+    var(--range-fill) 0%,
+    var(--range-fill) var(--range-pct),
+    var(--range-rail) var(--range-pct),
+    var(--range-rail) 100%);
+}
+
+/* thumb：hover / active 时用 transform: scale 平滑放大 */
+.theme-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;        /* (track 4 - thumb 16) / 2 */
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--toggle-knob-bg);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--border-default);
+  transform: scale(1);
+  transition:
+    transform var(--duration-fast) var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-smooth);
+}
+.theme-slider:hover::-webkit-slider-thumb { transform: scale(1.12); }
+.theme-slider:active::-webkit-slider-thumb { transform: scale(1.2); }
+
+/* 未设置时把「锁在中位的拇指」也弱化，避免误读成已经选了中间值 */
+.theme-slider.is-unset::-webkit-slider-thumb { opacity: 0.6; }
+
+/* 禁用态：不放大（与按钮的按压规则同一条原则） */
+.theme-slider:disabled { cursor: not-allowed; opacity: 0.5; }
+.theme-slider:disabled::-webkit-slider-thumb { transform: scale(1); }

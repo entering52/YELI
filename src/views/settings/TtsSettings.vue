@@ -11,6 +11,8 @@ import { useConfirm } from '@/composables/useConfirm'
 import { useRecorder } from '@/composables/useRecorder'
 import { voiceGetStatus } from '@/api/voice'
 import { ttsTestVoice, ttsHotSwitchModel } from '@/api/tts'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
+import { useSuccessFlash } from '@/composables/useSuccessFlash'
 
 const emit = defineEmits<{
   saved: []
@@ -18,6 +20,9 @@ const emit = defineEmits<{
 
 const { isTtsEnabled, ttsList, activeTtsId, loadTtsConfig, saveTtsConfig, voiceEngine, setVoiceEngine, sherpaConfig, loadSherpaConfig, saveSherpaConfig } = useTTS()
 const { addLog } = useConsole()
+// 「单独测试此声音」播放完成后的短暂确认反馈（~1.5s）。「保存配置」保存后会收起编辑面板（按钮随之卸载），
+// 确认动效没有可显示的宿主，所以这里只给测试按钮挂。
+const { flash, isFlashing } = useSuccessFlash()
 const { confirm, notify } = useConfirm()
 const { silenceThreshold, silenceDuration, loadVadConfig, saveVadConfig } = useRecorder()
 
@@ -153,6 +158,7 @@ const testTTS = async () => {
       if (audioUrl.startsWith('blob:')) URL.revokeObjectURL(audioUrl)
       isTtsTesting.value = false
       addLog('success', 'TTS_Test', '测试播放完成')
+      flash('test')
     }
     audio.onerror = () => {
       if (audioUrl.startsWith('blob:')) URL.revokeObjectURL(audioUrl)
@@ -180,17 +186,16 @@ defineExpose({ loadTtsConfig, loadSherpaConfig, editingTtsId })
 
 <template>
   <div class="settings-page">
-    <div class="page-header-flex">
-      <div>
-        <h2>语音与合成</h2>
-        <p class="desc">管理多个 TTS 语音配置，随时自由切换不同声线。</p>
-      </div>
-      <label class="switch" title="开启/关闭全局语音播报">
-        <input type="checkbox" v-model="isTtsEnabled" @change="saveTtsConfig">
-        <span class="slider"></span>
-      </label>
-    </div>
-
+    <SettingsPageHeader title="语音与合成" desc="管理多个 TTS 语音配置，随时自由切换不同声线。">
+      <template #actions>
+        <!-- 总开关必须带可见标签：原来右上角只有一颗无文字的开关，只靠 title 悬停才知道它管什么 -->
+        <span id="tts-master-label" class="tts-master-label">语音播报</span>
+        <label class="switch" title="开启/关闭全局语音播报">
+          <input type="checkbox" v-model="isTtsEnabled" aria-labelledby="tts-master-label" @change="saveTtsConfig">
+          <span class="slider"></span>
+        </label>
+      </template>
+    </SettingsPageHeader>
 
     <!-- STT 固定信息 + TTS 引擎选择器 -->
     <div class="voice-engine-section">
@@ -372,7 +377,13 @@ defineExpose({ loadTtsConfig, loadSherpaConfig, editingTtsId })
 
       <!-- 底部操作栏 -->
       <div class="tts-footer">
-        <button class="test-btn" @click="testTTS" :disabled="isTtsTesting">
+        <button
+          class="test-btn"
+          :class="{ 'is-confirmed': isFlashing('test') }"
+          :aria-busy="isTtsTesting"
+          :disabled="isTtsTesting"
+          @click="testTTS"
+        >
           {{ isTtsTesting ? '正在请求并播放...' : '▶ 单独测试此声音' }}
         </button>
         <div class="tts-footer-right">
@@ -386,6 +397,9 @@ defineExpose({ loadTtsConfig, loadSherpaConfig, editingTtsId })
 </template>
 
 <style scoped>
+/* 页头右上角总开关的文字标签 */
+.tts-master-label { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+
 /* ── Section ── */
 .tts-section { margin-bottom: 20px; }
 .tts-section-label {

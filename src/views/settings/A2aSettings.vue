@@ -13,6 +13,7 @@ import {
   a2aSetMaxCalls,
 } from '@/api/a2a'
 import type { A2aConfig } from '@bindings/A2aConfig'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 const enabled = ref(false)
 const running = ref(false)
@@ -219,8 +220,8 @@ async function copyCardUrl() {
 </script>
 
 <template>
-  <div class="settings-section">
-    <h3 class="settings-title">A2A 服务</h3>
+  <div class="settings-page">
+    <SettingsPageHeader title="A2A 服务" desc="让其它 Agent 通过 Agent2Agent 协议调用夜璃。" />
 
     <div class="settings-card a2a-card" :class="{ 'is-off': !enabled }">
       <div class="a2a-card-head">
@@ -368,8 +369,6 @@ async function copyCardUrl() {
 </template>
 
 <style scoped>
-.settings-section { padding: 16px; }
-.settings-title { font-size: 16px; margin-bottom: 16px; }
 .settings-card { background: var(--panel-bg); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 12px; border: 0.5px solid var(--panel-border); transition: border-color var(--duration-fast) var(--ease-smooth), opacity var(--duration-normal) var(--ease-smooth); }
 .a2a-card:hover { border-color: var(--border-strong); }
 .a2a-card.is-off { opacity: 0.72; }
@@ -435,10 +434,12 @@ async function copyCardUrl() {
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--btn-glass-bg); border: 0.5px solid var(--border-default); border-radius: var(--radius-sm);
   color: var(--text-secondary); font-size: 11px; font-weight: 500; cursor: pointer; font-family: inherit;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 .a2a-apply-btn:hover { background: var(--btn-glass-hover); color: var(--text-primary); }
-.a2a-apply-btn:active { transform: scale(0.97); }
 .a2a-apply-btn:disabled { opacity: 0.35; cursor: default; }
 
 .hint { font-size: 12px; color: var(--text-tertiary); margin: 4px 0 0; line-height: 1.5; }

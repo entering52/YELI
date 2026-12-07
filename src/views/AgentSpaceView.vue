@@ -917,7 +917,7 @@ onUnmounted(() => {
   background: var(--interactive-primary);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  color: var(--text-on-accent);
+  color: var(--clr-on-primary);
 }
 .brand-badge .icon-wrap { width: 12px; height: 12px; }
 .top-title {
@@ -1953,7 +1953,7 @@ onUnmounted(() => {
   font-size: 11.5px; font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1;
-  color: var(--text-on-accent);
+  color: var(--clr-on-primary);
   background: var(--interactive-primary);
   border: 1px solid color-mix(in srgb, var(--yeli-accent) 32%, transparent);
   border-radius: 10px;
@@ -1977,7 +1977,7 @@ onUnmounted(() => {
   content: '';
   position: absolute; top: 0; left: 0; right: 0; height: 2px;
   background: linear-gradient(90deg,
-    transparent 0%, var(--text-on-accent) 45%, var(--as-cyan) 55%, transparent 100%);
+    transparent 0%, var(--clr-on-primary) 45%, var(--as-cyan) 55%, transparent 100%);
   background-size: 200% 100%;
   animation: evo-run-flow 1.8s linear infinite;
   opacity: 0.85;
@@ -2055,7 +2055,7 @@ onUnmounted(() => {
 }
 .seg-item.on::before { opacity: 1; transform: scale(1); }
 .seg-item:hover { color: var(--text-primary); }
-.seg-item.on { color: var(--text-on-accent); }
+.seg-item.on { color: var(--clr-on-primary); }
 /* 按下时图标回弹（触觉反馈） */
 .seg-item .icon-wrap { transition: transform 0.25s var(--ease-spring); }
 .seg-item:active .icon-wrap { transform: scale(0.82); }

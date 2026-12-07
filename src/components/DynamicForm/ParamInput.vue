@@ -11,7 +11,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
     <input
       type="text"
       :value="modelValue"
-      :placeholder="def.description || ''"
+      :placeholder="def.placeholder || ''"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
     />
     <p v-if="def.description" class="field-desc">{{ def.description }}</p>

@@ -24,3 +24,18 @@ it('emits update:modelValue on input', () => {
   wrapper.find('input').setValue('new-value')
   expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['new-value'])
 })
+
+it('does not reuse the description as the placeholder (no duplicated copy)', () => {
+  const def = { ...baseDef, description: 'Enter the URL' }
+  const wrapper = mount(ParamInput, { props: { def, modelValue: '' } })
+  expect(wrapper.find('input').attributes('placeholder')).toBe('')
+  // description 只在输入框下方出现一次
+  expect(wrapper.text().split('Enter the URL').length - 1).toBe(1)
+})
+
+it('uses the explicit placeholder when provided', () => {
+  const def = { ...baseDef, description: 'Enter the URL', placeholder: 'http://127.0.0.1:9880' }
+  const wrapper = mount(ParamInput, { props: { def, modelValue: '' } })
+  expect(wrapper.find('input').attributes('placeholder')).toBe('http://127.0.0.1:9880')
+  expect(wrapper.text()).toContain('Enter the URL')
+})

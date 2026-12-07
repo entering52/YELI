@@ -82,10 +82,36 @@ describe('MediaGenSettings 读取与呈现', () => {
     expect((imageText[1].element as HTMLInputElement).value).toBe('agnes-image-2.5-flash')
     expect((imageCard.find('input[type="password"]').element as HTMLInputElement).value).toBe(MASK)
     expect(imageCard.findAll('input[type="number"]').map(i => (i.element as HTMLInputElement).value))
-      .toEqual(['20', '4', '0'])
+      .toEqual(['20', '4'])
     // 两组互不串台：video 组是空配置
     expect((videoCard.findAll('input[type="text"]')[0].element as HTMLInputElement).value).toBe('')
     expect((videoCard.find('input[type="password"]').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('预算输入按组拆开：图像组只有「调用次数 / 出图张数」，视频组只有「视频秒数」', async () => {
+    const base = configView()
+    const w = await mountLoaded(configView({
+      video: { ...base.video, budget: { maxCallsPerDay: 0, maxImagesPerCall: 0, maxVideoSecondsPerDay: 45 } },
+    }))
+    const [imageCard, videoCard] = cards(w)
+    const labels = (c: ReturnType<typeof cards>[number]) => c.findAll('.budget-field label').map(l => l.text())
+    expect(labels(imageCard)).toEqual(['每日最多调用次数', '单次最多出图张数'])
+    expect(labels(videoCard)).toEqual(['每日最多视频秒数'])
+    expect(videoCard.findAll('input[type="number"]').map(i => (i.element as HTMLInputElement).value)).toEqual(['45'])
+  })
+
+  it('测试说明紧贴按钮行（在结果条之前），不再沉到卡片最底边', async () => {
+    mocks.mediaTestImage.mockResolvedValue({ ok: true, message: '端点可达' })
+    const w = await mountLoaded()
+    const card = cards(w)[0]
+    await card.find('.test-btn').trigger('click')
+    await flushPromises()
+    const kids = Array.from(card.element.children).map(el => el.className)
+    const noteAt = kids.findIndex(c => c.includes('media-test-note'))
+    const sectionAt = kids.findIndex(c => c.includes('test-section'))
+    const resultAt = kids.findIndex(c => c.includes('test-result'))
+    expect(noteAt).toBe(sectionAt + 1)
+    expect(resultAt).toBe(noteAt + 1)
   })
 
   it('读取失败/降级不阻断挂载：表单停在空态', async () => {
@@ -141,6 +167,43 @@ describe('MediaGenSettings 保存：密钥哨兵绝不外泄', () => {
     await card.find('.primary-btn').trigger('click')
     await flushPromises()
     expect(mocks.mediaSetApiKey).not.toHaveBeenCalled()
+  })
+
+  it('视频组保存：未渲染的预算项带着配置里的原值一起写回（不被默默清零）', async () => {
+    const base = configView()
+    const w = await mountLoaded(configView({
+      video: {
+        ...base.video,
+        baseUrl: 'https://video.agnes-ai.com/v1',
+        budget: { maxCallsPerDay: 7, maxImagesPerCall: 3, maxVideoSecondsPerDay: 45 },
+      },
+    }))
+    await cards(w)[1].find('.primary-btn').trigger('click')
+    await flushPromises()
+    const [group, patch] = mocks.mediaSetConfig.mock.calls[0]
+    expect(group).toBe('video')
+    expect((patch as { budget: unknown }).budget).toEqual({ maxCallsPerDay: 7, maxImagesPerCall: 3, maxVideoSecondsPerDay: 45 })
+  })
+
+  it('保存成功给按钮短暂确认反馈（.is-confirmed + 「已保存 ✓」），只落在点击的那一组', async () => {
+    const w = await mountLoaded()
+    const [imageCard, videoCard] = cards(w)
+    await imageCard.find('.primary-btn').trigger('click')
+    await flushPromises()
+    expect(imageCard.find('.primary-btn').classes()).toContain('is-confirmed')
+    expect(imageCard.find('.primary-btn').text()).toBe('已保存 ✓')
+    expect(videoCard.find('.primary-btn').classes()).not.toContain('is-confirmed')
+  })
+
+  it('保存失败（配置降级）不确认：绝不虚报成功', async () => {
+    mocks.mediaSetConfig.mockRejectedValue({ code: 'CONFIG_UNAVAILABLE', message: '配置存储不可用' })
+    const w = await mountLoaded()
+    const card = cards(w)[0]
+    await card.find('.primary-btn').trigger('click')
+    await flushPromises()
+    expect(card.find('.primary-btn').classes()).not.toContain('is-confirmed')
+    expect(card.find('.primary-btn').text()).toBe('保存')
+    expect(card.find('.test-result').text()).toContain('保存失败')
   })
 
   it('Base URL 为空 → 保存前拦下，不发任何写命令', async () => {

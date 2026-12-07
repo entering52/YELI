@@ -5,6 +5,8 @@
 import { reactive, ref } from 'vue'
 import { getErrorMessage } from '@/core/errors'
 import { isConfigDegradedError } from '@/api/rpc'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
+import { useSuccessFlash } from '@/composables/useSuccessFlash'
 import {
   mediaGetConfig, mediaSetApiKey, mediaSetConfig, mediaTestImage,
   type MediaBudget, type MediaGroup, type MediaGroupPatch, type MediaGroupView,
@@ -39,16 +41,26 @@ interface GroupState {
   form: GroupForm
   testing: boolean
   saving: boolean
-  saved: boolean
   result: { status: 'idle' | 'success' | 'warning' | 'error'; message: string }
   testAssets: MediaTestAsset[]
 }
 
-const BUDGET_FIELDS: Array<{ key: keyof GroupForm['budget']; label: string; hint: string }> = [
-  { key: 'maxCallsPerDay', label: '每日最多调用次数', hint: '0 = 不限额' },
-  { key: 'maxImagesPerCall', label: '单次最多出图张数', hint: '0 = 不限额' },
-  { key: 'maxVideoSecondsPerDay', label: '每日最多视频秒数', hint: '0 = 不限额' },
-]
+type BudgetKey = keyof GroupForm['budget']
+interface BudgetField { key: BudgetKey; label: string; hint: string }
+
+const CALLS_PER_DAY: BudgetField = { key: 'maxCallsPerDay', label: '每日最多调用次数', hint: '0 = 不限额' }
+const IMAGES_PER_CALL: BudgetField = { key: 'maxImagesPerCall', label: '单次最多出图张数', hint: '0 = 不限额' }
+const VIDEO_SECONDS_PER_DAY: BudgetField = { key: 'maxVideoSecondsPerDay', label: '每日最多视频秒数', hint: '0 = 不限额' }
+
+/** 预算输入框按组拆开渲染：「出图张数」对视频组没有意义、「视频秒数」对图像组没有意义，
+ *  原先两组都渲染全部三项，用户会在不相干的组里填值。
+ *  ⚠️ 不渲染不等于不写：后端 MediaBudget 是完整的三字段结构，隐藏字段仍带着从配置读回的原值一起保存（见 readBudget），
+ *  不会把旧配置里的非零值默默清掉。 */
+const BUDGET_FIELDS: Record<MediaGroup, BudgetField[]> = {
+  image: [CALLS_PER_DAY, IMAGES_PER_CALL],
+  video: [VIDEO_SECONDS_PER_DAY],
+}
+const ALL_BUDGET_FIELDS: BudgetField[] = [CALLS_PER_DAY, IMAGES_PER_CALL, VIDEO_SECONDS_PER_DAY]
 
 const blankForm = (): GroupForm => ({
   baseUrl: '',
@@ -62,9 +74,12 @@ const blankForm = (): GroupForm => ({
 })
 
 const groups = reactive<GroupState[]>([
-  { key: 'image', title: '图像生成', testLabel: '测试', testingNote: '会用上面的配置真实生成一张图（消耗额度）', testing: false, saving: false, saved: false, result: { status: 'idle', message: '' }, testAssets: [], form: blankForm() },
-  { key: 'video', title: '视频生成', testLabel: '连通性测试', testingNote: '只探测端点可达与密钥有效，不提交生成任务', testing: false, saving: false, saved: false, result: { status: 'idle', message: '' }, testAssets: [], form: blankForm() },
+  { key: 'image', title: '图像生成', testLabel: '测试', testingNote: '会用上面的配置真实生成一张图（消耗额度）', testing: false, saving: false, result: { status: 'idle', message: '' }, testAssets: [], form: blankForm() },
+  { key: 'video', title: '视频生成', testLabel: '连通性测试', testingNote: '只探测端点可达与密钥有效，不提交生成任务', testing: false, saving: false, result: { status: 'idle', message: '' }, testAssets: [], form: blankForm() },
 ])
+
+// 异步按钮成功态的短暂确认反馈（~1.5s）：key = `<group>:save` / `<group>:test`
+const { flash, isFlashing } = useSuccessFlash()
 
 const presets = ref<MediaPresetView[]>([])
 const imageGroup = groups[0]
@@ -89,7 +104,8 @@ function typedKey(g: GroupState): string {
 
 function readBudget(g: GroupState): { ok: true; budget: MediaBudget } | { ok: false; message: string } {
   const budget = {} as MediaBudget
-  for (const f of BUDGET_FIELDS) {
+  // 三项都要读、都要写：当前组没渲染的那一项就是从配置读回来的原值（fillGroup），原样带回
+  for (const f of ALL_BUDGET_FIELDS) {
     const raw = g.form.budget[f.key]
     const n = raw === '' ? 0 : Number(raw)
     if (!Number.isFinite(n) || n < 0) return { ok: false, message: `「${f.label}」需为不小于 0 的整数` }
@@ -157,8 +173,8 @@ async function saveGroup(g: GroupState) {
       g.form.apiKeyExists = true
       g.form.apiKey = API_KEY_MASK
     }
-    g.saved = true
-    setTimeout(() => { g.saved = false }, 2000)
+    // 只在真正保存成功时确认；失败走下面的 catch，绝不调 flash（不虚报成功）
+    flash(`${g.key}:save`)
   } catch (err) {
     // 写路径绝不虚报成功：先呈现失败原因，非降级错误原样抛出（口径同 saveAiProviders）
     g.result = { status: 'error', message: `保存失败: ${getErrorMessage(err)}` }
@@ -203,6 +219,7 @@ async function runTest(g: GroupState) {
         ? `· ${assets.length} 个产物（${dimsOf(assets[0])}，${fmtBytes(assets[0].bytes)}）`
         : ''
       g.result = { status: 'success', message: `${r.message || '测试通过'} ${detail}`.trim() }
+      flash(`${g.key}:test`)
     } else {
       g.result = { status: 'error', message: r.message || '测试失败' }
     }
@@ -245,12 +262,7 @@ defineExpose({ loadMediaConfig })
 
 <template>
   <div class="settings-page media-gen-settings">
-    <div class="page-header-flex">
-      <div>
-        <h2>媒体生成</h2>
-        <p class="page-desc">为夜璃接上文生图 / 图生图 / 多图合成与视频生成的供应商。</p>
-      </div>
-    </div>
+    <SettingsPageHeader title="媒体生成" desc="为夜璃接上文生图 / 图生图 / 多图合成与视频生成的供应商。" />
 
     <div v-for="g in groups" :key="g.key" class="edit-form-card media-card">
       <div class="media-card-head">
@@ -317,7 +329,7 @@ defineExpose({ loadMediaConfig })
       </div>
 
       <div class="media-budget">
-        <div v-for="f in BUDGET_FIELDS" :key="f.key" class="input-field budget-field">
+        <div v-for="f in BUDGET_FIELDS[g.key]" :key="f.key" class="input-field budget-field">
           <label>{{ f.label }}</label>
           <input type="number" min="0" step="1" v-model="g.form.budget[f.key]" />
           <span class="field-hint">{{ f.hint }}</span>
@@ -325,20 +337,35 @@ defineExpose({ loadMediaConfig })
       </div>
 
       <div class="test-section">
-        <button class="primary-btn" type="button" :disabled="g.saving" @click="saveGroup(g)">
-          {{ g.saved ? '已保存 ✓' : '保存' }}
+        <button
+          class="primary-btn"
+          :class="{ 'is-confirmed': isFlashing(`${g.key}:save`) }"
+          type="button"
+          :aria-busy="g.saving"
+          :disabled="g.saving"
+          @click="saveGroup(g)"
+        >
+          {{ isFlashing(`${g.key}:save`) ? '已保存 ✓' : '保存' }}
         </button>
-        <button class="test-btn" type="button" :disabled="g.testing" @click="runTest(g)">
+        <button
+          class="test-btn"
+          :class="{ 'is-confirmed': isFlashing(`${g.key}:test`) }"
+          type="button"
+          :aria-busy="g.testing"
+          :disabled="g.testing"
+          @click="runTest(g)"
+        >
           {{ g.testing ? '请求中...' : g.testLabel }}
         </button>
       </div>
+      <!-- 测试说明紧贴按钮行：它解释的是「测试」按钮会做什么，不该被结果条/产物芯片隔开、沉到卡片最底边 -->
+      <p class="field-hint media-test-note">{{ g.testingNote }}</p>
       <div v-if="g.result.status !== 'idle'" :class="['test-result', g.result.status]">{{ g.result.message }}</div>
       <div v-if="g.testAssets.length" class="media-assets">
         <span v-for="(a, i) in g.testAssets" :key="a.id" class="media-asset-chip">
           {{ i + 1 }} · {{ dimsOf(a) }} · {{ fmtBytes(a.bytes) }}
         </span>
       </div>
-      <p class="field-hint">{{ g.testingNote }}</p>
     </div>
   </div>
 </template>
@@ -347,6 +374,14 @@ defineExpose({ loadMediaConfig })
 .media-card {
   margin-bottom: 16px;
 }
+/* 卡片内的测试说明：定义 .field-hint 的 display:block 之外，再保证长句自然换行（不被右侧卡片边缘切掉）、
+   并把默认的段落下外边距清零，让卡片底部留白只由卡片自己的 padding 决定。 */
+.media-test-note {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.media-test-note + .test-result { margin-top: 8px; }
 .media-card-head {
   display: flex;
   align-items: flex-start;

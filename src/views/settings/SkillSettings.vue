@@ -615,9 +615,14 @@ useTauriEvents(() => [
 .sk-btn {
   padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 12px;
   background: transparent; border: 1px solid var(--border-default); color: var(--text-primary);
-  transition: background 0.15s, border-color 0.15s;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 .sk-btn:hover { background: var(--interactive-hover); border-color: var(--border-strong, var(--border-default)); }
+/* 新建/删除确认弹窗通过 <Teleport to="body"> 挂到 .settings-container 之外，吃不到设置窗的统一按压基线，这里用同一个 Token 单独声明。 */
+.sk-btn:active:not(:disabled) { transform: scale(var(--press-scale)); }
 .sk-btn.primary { background: var(--interactive-secondary); border-color: transparent; }
 .sk-btn.primary:hover { filter: brightness(1.15); }
 

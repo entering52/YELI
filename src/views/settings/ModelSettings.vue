@@ -24,6 +24,7 @@ import JSZip from 'jszip'
 // R6.1.1: Live2DManager（pixi.js + pixi-live2d-display）动态加载，
 // 避免将渲染库打进 settings 窗口首屏 bundle（P6）
 import { loadLive2DSDK } from '@/core/live2dSdk'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 const MOCK_AVATAR_SVG = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="%231a1b26"/><circle cx="100" cy="90" r="35" fill="%234facfe"/><path d="M50,300 L50,240 C50,190 70,160 100,160 C130,160 150,190 150,240 L150,300" fill="%234facfe" opacity="0.8"/></svg>`
 
@@ -299,12 +300,7 @@ defineExpose({ loadModels })
 
 <template>
   <div class="settings-page">
-    <div class="page-header-flex">
-      <div>
-        <h2>Live2D 模型库</h2>
-        <p class="desc">管理你的桌宠外观。支持拖拽导入 ZIP 压缩包。</p>
-      </div>
-    </div>
+    <SettingsPageHeader title="Live2D 模型库" desc="管理你的桌宠外观。支持拖拽导入 ZIP 压缩包。" />
     <div class="upload-dropzone" :class="{ 'is-dragover': isDragOver, 'is-uploading': isUploading }"
       @dragover.prevent="isDragOver = true" @dragleave.prevent="isDragOver = false"
       @drop.prevent="handleDrop" @click="triggerFileInput">

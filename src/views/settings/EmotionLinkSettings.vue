@@ -6,6 +6,7 @@ import { useConsole } from '@/composables/useConsole'
 import { isConfigDegradedError } from '@/api/rpc'
 import { EVENT } from '@/types/events'
 import type { ModelSetting } from '@/types/config'
+import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 const { addLog } = useConsole()
 
@@ -131,8 +132,7 @@ defineExpose({ loadEmotionBindings, fetchMotionsFromMain, loadEnhancedScheduler,
 
 <template>
   <div class="settings-page">
-    <h2>情绪动作联动</h2>
-    <p class="desc">设置 AI 在不同情绪下触发的 Live2D 动作。</p>
+    <SettingsPageHeader title="情绪动作联动" desc="设置 AI 在不同情绪下触发的 Live2D 动作。" />
 
     <!-- 增强调度开关：关闭时与历史行为一致（固定 30fps + 直接播放） -->
     <div class="enhanced-toggle-card" :class="{ enabled: enhancedScheduler }" @click="toggleEnhancedScheduler">
