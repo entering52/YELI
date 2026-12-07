@@ -544,7 +544,7 @@ mod tests {
         assert_eq!(bge_rows.len(), 1);
         assert_eq!(bge_rows[0].id, "b1");
 
-        let gte_rows = load_all_active_model(&conn, "gte-small-zh").unwrap();
+        let gte_rows = load_all_active_model(&conn, "other-model").unwrap();
         assert!(gte_rows.is_empty());
     }
 
@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(bge_ids.len(), 1);
         assert!(bge_ids.contains("b1"));
 
-        let gte_ids = load_active_model_ids(&conn, "gte-small-zh").unwrap();
+        let gte_ids = load_active_model_ids(&conn, "other-model").unwrap();
         assert!(gte_ids.is_empty());
     }
 

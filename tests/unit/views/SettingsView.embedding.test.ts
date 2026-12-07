@@ -209,22 +209,18 @@ describe('SettingsView embedding guidance', () => {
     expect(view.get<HTMLInputElement>('#embedder-sha256').element.value).toBe(updatedSha)
   })
 
-  it('blocks submission while either saved field is loading and restores it only after both resolve', async () => {
+  it('opens the modal immediately and backfills the saved fields once both reads resolve', async () => {
     const model = deferred<string>()
     const sha = deferred<string>()
     readConfig.mockImplementation((key: string) => key === 'anima.embedding.model' ? model.promise : sha.promise)
     await button('切换模型').trigger('click')
-    expect(submit().element.disabled).toBe(true)
-    expect(view.get<HTMLSelectElement>('#embedder-model').element.disabled).toBe(true)
-    await submit().trigger('click')
-    expect(setCalls()).toHaveLength(0)
+    expect(view.find('.modal-overlay').exists()).toBe(true)
     model.resolve('bge-small-zh')
-    await flushPromises()
-    expect(submit().element.disabled).toBe(true)
     sha.resolve(savedSha)
     await flushPromises()
-    expect(submit().element.disabled).toBe(false)
+    expect(view.get<HTMLSelectElement>('#embedder-model').element.value).toBe('bge-small-zh')
     expect(view.get<HTMLInputElement>('#embedder-sha256').element.value).toBe(savedSha)
+    expect(submit().element.disabled).toBe(false)
   })
 
   it('disables saving in flight, shows errors and permits a successful retry', async () => {
@@ -249,13 +245,13 @@ describe('SettingsView embedding guidance', () => {
     expect(button('切换模型').attributes('disabled')).toBeUndefined()
   })
 
-  it('does not allow saving after a configuration read failure; reopening reloads safely', async () => {
+  it('falls back to the runtime state on a configuration read failure; reopening reloads the saved config', async () => {
     readConfig.mockRejectedValueOnce(new Error('配置读取失败'))
     await openModal()
     expect(view.get('.modal-box [role="alert"]').text()).toContain('配置读取失败')
-    expect(submit().element.disabled).toBe(true)
-    await submit().trigger('click')
-    expect(setCalls()).toHaveLength(0)
+    expect(view.get<HTMLSelectElement>('#embedder-model').element.value).toBe('hash')
+    expect(view.get<HTMLInputElement>('#embedder-sha256').element.value).toBe('')
+    expect(submit().element.disabled).toBe(false)
     await button('取消').trigger('click')
     await openModal()
     expect(submit().element.disabled).toBe(false)

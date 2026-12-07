@@ -14,17 +14,14 @@ const { notify: notifyDialog } = useConfirm()
 const showEmbedderModal = ref(false)
 const embedderModel = ref('hash')
 const embedderSha256 = ref('')
-const embedderConfigLoading = ref(false)
-const embedderConfigError = ref('')
 const embeddingDirOpening = ref(false)
 const embeddingDirError = ref('')
 const embeddingFiles = ['config.json', 'tokenizer.json', 'model.safetensors']
-const embedderModalBusy = computed(() => embedderConfigLoading.value || anima.embedderLoading.value)
 const reembedding = computed(() => anima.embedStatus.value?.status === 'reembedding')
-const embedderSwitchDisabled = computed(() => embedderModalBusy.value || reembedding.value)
+const embedderSwitchDisabled = computed(() => anima.embedderLoading.value || reembedding.value)
 // 降级后不能手动用哈希向量覆盖已有语义向量；恢复模型后再重嵌入。
 const reembedDisabled = computed(() => anima.embedderLoading.value || reembedding.value
-  || !!anima.embedStatus.value?.degraded || anima.embedStatus.value?.status === 'degraded')
+  || !!anima.embedStatus.value?.degraded)
 
 const embedPillLabel = computed(() => {
   const s = anima.embedStatus.value
@@ -67,8 +64,6 @@ async function doOpenEmbeddingDir() {
 async function openEmbedderModal() {
   if (embedderSwitchDisabled.value) return
   showEmbedderModal.value = true
-  embedderConfigLoading.value = true
-  embedderConfigError.value = ''
   anima.embedderError.value = null
   try {
     const config = useRustConfig()
@@ -79,11 +74,15 @@ async function openEmbedderModal() {
     // 实际 kind 可能已降级为 hash；表单必须回填用户配置而不是运行状态。
     embedderModel.value = model ?? 'hash'
     embedderSha256.value = sha256 ?? ''
-  } catch (e) { embedderConfigError.value = `读取模型配置失败：${getErrorMessage(e)}` }
-  finally { embedderConfigLoading.value = false }
+  } catch (e) {
+    // 读取失败：按当前运行态兜底，错误经 embedderError 展示，不锁死弹窗。
+    anima.embedderError.value = `读取模型配置失败：${getErrorMessage(e)}`
+    embedderModel.value = anima.embedStatus.value?.kind ?? 'hash'
+    embedderSha256.value = ''
+  }
 }
 async function doSetEmbedder() {
-  if (embedderSwitchDisabled.value || embedderConfigError.value) return
+  if (embedderSwitchDisabled.value) return
   try {
     const resp = await anima.setEmbedder(embedderModel.value, embedderSha256.value.trim())
     showEmbedderModal.value = false
@@ -155,22 +154,21 @@ async function doSetEmbedder() {
     </div>
 
     <!-- 切模型确认弹窗 -->
-    <div v-if="showEmbedderModal" class="modal-overlay" @click.self="!embedderModalBusy && (showEmbedderModal = false)">
+    <div v-if="showEmbedderModal" class="modal-overlay" @click.self="!embedderSwitchDisabled && (showEmbedderModal = false)">
       <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="embedder-modal-title">
         <div id="embedder-modal-title" class="modal-title">切换语义嵌入模型</div>
         <p class="modal-desc">切换成功后会自动在后台重嵌入记忆，可随时停止。</p>
-        <p v-if="embedderConfigLoading" class="modal-desc" role="status">正在读取已保存的模型配置...</p>
-        <div v-if="embedderConfigError || anima.embedderError.value" class="embed-banner" role="alert">{{ embedderConfigError || anima.embedderError.value }}</div>
+        <div v-if="anima.embedderError.value" class="embed-banner" role="alert">{{ anima.embedderError.value }}</div>
         <label class="modal-label" for="embedder-model">模型</label>
-        <select id="embedder-model" class="setting-input" v-model="embedderModel" :disabled="embedderSwitchDisabled || !!embedderConfigError">
+        <select id="embedder-model" class="setting-input" v-model="embedderModel" :disabled="embedderSwitchDisabled">
           <option value="hash">hash（内置，无需模型文件）</option>
           <option value="bge-small-zh">bge-small-zh-v1.5（512 维，需模型文件）</option>
         </select>
         <label class="modal-label" for="embedder-sha256">模型 SHA-256（可选，留空跳过校验）</label>
-        <input id="embedder-sha256" class="setting-input" v-model="embedderSha256" :disabled="embedderSwitchDisabled || !!embedderConfigError" placeholder="hex sha256 校验和" />
+        <input id="embedder-sha256" class="setting-input" v-model="embedderSha256" :disabled="embedderSwitchDisabled" placeholder="hex sha256 校验和" />
         <div class="modal-actions">
-          <button class="embed-btn outline" :disabled="embedderModalBusy" @click="showEmbedderModal = false">取消</button>
-          <button class="embed-btn" :disabled="embedderSwitchDisabled || !!embedderConfigError" @click="doSetEmbedder()">{{ embedderConfigLoading ? '加载中...' : anima.embedderLoading.value ? '保存中...' : '确定切换' }}</button>
+          <button class="embed-btn outline" :disabled="anima.embedderLoading.value" @click="showEmbedderModal = false">取消</button>
+          <button class="embed-btn" :disabled="embedderSwitchDisabled" @click="doSetEmbedder()">{{ anima.embedderLoading.value ? '保存中...' : '确定切换' }}</button>
         </div>
       </div>
     </div>

@@ -763,6 +763,11 @@ pub async fn anima_start_reembed<R: tauri::Runtime>(
         .await
         .unwrap_or(0)
     };
+    if pending == 0 {
+        // 无存量：归还单飞位并保持当前状态，不置 Reembedding（与 spawn_auto_reembed_if_stale 对齐）
+        reembed_running.store(false, Ordering::SeqCst);
+        return Ok(embed_status.read().to_response(&resolve_model_dir(&app)));
+    }
     {
         let mut st = embed_status.write();
         st.status = EmbedderStatusKind::Reembedding;
@@ -1011,15 +1016,17 @@ pub fn spawn_reembed<R: tauri::Runtime>(
                 break;
             }
             let target = embedder.read().kind().as_str().to_string();
-            let (batch, total) = {
+            // 进批前已完成数：count_stale 返回的是批前剩余数 remaining，分母 = 已完成 + 剩余
+            let processed_before = embed_status.read().processed;
+            let (batch, remaining) = {
                 let conn = conn.clone();
                 let target = target.clone();
                 tokio::task::spawn_blocking(move || {
                     let guard = conn.lock();
                     let batch = repository::load_stale_batch(&guard, &target, re_cfg.batch)
                         .unwrap_or_default();
-                    let total = repository::count_stale(&guard, &target).unwrap_or(0);
-                    (batch, total)
+                    let remaining = repository::count_stale(&guard, &target).unwrap_or(0);
+                    (batch, remaining)
                 })
                 .await
                 .unwrap_or_default()
@@ -1029,7 +1036,7 @@ pub fn spawn_reembed<R: tauri::Runtime>(
                     let mut st = embed_status.write();
                     st.status = EmbedderStatusKind::Ready;
                     st.pending = 0;
-                    // processed 保留累计值：此处 total 恒为 0（batch 空 = 已全部重嵌入），
+                    // processed 保留累计值：此处 remaining 恒为 0（batch 空 = 已全部重嵌入），
                     // 不能覆盖（曾导致 50 行任务完成时 processed 被清零）
                 }
                 let payload = embed_status.read().to_payload();
@@ -1090,10 +1097,11 @@ pub fn spawn_reembed<R: tauri::Runtime>(
             }
             let progress = {
                 let st = embed_status.read();
+                let total = processed_before + remaining;
                 let percent = if total == 0 {
                     100.0
                 } else {
-                    (st.processed as f32 / total as f32) * 100.0
+                    ((st.processed as f32 / total as f32) * 100.0).clamp(0.0, 100.0)
                 };
                 ReembedProgressPayload {
                     processed: st.processed,

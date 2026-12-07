@@ -239,6 +239,84 @@ fn test_reembed_config_default_equals_legacy_const() {
     assert_eq!(c.interval_ms, 50);
 }
 
+#[tokio::test]
+async fn start_reembed_without_stale_memories_stays_ready_and_releases_flag() {
+    let (_app, handle, _lock) = mock_app();
+    let resp = anima_start_reembed(handle.clone()).await.unwrap();
+    assert_eq!(resp.status, "ready");
+    assert!(!handle
+        .state::<AnimaState>()
+        .reembed_running
+        .load(Ordering::SeqCst));
+    assert_eq!(
+        handle.state::<AnimaState>().embed_status.read().status,
+        EmbedderStatusKind::Ready
+    );
+}
+
+#[tokio::test]
+async fn multi_batch_reembed_progress_never_exceeds_total() {
+    use tauri::Listener;
+    let (_app, handle, _lock) = mock_app();
+    {
+        let cm = handle.state::<crate::config::ConfigManager<MockRuntime>>();
+        cm.set("anima.embedding.reembed_batch", 2_i64).unwrap();
+        cm.set("anima.embedding.reembed_interval_ms", 1_i64)
+            .unwrap();
+    }
+    let state = handle.state::<AnimaState>();
+    for i in 0..4 {
+        let memory = embed_and_insert(
+            &state.conn,
+            &HashEmbedder,
+            &state.mood,
+            &format!("旧模型记忆第{i}条 unique-{i}"),
+            0.5,
+            vec![],
+        );
+        repository::update_embedding(
+            &state.conn.lock(),
+            &memory.id,
+            &vec![0.0; 512],
+            512,
+            "bge-small-zh",
+        )
+        .unwrap();
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let events = seen.clone();
+    handle.listen(EVENT_ANIMA_REEMBED_PROGRESS, move |event| {
+        events
+            .lock()
+            .push(serde_json::from_str::<ReembedProgressPayload>(event.payload()).unwrap());
+    });
+    state.reembed_running.store(true, Ordering::SeqCst);
+    spawn_reembed(
+        state.conn.clone(),
+        state.embedder.clone(),
+        state.embed_status.clone(),
+        state.reembed_running.clone(),
+        handle.clone(),
+        state.reembed_cancel.clone(),
+        state.ann.clone(),
+    )
+    .await
+    .unwrap();
+    let payloads = seen.lock();
+    assert_eq!(payloads.len(), 2, "4 条 / 批 2 = 2 批");
+    for p in payloads.iter() {
+        assert!(
+            p.processed <= p.total,
+            "processed {} > total {}",
+            p.processed,
+            p.total
+        );
+        assert!(p.percent <= 100.0, "percent {}", p.percent);
+    }
+    let last = payloads.last().unwrap();
+    assert_eq!((last.processed, last.total), (4, 4));
+}
+
 fn build_test_state() -> AnimaState {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(
