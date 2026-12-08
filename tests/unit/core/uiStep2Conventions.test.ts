@@ -51,6 +51,48 @@ describe('SettingsView 只剩外壳', () => {
     expect(src.indexOf("import '@/styles/settings-shared.css'")).toBeGreaterThan(src.indexOf("import AboutSettings from"))
   })
 
+  it('9 个 v-show 常驻子页都带 visitedTabs 懒挂载门控，且不再在 onMounted 预拉 6 个隐藏页', () => {
+    const tpl = stripHtmlComments(/<template>([\s\S]*)<\/template>/.exec(src)?.[1] ?? '')
+    const PAGES: Array<[comp: string, tab: string]> = [
+      ['ModelSettings', 'models'], ['PersonaSettings', 'persona'], ['ThemeSettings', 'theme'],
+      ['AiProviderSettings', 'ai'], ['MediaGenSettings', 'media'], ['TtsSettings', 'audio'],
+      ['ImSettings', 'im'], ['A2aSettings', 'a2a'], ['EmotionLinkSettings', 'emotionLink'],
+    ]
+    for (const [comp, tab] of PAGES) {
+      // 同一个标签里同时有 v-if=visitedTabs.has(tab) 与 v-show=activeSettingsTab===tab
+      const tag = new RegExp(`<${comp}\\b[^>]*>`).exec(tpl)?.[0] ?? ''
+      expect(tag, `${comp} 模板标签找不到`).not.toBe('')
+      expect(tag, `${comp} 缺懒挂载门控`).toContain(`v-if="visitedTabs.has('${tab}')"`)
+      expect(tag, `${comp} 切走后必须 v-show 常驻（不销毁）`).toContain(`v-show="activeSettingsTab === '${tab}'"`)
+    }
+    // 模板里不存在「裸 v-show」的子页：每个带 v-show 的标签都必须同时带 visitedTabs 门控
+    const bareShow = [...tpl.matchAll(/<[A-Z]\w+\b[^>]*v-show=[^>]*>/g)].map(m => m[0]).filter(t => !t.includes('visitedTabs.has('))
+    expect(bareShow, '还有常驻子页没带 visitedTabs 门控（打开设置中心就被实例化）').toEqual([])
+    // 默认页预置进 visitedTabs，其余首次访问再添加
+    expect(src).toMatch(/const visitedTabs = reactive\(new Set<string>\(\['general'\]\)\)/)
+    expect(src).toMatch(/visitedTabs\.add\(newTab\)/)
+    // 不再有 onMounted 一次性预拉 6 个隐藏页
+    expect(src).not.toMatch(/onMounted\(/)
+    expect(src).not.toMatch(/import \{[^}]*\bonMounted\b/)
+    // 首次访问再触发各页的 load*（经 nextTick 等子页挂出、记录进 loadedTabs 不重复拉）
+    for (const fn of ['loadModels', 'loadPersona', 'loadTheme', 'loadAiProviders', 'loadMediaConfig', 'loadTtsConfig']) {
+      expect(src, fn).toContain(`.${fn}()`)
+    }
+    expect(src).toMatch(/loadedTabs\.add\(newTab\)\s*\n\s*await nextTick\(\)/)
+    // 禁止改用 defineAsyncComponent：静态 import 顺序是 style-order-tie 的前提
+    expect(src).not.toContain('defineAsyncComponent')
+  })
+
+  it('emotionLink 切入时先 await nextTick（首次挂载后 ref 才就绪）再调 4 个刷新方法', () => {
+    const i = src.indexOf("if (newTab === 'emotionLink')")
+    expect(i).toBeGreaterThan(0)
+    const block = src.slice(i, src.indexOf('}, { immediate: true })', i))
+    expect(block.indexOf('await nextTick()')).toBeGreaterThan(-1)
+    for (const fn of ['loadEnhancedScheduler', 'loadEmotionPrefix', 'loadEmotionBindings', 'fetchMotionsFromMain']) {
+      expect(block.indexOf(fn), fn).toBeGreaterThan(block.indexOf('await nextTick()'))
+    }
+  })
+
   it('侧栏按分组渲染（小标题 + 组内选项），退出键文案是「退出夜璃」', () => {
     const tpl = stripHtmlComments(/<template>([\s\S]*)<\/template>/.exec(src)?.[1] ?? '')
     expect(tpl).toContain('v-for="group in settingsTabGroups"')

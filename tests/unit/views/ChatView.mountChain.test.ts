@@ -245,4 +245,50 @@ describe('聊天主窗挂载链：一处订阅注册失败只作废那一订阅'
       expect(unlisten, `第 ${n} 路迟到的监听没有立即释放 ⇒ 每次重挂载叠一份泄漏`).toHaveBeenCalledTimes(1)
     })
   })
+
+  // Step 3：互不依赖的只读（侧栏状态 / 搜索跳转位 / 会话列表）并行拉取，搜索跳转在 initSessionListener 之前立会话
+  describe('首屏挂载并行化（Step 3）', () => {
+    it('四次配置读同时发出：任何一次还没返回时其余已在路上，监听器不先于它们注册', async () => {
+      mocks.configGet.mockImplementation(() => new Promise(() => {})) // 永不返回
+      mount(ChatView, { shallow: true }).unmount()
+      view = null
+      expect(configGets().sort()).toEqual(['chat.searchJump', 'chat.sessions', 'chat.sidebarOpen', 'session.activeId'])
+      expect(mocks.initSessionListener).not.toHaveBeenCalled()
+    })
+
+    it('搜索跳转：先把目标会话写为当前会话，再注册会话监听；目标会话历史只载入一次', async () => {
+      mocks.configGet.mockImplementation(async (key: string) =>
+        (key === 'chat.searchJump' ? { messageId: 12, sessionId: 'S7' } : null))
+      await mountChat()
+
+      const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder[0]
+      const activeSetAt = mocks.configSet.mock.invocationCallOrder[
+        mocks.configSet.mock.calls.findIndex(c => c[0] === 'session.activeId')
+      ]
+      expect(activeSetAt, '跳转位写回要先于会话监听注册').toBeLessThan(order(mocks.initSessionListener))
+      expect(order(mocks.loadChatHistory), '目标会话历史要在会话监听注册之前就发起，而不是等到链尾')
+        .toBeLessThan(order(mocks.initSessionListener))
+      expect(mocks.loadChatHistory.mock.calls.filter(c => c[0] === 'S7')).toHaveLength(1)
+      expect(mocks.loadChatHistory).toHaveBeenCalledTimes(1)
+    })
+
+    it('没有搜索跳转位：不写配置、不额外载入历史（历史由 useChat 自己载）', async () => {
+      await mountChat()
+      expect(mocks.configSet).not.toHaveBeenCalled()
+      expect(mocks.loadChatHistory).not.toHaveBeenCalled()
+      expect(mocks.initSessionListener).toHaveBeenCalledTimes(1)
+    })
+
+    it('会话列表读失败不带走侧栏状态、搜索跳转和后面的订阅注册', async () => {
+      mocks.configGet.mockImplementation(async (key: string) => {
+        if (key === 'chat.sessions') throw new Error('database is locked')
+        if (key === 'chat.sidebarOpen') return false
+        return null
+      })
+      await mountChat()
+      expect(mocks.initSessionListener).toHaveBeenCalledTimes(1)
+      expect(listenNames()).toEqual(CHAIN)
+      expect(tailFacts()).toEqual({ seed: 1, jumpRead: 1 })
+    })
+  })
 })

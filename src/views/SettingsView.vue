@@ -2,7 +2,7 @@
 // 设置中心外壳：标题栏 + 分组侧栏 + Tab 路由。
 // 2026-12-08 UI 优化 Step 2（阶段二 2.3 收口）：「常规设置」「记忆管理」「关于」各自抽成 views/settings/ 下的独立组件，
 // 末尾那块 1180 行的非 scoped 全局样式迁到 styles/settings-shared.css；这里只留外壳。
-import { ref, watch, onMounted } from 'vue'
+import { ref, reactive, watch, nextTick } from 'vue'
 import { requestAppExit } from '@/api/window'
 import WindowControls from '@/components/WindowControls.vue'
 import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
@@ -37,17 +37,7 @@ const { notify: notifyDialog } = useConfirm()
 
 const activeSettingsTab = ref('general')
 
-// 监听侧边栏切换
-watch(activeSettingsTab, (newTab) => {
-  if (newTab === 'emotionLink') {
-    emotionLinkRef.value?.loadEnhancedScheduler()
-    emotionLinkRef.value?.loadEmotionPrefix()
-    emotionLinkRef.value?.loadEmotionBindings()
-    emotionLinkRef.value?.fetchMotionsFromMain()
-  }
-}, { immediate: true })
-
-// refs（v-show 常驻的子页：外壳在挂载时统一触发它们的首屏加载）
+// refs（v-show 常驻的子页：外壳在「首次访问」时按需触发它们的首屏加载）
 const personaRef = ref<InstanceType<typeof PersonaSettings> | null>(null)
 const themeRef = ref<InstanceType<typeof ThemeSettings> | null>(null)
 const modelRef = ref<InstanceType<typeof ModelSettings> | null>(null)
@@ -55,6 +45,40 @@ const aiRef = ref<InstanceType<typeof AiProviderSettings> | null>(null)
 const mediaRef = ref<InstanceType<typeof MediaGenSettings> | null>(null)
 const ttsRef = ref<InstanceType<typeof TtsSettings> | null>(null)
 const emotionLinkRef = ref<InstanceType<typeof EmotionLinkSettings> | null>(null)
+
+// 常驻子页「首次访问才挂载」：打开设置中心只实例化默认页，其余 9 个 v-show 子页（含 ImSettings / A2aSettings 各自的
+// onMounted IPC）等用户第一次点到它才挂载；挂载后保留 v-show 常驻（切走不销毁、保住未保存的编辑态与切回动画）。
+const visitedTabs = reactive(new Set<string>(['general']))
+/** 已触发过首屏加载的 Tab（避免重复拉取） */
+const loadedTabs = new Set<string>()
+
+/** 需要外壳经 defineExpose 触发首屏加载的常驻子页 */
+const FIRST_VISIT_LOADERS: Record<string, () => Promise<void> | void> = {
+  models: () => modelRef.value?.loadModels(),
+  persona: () => personaRef.value?.loadPersona(),
+  theme: () => themeRef.value?.loadTheme(),
+  ai: () => aiRef.value?.loadAiProviders(),
+  media: () => mediaRef.value?.loadMediaConfig(),
+  audio: () => ttsRef.value?.loadTtsConfig(),
+}
+
+// 监听侧边栏切换
+watch(activeSettingsTab, async (newTab) => {
+  visitedTabs.add(newTab)
+  const firstVisitLoad = FIRST_VISIT_LOADERS[newTab]
+  if (firstVisitLoad && !loadedTabs.has(newTab)) {
+    loadedTabs.add(newTab)
+    await nextTick() // 首次访问：等 v-if 把子页挂出来、ref 就绪
+    await firstVisitLoad()
+  }
+  if (newTab === 'emotionLink') {
+    await nextTick() // 首次挂载后 ref 才就绪；之后每次切入照旧刷新
+    emotionLinkRef.value?.loadEnhancedScheduler()
+    emotionLinkRef.value?.loadEmotionPrefix()
+    emotionLinkRef.value?.loadEmotionBindings()
+    emotionLinkRef.value?.fetchMotionsFromMain()
+  }
+}, { immediate: true })
 
 // ── 窗口控制 ──
 const { startDrag } = useDrag()
@@ -72,17 +96,6 @@ async function exitApp() {
     await notifyDialog({ title: '退出未成功', message: '请重试退出夜璃。' })
   }
 }
-
-onMounted(async () => {
-  await Promise.all([
-    themeRef.value?.loadTheme(),
-    aiRef.value?.loadAiProviders(),
-    mediaRef.value?.loadMediaConfig(),
-    personaRef.value?.loadPersona(),
-    modelRef.value?.loadModels(),
-    ttsRef.value?.loadTtsConfig(),
-  ])
-})
 </script>
 
 <template>
@@ -136,18 +149,18 @@ onMounted(async () => {
       <div class="settings-page-inner">
         <GeneralSettings v-if="activeSettingsTab === 'general'" />
 
-        <!-- 以下 v-show 页面常驻（切走不销毁，保住未保存的编辑态） -->
-        <ModelSettings v-show="activeSettingsTab === 'models'" ref="modelRef" />
-        <PersonaSettings v-show="activeSettingsTab === 'persona'" ref="personaRef" />
-        <ThemeSettings v-show="activeSettingsTab === 'theme'" ref="themeRef" />
-        <AiProviderSettings v-show="activeSettingsTab === 'ai'" ref="aiRef" />
+        <!-- 以下 9 个常驻页首次访问才挂载（v-if=visitedTabs），挂载后 v-show 常驻（切走不销毁，保住未保存的编辑态） -->
+        <ModelSettings v-if="visitedTabs.has('models')" v-show="activeSettingsTab === 'models'" ref="modelRef" />
+        <PersonaSettings v-if="visitedTabs.has('persona')" v-show="activeSettingsTab === 'persona'" ref="personaRef" />
+        <ThemeSettings v-if="visitedTabs.has('theme')" v-show="activeSettingsTab === 'theme'" ref="themeRef" />
+        <AiProviderSettings v-if="visitedTabs.has('ai')" v-show="activeSettingsTab === 'ai'" ref="aiRef" />
         <!-- 媒体生成（文生图/图生图/多图合成 + 视频；密钥独立命令，永不进 config） -->
-        <MediaGenSettings v-show="activeSettingsTab === 'media'" ref="mediaRef" />
-        <TtsSettings v-show="activeSettingsTab === 'audio'" ref="ttsRef" />
-        <ImSettings v-show="activeSettingsTab === 'im'" />
+        <MediaGenSettings v-if="visitedTabs.has('media')" v-show="activeSettingsTab === 'media'" ref="mediaRef" />
+        <TtsSettings v-if="visitedTabs.has('audio')" v-show="activeSettingsTab === 'audio'" ref="ttsRef" />
+        <ImSettings v-if="visitedTabs.has('im')" v-show="activeSettingsTab === 'im'" />
         <!-- A2A 服务（2026-08-21：Agent2Agent 协议服务端开关） -->
-        <A2aSettings v-show="activeSettingsTab === 'a2a'" />
-        <EmotionLinkSettings v-show="activeSettingsTab === 'emotionLink'" ref="emotionLinkRef" />
+        <A2aSettings v-if="visitedTabs.has('a2a')" v-show="activeSettingsTab === 'a2a'" />
+        <EmotionLinkSettings v-if="visitedTabs.has('emotionLink')" v-show="activeSettingsTab === 'emotionLink'" ref="emotionLinkRef" />
 
         <!-- Skill 管理（2026-08-19 自聊天室 SkillPanel 迁入） -->
         <div v-if="activeSettingsTab === 'skills'" class="settings-page">

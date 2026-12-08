@@ -227,6 +227,52 @@ describe('useAgentSpace 挂载链：单点订阅失败不许带走后半段（�
       expect(unlisten, `第 ${n} 路迟到的监听没有立即释放 ⇒ 每次重挂载叠一份泄漏`).toHaveBeenCalledTimes(1)
     })
   })
+
+  // Step 3：任务树与 todo 快照互不依赖，并行发起；但 todo 快照仍要先于 TODO_CHANGED 订阅与活跃委托回填
+  it('任务树与 todo 快照并行发起：任务树还没返回时 todo 快照已发出，且订阅 / Git 历史不被任务树卡住', async () => {
+    let releaseTree!: (rows: unknown[]) => void
+    mocks.listTasks.mockImplementation(() => new Promise<unknown[]>((res) => { releaseTree = res }))
+    mountHost()
+    await flushPromises()
+
+    expect(mocks.listTasks, '任务树已发起').toHaveBeenCalledTimes(1)
+    expect(mocks.getTodoState, '任务树还挂着时 todo 快照已经发出（不再首尾相接）').toHaveBeenCalledTimes(1)
+    expect(mocks.subscribeStatus, '委托状态订阅不再等任务树').toHaveBeenCalledTimes(1)
+    expect(mockListen.mock.calls.map(c => String(c[0]))).toContain(EVENT.GIT_HISTORY_CHANGED)
+    expect(mocks.listActiveDelegations, 'todo 快照落地后即可回填，不等任务树').toHaveBeenCalledTimes(1)
+    releaseTree([])
+    await flushPromises()
+  })
+
+  it('todo 快照结算之前：不订阅 TODO_CHANGED、不回填活跃委托（回调要读 todoState）；结算后两件事照做', async () => {
+    let releaseTodo!: (state: null) => void
+    mocks.getTodoState.mockImplementation(() => new Promise<null>((res) => { releaseTodo = res }))
+    mountHost()
+    await flushPromises()
+
+    expect(mocks.getTodoState).toHaveBeenCalledTimes(1)
+    expect(mockListen.mock.calls.map(c => String(c[0]))).not.toContain(EVENT.TODO_CHANGED)
+    expect(mocks.listActiveDelegations, 'listActiveDelegations 必须在 loadTodo 结算之后').not.toHaveBeenCalled()
+
+    releaseTodo(null)
+    await flushPromises()
+    expect(mockListen.mock.calls.map(c => String(c[0]))).toContain(EVENT.TODO_CHANGED)
+    expect(mocks.listActiveDelegations).toHaveBeenCalledTimes(1)
+  })
+
+  it('todo 快照等待期间窗口被卸载：disposed 守卫生效，不再回填活跃委托、不订阅 TODO_CHANGED', async () => {
+    let releaseTodo!: (state: null) => void
+    mocks.getTodoState.mockImplementation(() => new Promise<null>((res) => { releaseTodo = res }))
+    const { host } = mountHost()
+    await flushPromises()
+    host.unmount()
+    wrapper = null
+
+    releaseTodo(null)
+    await flushPromises()
+    expect(mocks.listActiveDelegations).not.toHaveBeenCalled()
+    expect(mockListen.mock.calls.map(c => String(c[0]))).not.toContain(EVENT.TODO_CHANGED)
+  })
 })
 
 // 源码锚自批 258 起合并成全仓一份：判据在 tests/unit/subscriptionAwaitAnchor.test.ts

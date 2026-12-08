@@ -278,11 +278,15 @@ describe('电脑操作安全链：composable 竞态与生命周期', () => {
     fire(EVENT.CUA_EMERGENCY)
     await flushPromises()
     expect(api.desktopEmergencyReceived.value).toBe(true)
+    // Step 3：任务树不再是挂载链的闸门——它挂着时 todo 快照与后半段订阅（TODO_CHANGED）照常就位
+    expect(callbacks.has(EVENT.TODO_CHANGED)).toBe(true)
     wrapper!.unmount()
     wrapper = null
+    // 卸载后任务树迟到落地：不报错、不再产生新订阅（订阅在卸载前已全部已登记、已释放）
+    const subscribed = callbacks.size
     tree.resolve([])
     await flushPromises()
-    expect(callbacks.has(EVENT.TODO_CHANGED)).toBe(false)
+    expect(callbacks.size).toBe(subscribed)
   })
 
   it.each([EVENT.GOAL_STATE, EVENT.CONFIG_CHANGED, EVENT.CUA_HOTKEY_STATUS, EVENT.CUA_EMERGENCY])('%s 刷新真实只读查询', async event => {

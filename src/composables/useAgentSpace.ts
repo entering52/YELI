@@ -579,9 +579,11 @@ export function useAgentSpace() {
     })
     void refreshDesktopSafety()
 
-    // 其余数据链保持原顺序，任务树读失败不阻断后续订阅（批 255）。
-    await reloadTaskTree()
-    if (disposed) return
+    // 其余数据链：任务树与 todo 快照互不依赖，一起发起（原先 await 任务树 → ……订阅…… → await todo，两次读库首尾相接）。
+    // 两个读都不 reject（读失败降级静默，批 255）。任务树首轮读取不必等：失败在 reloadTaskTree 内部留痕，
+    // 迟到事件的重载由代次守卫保证认最新一次。
+    void reloadTaskTree()
+    const todoLoad = loadTodo()
 
     // 订阅委托状态变更，自动更新历史 + 任务树
     const RELOAD_STATES = new Set(['completed', 'failed', 'timeout', 'cancelled', 'open', 'retrying'])
@@ -659,8 +661,10 @@ export function useAgentSpace() {
       listen(EVENT.GIT_HISTORY_CHANGED, () => { loadGitHistory() })
     )
 
-    // 拉取 todo/plan 快照（读类降级静默，不中止挂载）
-    await loadTodo()
+    // todo/plan 快照（读类降级静默，不中止挂载）：与任务树并行发起，这里只等它落地。
+    // 必须等 —— ① TODO_CHANGED 订阅要排在快照之后，免得早到的增量被更旧的快照盖掉；
+    // ② 下面 listActiveDelegations() 的回调要读 todoState 去绑定委托标题。
+    await todoLoad
     if (disposed) return
 
     // 拉取活跃委托（窗口打开前已运行的子代理：ProcessManager list_active → 委托执行卡；

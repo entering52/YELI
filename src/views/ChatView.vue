@@ -327,12 +327,37 @@ const handleAttachMedia = async () => {
 // ⚠️ 订阅注册**不许在这条链上 await**（批 258）：`listeners.track()` 本来就收未 resolve 的注册（失败只 warn、dispose 后迟到即释放）；await 把失败抢回直线控制流 ⇒ 一路被拒带走其后全部订阅与链尾的媒体台账补拉、搜索跳转，而聊天室看着完全正常，只剩一句 console。
 onMounted(async () => {
   try {
-    // 恢复侧边栏展开状态（持久化于 chat.sidebarOpen）——置于链首并放行挂载：
-    // SessionSidebar 直接以最终状态渲染，不播关闭动画；后续步骤失败也不影响侧边栏可用
-    const savedSidebarOpen = await useRustConfig().get<boolean>('chat.sidebarOpen').catch(() => null)
+    // 互不依赖的只读配置 / 会话列表并行拉取（原先三段串行：侧栏状态 → 会话列表 → ……链尾再读搜索跳转）。
+    // 三路各自容错：任一路读挂不能带走其余两路，更不能中断后面的订阅注册（批 258）。
+    const [savedSidebarOpen, jumpConfig] = await Promise.all([
+      useRustConfig().get<boolean>('chat.sidebarOpen').catch(() => null),
+      useRustConfig().get<{ messageId: number; sessionId: string } | null>('chat.searchJump')
+        .catch((e) => { console.warn('[chat] 读取搜索跳转位失败:', e); return null }),
+      loadSessions().catch((e) => { console.error('[chat] 会话列表加载失败:', e) }),
+    ])
+    // 恢复侧栏展开状态（持久化于 chat.sidebarOpen）：SessionSidebar 直接以最终状态渲染，不播关闭动画
     if (typeof savedSidebarOpen === 'boolean') isSidebarOpen.value = savedSidebarOpen
     sidebarReady.value = true
-    await loadSessions()
+
+    // 搜索跳转要在 initSessionListener 之前把目标会话立为当前会话：监听器一旦就位，后续事件都按当前会话判断。
+    // 目标会话的历史载入只发起一次（useChat 在有跳转位时不自己载入历史），与下面的订阅注册并行，链尾再收口。
+    // 写配置失败（含降级）只影响下次打开时的会话指针，不该让用户点进来看不到搜到的那条消息。
+    let jumpLoad: Promise<void> | null = null
+    if (jumpConfig) {
+      activeSessionId.value = jumpConfig.sessionId
+      try {
+        // P12: 两个 set 相互独立，并行执行
+        await Promise.all([
+          useRustConfig().set('chat.searchJump', null),
+          useRustConfig().set('session.activeId', jumpConfig.sessionId),
+        ])
+      } catch (err) {
+        // CONFIG_UNAVAILABLE：降级状态由全局 ConfigDegradedBanner 呈现，此处吞掉避免未处理拒绝（绝不虚报保存成功）
+        if (!isConfigDegradedError(err)) console.error('[chat] 搜索跳转位写回失败:', err)
+      }
+      jumpLoad = loadChatHistory(jumpConfig.sessionId)
+        .catch((e) => { console.warn('[chat] 搜索跳转会话历史载入失败:', e) })
+    }
     await initSessionListener()
     // Agent 任务进度监听（agent://progress → 输入框上方进度条）
     initAgentProgress().catch(e => console.warn('[chat] agent progress init failed:', e))
@@ -417,20 +442,8 @@ onMounted(async () => {
     // 补一次台账：进度事件不补发，窗口重开后不拉就永远看不到那张卡
     void seedMediaTasks()
 
-    const jumpConfig = await useRustConfig().get<{ messageId: number; sessionId: string } | null>('chat.searchJump')
-    if (jumpConfig) {
-      // P12: 两个 set 相互独立，并行执行；loadChatHistory 依赖 jumpConfig.sessionId（参数传入，不依赖 set 完成）
-      try {
-        await Promise.all([
-          useRustConfig().set('chat.searchJump', null),
-          useRustConfig().set('session.activeId', jumpConfig.sessionId),
-        ])
-      } catch (err) {
-        if (!isConfigDegradedError(err)) throw err
-        // CONFIG_UNAVAILABLE：降级状态由全局 ConfigDegradedBanner 呈现，此处吞掉避免未处理拒绝（绝不虚报保存成功）
-      }
-      await loadChatHistory(jumpConfig.sessionId)
-    }
+    // 搜索跳转的历史载入在链尾收口（已在上面与订阅注册并行发起；内部自带 catch，不会拒绝）
+    await jumpLoad
   } catch (err) {
     console.error('[ChatView] onMounted init failed:', err)
   }
