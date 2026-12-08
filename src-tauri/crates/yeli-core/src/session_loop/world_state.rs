@@ -434,31 +434,36 @@ pub(crate) async fn build_world_core<R: tauri::Runtime>(
 /// 远程渠道不得带出桌面信息（安全边界，对齐 a2a 无工具原则）。
 /// 缓存缺失（总开关关/未采样）返回空串，不占 token。
 pub(crate) fn build_environment_block<R: tauri::Runtime>(app: &AppHandle<R>) -> String {
-    match app.try_state::<crate::session_loop::env_perception::EnvSnapshotCache>() {
+    match app.try_state::<crate::session_loop::perception::snapshot::EnvSnapshotCache>() {
         Some(cache) => match cache.snapshot() {
             Some(snap) => {
                 // 活动语义（PR-11）：从同一缓存取累积视图（活动历史 + 上下文 + 阻塞态 + 延迟素材）
-                let view = cache.view();
-                let block =
-                    crate::session_loop::env_perception::build_environment_block(&snap, &view);
-                // 延迟素材**在注入那一刻消费**：「留到下次对话说」的下一次对话已经来了。
-                // 不消费的话，同一条素材会在每个回合里重复出现直到过期——那既浪费
-                // token，也会让她反复提同一件事（用户视角就是"她记性不好反而更烦"）。
-                // 只在**非空注入**时消费（IM 路径不注入本块，故不会走到这里）。
-                let ids = crate::session_loop::env_perception::injected_deferred_ids(&view);
+                // 派生的「注入视图」已按重注冷却（120s）过滤：块渲染与 `injected_deferred_ids` 读同一份。
+                let now = crate::session_loop::perception::store::now_epoch();
+                let view = cache.view_for_injection(now);
+                let block = crate::session_loop::perception::snapshot::build_environment_block(
+                    &snap, &view,
+                );
+                // 延迟素材**软消费**：注入只记内存计数（第 1 次不动库），第 `DEFERRED_MAX_INJECTIONS`
+                // 次才 `consume_deferred` 核销——用户当轮只是顺手问个具体问题、模型没提起关怀时，
+                // 素材不会永久丢。每条两次注入间隔 ≥ 120s，不会连续两轮反复唠叨。
+                // 只在**非空注入**时走（IM 路径不注入本块，故不会到这里）。
+                let ids = crate::session_loop::perception::snapshot::injected_deferred_ids(&view);
                 if !ids.is_empty() {
-                    if let Some(anima) = app.try_state::<crate::anima::commands::AnimaState>() {
-                        let conn = anima.conn.clone();
-                        let now = crate::session_loop::perception::store::now_epoch();
-                        let guard = conn.lock();
-                        for id in ids {
-                            if let Err(e) = crate::session_loop::perception::store::consume_deferred(
-                                &guard, &id, now,
-                            ) {
+                    let anima = app.try_state::<crate::anima::commands::AnimaState>();
+                    cache.commit_deferred_injection(&ids, now, |id| {
+                        let Some(anima) = &anima else { return false };
+                        let guard = anima.conn.lock();
+                        match crate::session_loop::perception::store::consume_deferred(
+                            &guard, id, now,
+                        ) {
+                            Ok(()) => true,
+                            Err(e) => {
                                 tracing::warn!("延迟素材标记消费失败（{id}）: {e}");
+                                false
                             }
                         }
-                    }
+                    });
                 }
                 block
             }

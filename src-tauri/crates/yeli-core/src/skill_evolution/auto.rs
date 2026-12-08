@@ -60,7 +60,7 @@ async fn tick<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let dir = super::data_dir(app);
     let last = dir.as_deref().map(load_last).unwrap_or(0);
     let (idle, locked) = app
-        .try_state::<crate::session_loop::env_perception::EnvSnapshotCache>()
+        .try_state::<crate::session_loop::perception::snapshot::EnvSnapshotCache>()
         .and_then(|c| c.snapshot())
         .map(|s| (s.idle_secs, s.locked))
         .unwrap_or((None, None));

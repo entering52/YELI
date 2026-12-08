@@ -751,7 +751,7 @@ async fn fire_once<R: tauri::Runtime>(
             Err(_) => return false,
         };
         let env_snap = app
-            .try_state::<crate::session_loop::env_perception::EnvSnapshotCache>()
+            .try_state::<crate::session_loop::perception::snapshot::EnvSnapshotCache>()
             .and_then(|c| c.snapshot());
         (recent, env_snap)
     };
@@ -769,10 +769,10 @@ async fn fire_once<R: tauri::Runtime>(
                 // 需要另行取一次——缓存取用是纳秒级的状态表查找，不值得为省它
                 // 把上面的元组改成复合类型。
                 let view = app
-                    .try_state::<crate::session_loop::env_perception::EnvSnapshotCache>()
+                    .try_state::<crate::session_loop::perception::snapshot::EnvSnapshotCache>()
                     .map(|c| c.view())
                     .unwrap_or_default();
-                crate::session_loop::env_perception::build_environment_block(s, &view)
+                crate::session_loop::perception::snapshot::build_environment_block(s, &view)
             })
             .unwrap_or_default()
     } else {
@@ -813,7 +813,7 @@ async fn fire_once<R: tauri::Runtime>(
     // L8 修复（code review 2026-08-31）：路由判定重取感知快照——上方快照取自
     // LLM 生成之前（可达数十秒前），锁屏/离开状态可能已变化，陈旧判定会错发 IM。
     let env_snap = app
-        .try_state::<crate::session_loop::env_perception::EnvSnapshotCache>()
+        .try_state::<crate::session_loop::perception::snapshot::EnvSnapshotCache>()
         .and_then(|c| c.snapshot())
         .or(env_snap);
     let (locked, idle, fg_app) = match env_snap.as_ref() {
@@ -871,6 +871,7 @@ async fn fire_once<R: tauri::Runtime>(
             app,
             &delivery::live_gate_input(app, Purpose::FloatWindow),
             &message,
+            None, // 自发想念统一温柔（DEFAULT_CARE_EMOTION = happy）
         )
         .await;
     }

@@ -39,6 +39,7 @@ use crate::session_loop::perception::candidates::{
     self, CandidateInput, CandidateKind, MemoryVerdict,
 };
 use crate::session_loop::perception::care::{self, DeferInput, DeferredEligibility, TimingInput};
+use crate::session_loop::perception::care_window;
 use crate::session_loop::perception::delivery;
 use crate::session_loop::perception::gate::{self, DenyReason, GateInput, GateVerdict, Purpose};
 use crate::session_loop::perception::llm_gate::{LlmGate, LlmGateConfig, LlmGateOutcome};
@@ -115,6 +116,7 @@ async fn user_chatting_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool
 /// 它持有 DB 连接：**事件先落库再唤醒**（事务性发件箱，见 `submit`）。
 #[derive(Clone)]
 pub struct CareHandle {
+    /// 唤醒信号，载荷 = 事件的**规则名**（批窗等待据此判强时效，见 `care_window`）
     tx: UnboundedSender<String>,
     conn: Arc<parking_lot::Mutex<Connection>>,
 }
@@ -161,7 +163,7 @@ impl CareHandle {
         }
         // 唤醒：**失败也无所谓**——行已在库里。这正是"DB 是队列、通道只是信号"的好处：
         // 内存通道可以丢、可以满、可以断，队列的完整性不受影响。
-        let _ = self.tx.send(id);
+        let _ = self.tx.send(event.rule);
         true
     }
 
@@ -316,13 +318,33 @@ async fn run_loop<R: tauri::Runtime>(
         let mut pending = load_pending(&app, CARE_BATCH_MAX_EVENTS as i64);
         if pending.is_empty() {
             // 真没活了 → 等唤醒（无事件时零开销阻塞）
-            match rx.recv().await {
-                Some(_) => {}
-                None => break, // 发送端全部 drop = 进程在关机
+            let Some(first_rule) = rx.recv().await else {
+                break; // 发送端全部 drop = 进程在关机
+            };
+            // 批窗：给同伴一点时间攒进来。它同时是"最迟多久必须处理"的上界；
+            // 强时效事件 / 队列攒满则提前结束，停机则立即退出（见 `care_window`）。
+            let window =
+                std::time::Duration::from_secs(gate.config().batch_window_secs.max(1) as u64);
+            let queue_len = || {
+                app.try_state::<AnimaState>()
+                    .map(|a| {
+                        let g = a.conn.lock();
+                        store::care_queue_len(&g).unwrap_or(0)
+                    })
+                    .unwrap_or(0)
+            };
+            let end = care_window::wait_batch_window(
+                &mut rx,
+                &first_rule,
+                window,
+                CARE_BATCH_MAX_EVENTS as i64,
+                &anima_running,
+                queue_len,
+            )
+            .await;
+            if end.should_exit() {
+                break; // 没处理的行还在持久化队列里，下次启动会被捞起
             }
-            // 批窗：给同伴一点时间攒进来。它同时是"最迟多久必须处理"的上界。
-            let window = gate.config().batch_window_secs.max(1) as u64;
-            tokio::time::sleep(std::time::Duration::from_secs(window)).await;
             pending = load_pending(&app, CARE_BATCH_MAX_EVENTS as i64);
         }
         if pending.is_empty() {
@@ -803,7 +825,13 @@ async fn deliver_care<R: tauri::Runtime>(
         ("", None) => "……".to_string(),
         _ => decision.reason.clone(),
     };
-    delivery::deliver(app, input, &content).await;
+    delivery::deliver(
+        app,
+        input,
+        &content,
+        batch.last().and_then(|e| care_emotion_for_rule(&e.rule)),
+    )
+    .await;
 }
 
 /// 入 DeferredCare 池（**过期优先于投递**：到点即静默淘汰）。返回是否真的入池。
@@ -1059,6 +1087,18 @@ fn last_delivery_at(conn: &Connection) -> Option<i64> {
 /// 晚一点说仍然成立（"刚才是不是一直在写代码呀"）。
 pub fn expires_fast_rule(rule: &str) -> bool {
     matches!(rule, "late_night" | "focus_streak")
+}
+
+/// 触发规则 → 关怀的语境情绪（canonical）。`None` = 回落 `delivery::DEFAULT_CARE_EMOTION`（happy）。
+///
+/// 深夜劝睡（`late_night`）用 `sleepy`：“该睡了”的语境里开心脸不对劲。其余规则不单独定制。
+/// 规则 id 以评分权重表为准：原实现的 `late_night_work` 已统一改名 `late_night`，不再存在。
+/// 返回值再经 `delivery::resolve_care_emotion` 归一，所以这里写错只会回落、不会报错。
+pub fn care_emotion_for_rule(rule: &str) -> Option<&'static str> {
+    match rule {
+        "late_night" => Some("sleepy"),
+        _ => None,
+    }
 }
 
 /// 由评分结果判定该事件是否值得进入关怀通路（`Route::CareLlmQueue`）。
@@ -1730,5 +1770,28 @@ mod tests {
                 "{durable} 是回顾性事件，可以晚点说"
             );
         }
+    }
+
+    /// 规则 → 情绪：只有深夜劝睡定制 sleepy，其余回落默认（happy）；映射结果必须是 canonical，
+    /// 且经 `resolve_care_emotion` 后不被改写。
+    #[test]
+    fn test_care_emotion_for_rule() {
+        assert_eq!(care_emotion_for_rule("late_night"), Some("sleepy"));
+        for other in [
+            "long_session_end",
+            "focus_streak",
+            "away_return",
+            "screen_unlock",
+            "battery_unplug",
+            "late_night_work", // 旧名已删，不再是规则 id
+            "",
+        ] {
+            assert_eq!(care_emotion_for_rule(other), None, "{other}");
+        }
+        assert_eq!(delivery::resolve_care_emotion(Some("sleepy")), "sleepy");
+        assert_eq!(
+            delivery::resolve_care_emotion(care_emotion_for_rule("long_session_end")),
+            delivery::DEFAULT_CARE_EMOTION
+        );
     }
 }

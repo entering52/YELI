@@ -389,15 +389,25 @@ async fn smoke_mock_care_pipeline_gate_allowed_fans_out_all_channels() {
     );
     assert_eq!(run.float_shows[0]["content"], CARE_REASON);
 
-    // act + tts：恰好各 1 次 agent://body-act，且是 A 的 BodyActPayload 线格式
+    // act + tts：恰好各 1 次 agent://body-act，且是 A 的 BodyActPayload 线格式。
+    // act 情绪与浮窗配图表情同源（long_session_end 无定制 → DEFAULT_CARE_EMOTION = happy），不再分裂。
     assert_eq!(
         run.body_acts,
         vec![
-            serde_json::json!({"kind": "emotion", "emotion": "sad"}),
+            serde_json::json!({"kind": "emotion", "emotion": "happy"}),
             serde_json::json!({"kind": "speak", "text": CARE_REASON}),
         ],
-        "act = canonical 情绪 sad；tts = body-act kind=speak（与 speak 工具同一前端路径）"
+        "act = 与浮窗同一个 canonical 情绪 happy；tts = body-act kind=speak（与 speak 工具同一前端路径）"
     );
+    let image = run.float_shows[0]["image"]
+        .as_str()
+        .expect("浮窗应带表情配图");
+    let float_emotion = crate::ai_chat::tools::sticker::catalog()
+        .iter()
+        .find(|s| image == format!("/stickers/{}", s.file))
+        .map(|s| s.emotion.as_str())
+        .expect("配图应在内置目录里");
+    assert_eq!(float_emotion, "happy", "浮窗配图情绪必须与 act 一致");
 }
 
 /// 单通道：只选 bubble 时，轻气泡（notice 样式）确实出现——证明上一条里 bubble 的缺席
@@ -421,6 +431,7 @@ async fn smoke_mock_care_pipeline_bubble_only_emits_notice() {
         &[crate::session_loop::perception::delivery::CareChannel::Bubble],
         &input,
         CARE_REASON,
+        None,
     )
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -506,8 +517,8 @@ async fn smoke_mock_delivery_counts_only_actually_shown_float() {
     let float_ev = collect(&h, EVENT_FLOAT_SHOW);
     reset_rate_limit_for_test();
     let input = live_gate_input(&h, Purpose::ProactiveBubble);
-    let first = deliver_channels(&h, &[CareChannel::Float], &input, CARE_REASON).await;
-    let second = deliver_channels(&h, &[CareChannel::Bubble], &input, CARE_REASON).await; // 5s 内 ⇒ 被限流
+    let first = deliver_channels(&h, &[CareChannel::Float], &input, CARE_REASON, None).await;
+    let second = deliver_channels(&h, &[CareChannel::Bubble], &input, CARE_REASON, None).await; // 5s 内 ⇒ 被限流
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(first, vec![CareChannel::Float], "首个浮窗应真的弹出并计入");
     assert!(

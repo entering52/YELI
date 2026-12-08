@@ -36,11 +36,3 @@ pub mod perception;
 pub mod posture;
 pub mod types;
 pub mod world_state;
-
-/// 兼容别名：阶段 2 的 `session_loop::env_perception` 路径。
-///
-/// PR-0 纯搬运（`env_perception.rs` → `perception/snapshot.rs`）时保留，使既有
-/// 调用点零改动。三个调用方会在各自被触及的 PR 中迁到 `perception::snapshot::`：
-/// `<crate>::session_loop::world_state`（PR-11）、`anima::spontaneous`（PR-9）、
-/// 壳层 `lib.rs`（PR-13）。全部迁完后删除本别名。
-pub use perception::snapshot as env_perception;

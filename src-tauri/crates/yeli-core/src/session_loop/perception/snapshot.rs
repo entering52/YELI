@@ -218,6 +218,8 @@ pub struct EnvSnapshotCache {
     snapshot: Arc<Mutex<SnapshotState>>,
     /// 感知视图（活动/上下文/阻塞态）
     view: Arc<Mutex<PerceptionView>>,
+    /// 延迟素材的软消费状态（注入计数 + 重注冷却，见 `deferred_inject`）
+    pub(super) deferred_inject: Arc<Mutex<super::deferred_inject::DeferredInjectState>>,
     /// 采样线程运行标志（false = 退出循环；ConfigManager 不可用时的兜底总开关）
     running: Arc<std::sync::atomic::AtomicBool>,
     /// 事件泵控制块（PR-2）。全部是无锁原子，故可直接作为字段（无需 Mutex）：
@@ -242,7 +244,7 @@ impl EnvSnapshotCache {
         self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn store_view(&self, v: PerceptionView) {
+    pub(super) fn store_view(&self, v: PerceptionView) {
         *self.view.lock().unwrap_or_else(|e| e.into_inner()) = v;
     }
 
@@ -1390,6 +1392,7 @@ const DEFERRED_BLOCK_MAX_ITEMS: usize = 3;
 /// 会在每个回合里重复出现，直到过期。
 ///
 /// ⚠️ 与 `build_environment_block` 的选取逻辑必须一致（同一个 `.take(N)`）；
+/// 两者必须读**同一份**视图——注入时用 `EnvSnapshotCache::view_for_injection`（已按重注冷却过滤）。
 /// 有测试钉住这一点。
 pub fn injected_deferred_ids(view: &PerceptionView) -> Vec<String> {
     view.deferred

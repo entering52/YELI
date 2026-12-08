@@ -13,6 +13,7 @@
 // warning——此处 allow 仅压该噪音，真实链接错误仍会正常 fail。
 #![allow(linker_messages)]
 
+use session_loop::perception::snapshot::EnvSnapshotCache;
 pub use yeli_core::*;
 pub use yeli_protocol;
 
@@ -176,7 +177,7 @@ async fn ordered_shutdown(app: &AppHandle) {
     // 环境感知采样线程退出（具身阶段 2）：`stop()` 只翻标志 + 打断泵，**不阻塞调用方**
     // （采样线程自己最长 30s 退出，但关机不等它）。放在 checkpoint 之前，让最后一个
     // 后台写者在收口前停下来（`EnvSnapshotCache::stop` 自己的注释就写着"关机路径只有 3s 预算"）。
-    if let Some(env_cache) = app.try_state::<session_loop::env_perception::EnvSnapshotCache>() {
+    if let Some(env_cache) = app.try_state::<EnvSnapshotCache>() {
         env_cache.stop();
     }
 
@@ -355,7 +356,7 @@ pub fn run() {
         .manage(session_loop::types::TurnPartsRegistry::default())
         // 环境感知快照缓存（具身智能阶段 2 · PR1）：setup 内启动常驻采样线程，
         // world_state::build_environment_block 读取生成 <environment> 上下文块
-        .manage(session_loop::env_perception::EnvSnapshotCache::new())
+        .manage(EnvSnapshotCache::new())
         // ToolRouter 请求级路由索引（codex ToolRouter/registry 对齐，2026-08-28）:
         // stream 注入段组装 builtin+MCP+plugin 路由表并按 request_id 登记，
         // dispatch 侧 tool_loop 优先查路由（MCP server 直连 / Dynamic 第四执行路）
@@ -1134,7 +1135,7 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
     // 并清空快照（「关了就绝不采样」），子开关变化 60s 内自动生效，
     // 无需 config 监听收敛（config://changed 只服务 mouse poller，见下）。
     // perception.enabled（2026-10-14 起默认开）被用户关掉时钩子不注册、线程只在心跳醒来（开销可忽略）。
-    if let Some(env_cache) = app.try_state::<session_loop::env_perception::EnvSnapshotCache>() {
+    if let Some(env_cache) = app.try_state::<EnvSnapshotCache>() {
         env_cache.spawn_sampler(&app_handle);
     }
 

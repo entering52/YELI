@@ -15,20 +15,29 @@
 
 use tauri::{Emitter, Manager};
 
-use crate::ai_chat::tools::live2d_act::BodyActPayload;
+use crate::ai_chat::tools::live2d_act::{normalize_emotion, BodyActPayload};
 use crate::ai_chat::tools::speak;
 use crate::events::EVENT_BODY_ACT;
-use crate::session_loop::env_perception::EnvSnapshotCache;
 use crate::session_loop::perception::blockers;
 use crate::session_loop::perception::gate::{self, GateInput, GateVerdict, Purpose};
+use crate::session_loop::perception::snapshot::EnvSnapshotCache;
 
 /// 配置键：通道集合（字符串数组）
 pub const CHANNELS_KEY: &str = "perception.care.channels";
-/// Act 通道的固定情绪（决策值，不取自 LLM 文本）。必须是 8 个 canonical 情绪之一——
-/// 前端 `applyEmotionToModel` 只认 canonical（非法值归一成 null → 无表情无动作 → 通道静默失效）。
-/// 选 `sad` 而非 `thinking`：关怀 = 同情/担忧，`sad` 是 8 个里最贴近的、预设表情最完整的一档；
-/// `thinking` 同时是「LLM 正在思考」的状态情绪，用在关怀上会被读成发呆。
-const ACT_EMOTION: &str = "sad";
+/// 默认关怀情绪（决策值，不取自 LLM 文本）。必须是 8 个 canonical 情绪之一——前端
+/// `applyEmotionToModel` 只认 canonical（非法值归一成 null → 无表情无动作 → 通道静默失效），
+/// `show_float` 对非法 `emotion` 直接报错（整条关怀丢失）。
+/// 选 `happy`：主动关怀统一温柔。此前 Act 固定 `sad`、浮窗固定 `happy`，同一条关怀会出现
+/// 「Live2D 悲伤 + 浮窗表情包开心」的分裂；现在 Act / Float / Bubble 共用
+/// [`resolve_care_emotion`] 解出的**同一个值**，不再各自硬编码。
+pub const DEFAULT_CARE_EMOTION: &str = "happy";
+
+/// 本轮关怀的统一情绪：调用方给的语境情绪经 `normalize_emotion` 归一（别名 → canonical），
+/// 缺省或不认识 → [`DEFAULT_CARE_EMOTION`]。扇出入口只调一次，保证各通道载荷逐字一致。
+pub(crate) fn resolve_care_emotion(raw: Option<&str>) -> &'static str {
+    raw.and_then(normalize_emotion)
+        .unwrap_or(DEFAULT_CARE_EMOTION)
+}
 
 /// 投递通道。写成枚举而非字符串：决策值只能是这四个之一。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -119,9 +128,9 @@ fn body_act(kind: &'static str, emotion: Option<&str>, text: Option<String>) -> 
     }
 }
 
-/// Act 通道的载荷（决策值，不含任何 LLM 文本）
-fn act_payload() -> BodyActPayload {
-    body_act("emotion", Some(ACT_EMOTION), None)
+/// Act 通道的载荷（决策值，不含任何 LLM 文本；`emotion` 必须已经过 `resolve_care_emotion`）
+fn act_payload(emotion: &str) -> BodyActPayload {
+    body_act("emotion", Some(emotion), None)
 }
 
 /// Tts 通道的载荷：与 `speak` 工具同一事件、同一 `kind=speak`，前端 `useBodyAct` 只在 hub 窗口朗读。
@@ -131,23 +140,26 @@ fn tts_payload(content: &str) -> BodyActPayload {
     body_act("speak", None, Some(text))
 }
 
-/// 关怀浮窗的猫娘表情（`CANONICAL_EMOTIONS` 合法值）：主动关怀统一温柔开心，不走 show_float 的
-/// neutral/happy 轮换默认值——轮换会让同一类关怀时而面无表情。
-pub(crate) const CARE_FLOAT_EMOTION: &str = "happy";
-
-fn float_args(content: &str, style: &str) -> String {
-    serde_json::json!({ "content": content, "style": style, "emotion": CARE_FLOAT_EMOTION })
-        .to_string()
+/// 浮窗参数：`emotion` 必须已经过 `resolve_care_emotion`（show_float 据此挑猫娘表情配图，
+/// 不走它的 neutral/happy 轮换默认值——轮换会让同一类关怀时而面无表情）。
+fn float_args(content: &str, style: &str, emotion: &str) -> String {
+    serde_json::json!({ "content": content, "style": style, "emotion": emotion }).to_string()
 }
 
 /// 扇出：先 `route_channels`，再逐个放行通道投递。返回**实际投递**的通道
 /// （Tts 在语音关闭 `tts.enabled=false` 时被静默跳过，不在返回值里）。
+///
+/// `emotion`：本轮关怀的语境情绪（`None` → [`DEFAULT_CARE_EMOTION`]；别名经 `normalize_emotion`
+/// 归一，不认识的值同样回落）。**只解析一次**，Float / Bubble 的 show_float 参数与 Act 的
+/// body-act 载荷用同一个 canonical 值。
 pub async fn deliver_channels<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     channels: &[CareChannel],
     input: &GateInput,
     content: &str,
+    emotion: Option<&str>,
 ) -> Vec<CareChannel> {
+    let emotion = resolve_care_emotion(emotion);
     let allowed = route_channels(channels, input);
     let mut delivered = Vec::with_capacity(allowed.len());
     for ch in allowed {
@@ -157,7 +169,7 @@ pub async fn deliver_channels<R: tauri::Runtime>(
             CareChannel::Float => {
                 if !crate::ai_chat::tools::float_window::show_float_tool_best_effort(
                     app,
-                    &float_args(content, "conversation"),
+                    &float_args(content, "conversation", emotion),
                 )
                 .await
                 {
@@ -167,7 +179,7 @@ pub async fn deliver_channels<R: tauri::Runtime>(
             CareChannel::Bubble => {
                 if !crate::ai_chat::tools::float_window::show_float_tool_best_effort(
                     app,
-                    &float_args(content, "notice"),
+                    &float_args(content, "notice", emotion),
                 )
                 .await
                 {
@@ -175,7 +187,7 @@ pub async fn deliver_channels<R: tauri::Runtime>(
                 }
             }
             CareChannel::Act => {
-                if let Err(e) = app.emit(EVENT_BODY_ACT, act_payload()) {
+                if let Err(e) = app.emit(EVENT_BODY_ACT, act_payload(emotion)) {
                     tracing::warn!("body-act(emotion) 事件发送失败：{e}");
                 }
             }
@@ -193,17 +205,18 @@ pub async fn deliver_channels<R: tauri::Runtime>(
     delivered
 }
 
-/// 读配置的通道集合并扇出（配置缺失/非法 → 默认通道）。
+/// 读配置的通道集合并扇出（配置缺失/非法 → 默认通道）。`emotion` 语义见 [`deliver_channels`]。
 pub async fn deliver<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     input: &GateInput,
     content: &str,
+    emotion: Option<&str>,
 ) -> Vec<CareChannel> {
     let raw = app
         .try_state::<crate::config::ConfigManager<R>>()
         .and_then(|cm| cm.get::<Vec<String>>(CHANNELS_KEY))
         .unwrap_or_else(|| vec!["bubble".to_string()]);
-    deliver_channels(app, &parse_channels(&raw), input, content).await
+    deliver_channels(app, &parse_channels(&raw), input, content, emotion).await
 }
 
 /// 为「没有关怀事件上下文」的调用方（自发想念）现取客观状态组 `GateInput`。
@@ -390,6 +403,7 @@ mod tests {
             &[CareChannel::Act, CareChannel::Tts],
             &blocked,
             "hi",
+            None,
         )
         .await;
         settle().await;
@@ -408,42 +422,55 @@ mod tests {
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
         let events = collect(&handle, EVENT_BODY_ACT);
-        let got = deliver_channels(&handle, &[CareChannel::Act], &open_input(), "hi").await;
+        let got = deliver_channels(&handle, &[CareChannel::Act], &open_input(), "hi", None).await;
         settle().await;
         assert_eq!(got, vec![CareChannel::Act]);
         let evs = events.lock().unwrap();
         assert_eq!(evs.len(), 1);
         assert_eq!(
             evs[0],
-            serde_json::json!({"kind": "emotion", "emotion": ACT_EMOTION})
+            serde_json::json!({"kind": "emotion", "emotion": DEFAULT_CARE_EMOTION})
         );
     }
 
-    /// Act 的固定情绪必须是 8 个 canonical 之一（与 `src/live2d/emotion.ts` 同源；"worried" 之类
-    /// 非 canonical 值会被前端 normalizeEmotion 归成 null ⇒ 通道静默失效）。
+    /// 默认关怀情绪必须是 8 个 canonical 之一（与 `src/live2d/emotion.ts` 同源；"worried" 之类
+    /// 非 canonical 值会被前端 normalizeEmotion 归成 null ⇒ 通道静默失效）；解析函数对别名归一、
+    /// 对缺省/不认识的值回落默认。
     #[test]
-    fn act_emotion_is_canonical() {
-        use crate::ai_chat::tools::live2d_act::{normalize_emotion, CANONICAL_EMOTIONS};
+    fn default_care_emotion_is_canonical_and_resolution_falls_back() {
+        use crate::ai_chat::tools::live2d_act::CANONICAL_EMOTIONS;
         assert!(
-            CANONICAL_EMOTIONS.contains(&ACT_EMOTION),
-            "{ACT_EMOTION} 不在 canonical 集合 {CANONICAL_EMOTIONS:?}"
+            CANONICAL_EMOTIONS.contains(&DEFAULT_CARE_EMOTION),
+            "{DEFAULT_CARE_EMOTION} 不在 canonical 集合 {CANONICAL_EMOTIONS:?}"
         );
         assert_eq!(
-            normalize_emotion(ACT_EMOTION),
-            Some(ACT_EMOTION),
+            normalize_emotion(DEFAULT_CARE_EMOTION),
+            Some(DEFAULT_CARE_EMOTION),
             "必须是归一化不动点，而不是靠别名表凑上的"
         );
         let ts = include_str!("../../../../../../src/live2d/emotion.ts");
         assert!(
-            ts.contains(&format!("'{ACT_EMOTION}',")),
-            "emotion.ts 的 CANONICAL_EMOTIONS 里没有 {ACT_EMOTION}"
+            ts.contains(&format!("'{DEFAULT_CARE_EMOTION}',")),
+            "emotion.ts 的 CANONICAL_EMOTIONS 里没有 {DEFAULT_CARE_EMOTION}"
         );
-        assert_eq!(act_payload().emotion.as_deref(), Some(ACT_EMOTION));
         assert_eq!(
-            normalize_emotion("worried"),
-            None,
-            "反例：worried 不是 canonical，也不在别名表里"
+            act_payload(DEFAULT_CARE_EMOTION).emotion.as_deref(),
+            Some("happy")
         );
+
+        // 解析：缺省 / 不认识 / 空串 → 默认；canonical 与别名 → canonical
+        assert_eq!(resolve_care_emotion(None), DEFAULT_CARE_EMOTION);
+        assert_eq!(resolve_care_emotion(Some("")), DEFAULT_CARE_EMOTION);
+        assert_eq!(
+            resolve_care_emotion(Some("worried")),
+            DEFAULT_CARE_EMOTION,
+            "反例：worried 不是 canonical，也不在别名表里 → 回落"
+        );
+        for e in CANONICAL_EMOTIONS {
+            assert_eq!(resolve_care_emotion(Some(e)), e);
+        }
+        assert_eq!(resolve_care_emotion(Some(" SLEEPY ")), "sleepy");
+        assert_eq!(resolve_care_emotion(Some("害羞")), "shy");
     }
 
     /// Tts 通道走 A 的前端朗读路径：同一事件 `agent://body-act`、`kind=speak`；
@@ -457,7 +484,7 @@ mod tests {
         let events = collect(&handle, EVENT_BODY_ACT);
 
         cm.set("tts.enabled", false).unwrap();
-        let got = deliver_channels(&handle, &[CareChannel::Tts], &open_input(), "hi").await;
+        let got = deliver_channels(&handle, &[CareChannel::Tts], &open_input(), "hi", None).await;
         settle().await;
         assert!(got.is_empty(), "语音关闭时 Tts 不算已投递");
         assert!(
@@ -466,8 +493,14 @@ mod tests {
         );
 
         cm.set("tts.enabled", true).unwrap();
-        let got =
-            deliver_channels(&handle, &[CareChannel::Tts], &open_input(), "该休息一下了").await;
+        let got = deliver_channels(
+            &handle,
+            &[CareChannel::Tts],
+            &open_input(),
+            "该休息一下了",
+            None,
+        )
+        .await;
         settle().await;
         assert_eq!(got, vec![CareChannel::Tts]);
         let evs = events.lock().unwrap();
@@ -482,7 +515,7 @@ mod tests {
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
         let events = collect(&handle, EVENT_BODY_ACT);
-        let got = deliver_channels(&handle, &[CareChannel::Tts], &open_input(), "hi").await;
+        let got = deliver_channels(&handle, &[CareChannel::Tts], &open_input(), "hi", None).await;
         settle().await;
         assert!(
             got.is_empty() && events.lock().unwrap().is_empty(),
@@ -507,22 +540,88 @@ mod tests {
         let cm = handle.state::<crate::config::ConfigManager<tauri::test::MockRuntime>>();
         cm.set("tts.enabled", true).unwrap();
         cm.set(CHANNELS_KEY, vec!["act", "tts"]).unwrap();
-        let got = deliver(&handle, &open_input(), "hi").await;
+        let got = deliver(&handle, &open_input(), "hi", None).await;
         assert_eq!(got, vec![CareChannel::Act, CareChannel::Tts]);
         assert_eq!(DEFAULT_CHANNELS, &[CareChannel::Bubble]);
     }
 
     /// 关怀浮窗（conversation / notice）都带规范情绪值：非法值会被 show_float 拒绝，整条关怀就丢了。
     #[test]
-    fn float_args_carry_a_canonical_emotion() {
-        use crate::ai_chat::tools::live2d_act::CANONICAL_EMOTIONS;
-        assert!(CANONICAL_EMOTIONS.contains(&CARE_FLOAT_EMOTION));
-        for style in ["conversation", "notice"] {
-            let v: serde_json::Value =
-                serde_json::from_str(&float_args("记得喝水", style)).unwrap();
-            assert_eq!(v["style"], style);
-            assert_eq!(v["content"], "记得喝水");
-            assert_eq!(v["emotion"], CARE_FLOAT_EMOTION);
+    fn float_args_carry_the_resolved_emotion() {
+        for emotion in crate::ai_chat::tools::live2d_act::CANONICAL_EMOTIONS {
+            for style in ["conversation", "notice"] {
+                let v: serde_json::Value =
+                    serde_json::from_str(&float_args("记得喝水", style, emotion)).unwrap();
+                assert_eq!(v["style"], style);
+                assert_eq!(v["content"], "记得喝水");
+                assert_eq!(v["emotion"], emotion);
+            }
         }
+    }
+
+    /// 同一轮扇出中，Act 的 body-act 情绪与浮窗配图表情的情绪完全一致，且均为 canonical：
+    /// Float / Bubble × 缺省 / canonical / 别名 / 不认识的值（后两类回落或归一）。
+    /// 浮窗侧经 `float://show` 的 `image` 反查内置表情目录的 emotion（show_float 按显式 emotion 选图）。
+    #[tokio::test]
+    async fn act_and_float_fan_out_with_one_identical_canonical_emotion() {
+        use crate::ai_chat::tools::live2d_act::CANONICAL_EMOTIONS;
+        use crate::ai_chat::tools::{float_window::reset_rate_limit_for_test, sticker};
+        use crate::events::EVENT_FLOAT_SHOW;
+        let _store_lock = crate::config::test_store_lock();
+        let _live = blockers::pin_detect_live(blockers::HardState::default);
+        let app = tauri::test::mock_builder()
+            .build(crate::test_support::isolated_mock_context())
+            .expect("mock app build failed");
+        let handle = app.handle().clone();
+        let acts = collect(&handle, EVENT_BODY_ACT);
+        let floats = collect(&handle, EVENT_FLOAT_SHOW);
+
+        let cases: [(Option<&str>, &str); 6] = [
+            (None, "happy"),
+            (Some("sleepy"), "sleepy"),
+            (Some("sad"), "sad"),
+            (Some("害羞"), "shy"),
+            (Some("worried"), "happy"),
+            (Some(""), "happy"),
+        ];
+        for ch in [CareChannel::Float, CareChannel::Bubble] {
+            for (raw, want) in cases {
+                reset_rate_limit_for_test();
+                acts.lock().unwrap().clear();
+                floats.lock().unwrap().clear();
+                let got = deliver_channels(
+                    &handle,
+                    &[CareChannel::Act, ch],
+                    &open_input(),
+                    "记得喝水",
+                    raw,
+                )
+                .await;
+                settle().await;
+                assert_eq!(got, vec![CareChannel::Act, ch], "{ch:?}/{raw:?}");
+
+                let acts = acts.lock().unwrap();
+                assert_eq!(acts.len(), 1, "{ch:?}/{raw:?}: {acts:?}");
+                let act_emotion = acts[0]["emotion"].as_str().expect("act 带 emotion");
+
+                let floats = floats.lock().unwrap();
+                assert_eq!(floats.len(), 1, "{ch:?}/{raw:?}: {floats:?}");
+                let image = floats[0]["image"].as_str().expect("浮窗应带表情配图");
+                let file = image.strip_prefix("/stickers/").expect("内置表情路径");
+                let float_emotion = sticker::catalog()
+                    .iter()
+                    .find(|s| s.file == file)
+                    .map(|s| s.emotion.as_str())
+                    .expect("配图应在内置目录里");
+
+                assert_eq!(
+                    act_emotion, float_emotion,
+                    "{ch:?}/{raw:?}: Act 与浮窗情绪分裂"
+                );
+                assert_eq!(act_emotion, want, "{ch:?}/{raw:?}");
+                assert!(CANONICAL_EMOTIONS.contains(&act_emotion));
+            }
+        }
+        reset_rate_limit_for_test();
     }
 }
