@@ -36,4 +36,5 @@ pub mod scores;
 pub mod snapshot;
 pub mod store;
 pub mod types;
+pub mod ui_cooldown;
 pub mod win_events;

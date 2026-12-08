@@ -21,7 +21,7 @@ use crate::events::{EVENT_BODY_ACT, EVENT_FLOAT_SHOW};
 use crate::session_loop::perception::activity::ContextState;
 use crate::session_loop::perception::blockers::HardState;
 use crate::session_loop::perception::care_runner::{self, score_rule_hit, CareEvent};
-use crate::session_loop::perception::scores::{Relevance, Route};
+use crate::session_loop::perception::scores::Route;
 use crate::session_loop::perception::store;
 use crate::session_loop::perception::types::{AppCategory, ContextKind};
 
@@ -155,11 +155,7 @@ fn real_event(
             cat,
             kind,
             duration_secs as f64,
-            if rule == "focus_streak" {
-                Relevance::SteadySameContext
-            } else {
-                Relevance::SessionBoundary
-            },
+            crate::session_loop::perception::scores::RULE_HIT_RELEVANCE,
             0.6,
             false,
             8,
@@ -203,13 +199,13 @@ fn real_event(
 ///    （再过 snapshot worker 的两条筛选：时长 ≥3600s ∧ 结束原因 ≠ Idle）→ 真 `score_rule_hit`
 ///    进 `CareLlmQueue` → 喂进真关怀链（队列 → run_loop → 门 → 四通道）→ 真的弹出。
 ///
-/// ② `focus_streak`（45 分钟专注跨越）：真 `ProactiveEngine` 命中 → 它的投递路径是**规则引擎自己的
-///    轻气泡**（`RuleHit::float_notice` → `dispatch_hit` → `show_float_*_best_effort(style=notice)`），
-///    与关怀 LLM 链是两条路。实测（本用例断言）：默认权重下它的评分**够不到** 0.70 的 LLM 档
-///    （care≈0.62；哪怕把疲劳与深夜都拉满，上界≈0.68 < 0.70，因为它的关联度只能是
-///    `SteadySameContext=0.3`）⇒ 它**永远不会**走关怀 LLM 链，只弹轻气泡。
-///    ⚠️ 这是**权重/阈值层面的既有事实，不是本批引入**：`DEFAULT_THRESHOLDS` 与 `WEIGHTS` 是
-///    code review 级的调优常量，本批不改——改善它属于产品调参决策（已写进交付报告）。
+/// ② `focus_streak`（45 分钟专注跨越）：真 `ProactiveEngine` 命中 → 轻气泡文案（`RuleHit::float_notice`）真的能弹出；
+///    评分档位按 Step 3 校准后的真实口径断言（基权0.75 + `RULE_HIT_RELEVANCE`）：
+///    - **深夜**的编程现场跨越 45 分钟 → `CareLlmQueue`（care≈0.76），由关怀链（NEVA）决定轻提醒/延迟，
+///      同一命中的轻气泡在 `dispatch_hit` 前被抓掉，不会双弹（见 `snapshot/care_dedupe_tests.rs`）；
+///    - **白天**仍落 `MemoryCandidate`（care≈0.69），轻气泡照常弹。
+///    轻气泡走 `delivery::show_rule_notice`（带规范情绪 + 180s 跨通道全局冷却）。
+///    ⚙️ 这组读数由 `scores_calibration_tests.rs` 与本用例共同钉住，改权重/阈值请同步改。
 ///
 /// ⚠️ mock-app 冒烟，非视觉验收。进程名是合成的（用例不读真实桌面）——真机上由 worker 采样；
 /// 除此之外每一步都是生产代码。
@@ -365,14 +361,14 @@ async fn smoke_mock_default_config_care_triggers_reach_their_delivery_paths() {
         .clone()
         .expect("focus_streak 必须带轻气泡文案（这就是它的投递载荷）");
     assert!(notice.contains("Code"), "轻提醒应含应用名：{notice}");
-    // 这条轻气泡真的能弹出来（与 `dispatch_hit` 用同一组参数、同一条函数）
+    // 这条轻气泡真的能弹出来（与 `dispatch_hit` 同一条函数：规范情绪 + 全局冷却）
     let bubble_app = smoke_app();
     let hb = bubble_app.handle().clone();
     let float_ev = collect(&hb, EVENT_FLOAT_SHOW);
     reset_rate_limit_for_test();
-    let args = serde_json::json!({ "content": notice, "style": "notice" }).to_string();
     assert!(
-        crate::ai_chat::tools::float_window::show_float_tool_best_effort(&hb, &args).await,
+        crate::session_loop::perception::delivery::show_rule_notice(&hb, hit.rule_id, &notice)
+            .await,
         "focus_streak 的轻气泡必须真的弹出"
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -380,8 +376,21 @@ async fn smoke_mock_default_config_care_triggers_reach_their_delivery_paths() {
     assert_eq!(evs.len(), 1, "{evs:?}");
     assert_eq!(evs[0]["style"], "notice");
     assert_eq!(evs[0]["content"], serde_json::Value::String(notice));
-    // 评分档位：默认权重下够不到 0.70 ⇒ 不进关怀 LLM 链（见用例头注）
-    let focus_route = {
+    // 规范情绪：focus_streak 无定制 → DEFAULT_CARE_EMOTION（happy），配图情绪与之一致
+    let image = evs[0]["image"].as_str().expect("轻气泡应带表情配图");
+    let file = image.strip_prefix("/stickers/").expect("内置表情路径");
+    let sticker_emotion = crate::ai_chat::tools::sticker::catalog()
+        .iter()
+        .find(|s| s.file == file)
+        .map(|s| s.emotion.clone())
+        .expect("配图应在内置目录里");
+    assert_eq!(
+        sticker_emotion,
+        crate::session_loop::perception::delivery::DEFAULT_CARE_EMOTION
+    );
+    // 评分档位（Step 3 校准后）：同一事件深夜进 LLM 档、白天落记忆候选。口径与 worker 一致：
+    // 疲劳恒 0、关联度 = `RULE_HIT_RELEVANCE`。
+    let focus_route = |night: bool| {
         let conn = h.state::<crate::anima::commands::AnimaState>().conn.clone();
         let guard = conn.lock();
         score_rule_hit(
@@ -390,9 +399,9 @@ async fn smoke_mock_default_config_care_triggers_reach_their_delivery_paths() {
             AppCategory::Programming,
             ContextKind::Programming,
             2_800.0,
-            Relevance::SteadySameContext,
-            0.6,
-            false,
+            crate::session_loop::perception::scores::RULE_HIT_RELEVANCE,
+            0.0,
+            night,
             8,
             now,
         )
@@ -400,9 +409,14 @@ async fn smoke_mock_default_config_care_triggers_reach_their_delivery_paths() {
         .1
     };
     assert_eq!(
-        focus_route,
+        focus_route(true),
+        Route::CareLlmQueue,
+        "深夜编程现场跨越 45 分钟应进关怀 LLM 档（改权重/阈值请同步改本条与 wiki）"
+    );
+    assert_eq!(
+        focus_route(false),
         Route::MemoryCandidate,
-        "实测读数：默认权重下 focus_streak 进不了 LLM 档（改权重/阈值请同步改本条与报告）"
+        "白天仍落记忆候选档（轻气泡照弹）"
     );
 
     // ③ 长会话结束喂进真关怀链（默认值；不写任何开关）

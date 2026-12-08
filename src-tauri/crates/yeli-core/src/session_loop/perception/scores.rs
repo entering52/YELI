@@ -69,17 +69,28 @@ pub const DEFAULT_THRESHOLDS: [f32; 3] = [0.15, 0.35, 0.70];
 pub const RULE_BASE_WEIGHTS: &[(&str, f32)] = &[
     ("long_session_end", 0.85), // 长时间投入后结束——最值得一句问候
     ("late_night", 0.80),       // 深夜仍在用机
-    ("focus_streak", 0.60),     // 连续专注
-    ("away_return", 0.55),      // 离开后回来
-    ("app_distraction", 0.50),  // 注意力被拉走
-    ("app_closed", 0.45),       // 应用关闭
-    ("screen_unlock", 0.40),    // 解锁
-    ("battery_unplug", 0.35),   // 拔电源（几乎总是噪声，给最低档）
+    // 连续专注：0.60 → 0.75（2026-12-08 感知重构 Step 3 校准）。仍低于 long_session_end / late_night；
+    // 与 `RULE_HIT_RELEVANCE` 配套——旧值 + 稳态关联度结构性够不到 0.70（上界≈0.68），见 `scores_calibration_tests.rs`
+    ("focus_streak", 0.75),
+    ("away_return", 0.55),     // 离开后回来
+    ("app_distraction", 0.50), // 注意力被拉走
+    ("app_closed", 0.45),      // 应用关闭
+    ("screen_unlock", 0.40),   // 解锁
+    ("battery_unplug", 0.35),  // 拔电源（几乎总是噪声，给最低档）
 ];
 
 /// 表外规则基权：**中性偏低，不猜**。0.40 低于除 battery_unplug 外的全部内置项，
 /// 但高于 ε——新规则在没进表前不会被彻底静音（否则"忘了登记"= 永不生效，无从发现）。
 const RULE_BASE_WEIGHT_FALLBACK: f32 = 0.40;
+
+/// 规则命中（`ProactiveEngine` 的 `RuleHit`）喂给评分的关联度：**一律 `SessionBoundary`**。
+///
+/// 规则命中都是**边沿事件**（跨过阈值 / 状态翻转的那一刻），本身就发生在「上下文变了」的边界上，
+/// 同时也是最好的开口时机。`focus_streak` 此前被特判成 `SteadySameContext`(0.3)——把「刚跨过 45 分钟」
+/// 误当成「稳态」，在 `WEIGHTS.r = 0.15` 的指数下压掉约 17% 的分，叠加白天 `U = 0.30` 后连深夜、
+/// 时长饱和的上界都只有 ≈0.68，**结构性**进不了 `CareLlmQueue`。`snapshot` 与测试共用这个常量，
+/// 避免映射在两处各写一份而漂移。`RepeatSameCause`（冷却窗内同因）由冷却机制承担，不在这里表达。
+pub const RULE_HIT_RELEVANCE: Relevance = Relevance::SessionBoundary;
 
 /// 五维权重。★ 权重是**指数**不是系数（WPM）——`x^w` 而非 `w·x`。
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -383,6 +394,10 @@ pub fn route(care: f32, thresholds: [f32; 3]) -> Route {
 }
 
 // ── 测试 ─────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+#[path = "scores_calibration_tests.rs"]
+mod calibration_tests;
 
 #[cfg(test)]
 mod tests {
@@ -740,7 +755,7 @@ mod tests {
     fn test_rule_base_weight_table_and_fallback() {
         assert!((rule_base_weight("long_session_end") - 0.85).abs() < 1e-6);
         assert!((rule_base_weight("late_night") - 0.80).abs() < 1e-6);
-        assert!((rule_base_weight("focus_streak") - 0.60).abs() < 1e-6);
+        assert!((rule_base_weight("focus_streak") - 0.75).abs() < 1e-6);
         assert!((rule_base_weight("away_return") - 0.55).abs() < 1e-6);
         assert!((rule_base_weight("app_distraction") - 0.50).abs() < 1e-6);
         assert!((rule_base_weight("app_closed") - 0.45).abs() < 1e-6);

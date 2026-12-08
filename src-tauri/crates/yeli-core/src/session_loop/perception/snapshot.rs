@@ -523,38 +523,39 @@ impl EnvSnapshotCache {
                             // 影子评分 + 关怀通路投递（PR-6/PR-8）。
                             // **每个命中都过这里**（不只够格的）：统计要连被 Ignore 的
                             // 事件一起留样本，否则权重标定没有负例。
-                            if let Some(conn) = &care_conn {
-                                let (dur, rel) = match rule {
-                                    // 专注时长 = 同一应用连续占用的秒数
-                                    "focus_streak" => (
-                                        stored.fg_secs.unwrap_or(0) as f64,
-                                        crate::session_loop::perception::scores::Relevance::SteadySameContext,
-                                    ),
-                                    // 状态转变类：事件本身就发生在上下文变化的边界上
-                                    _ => (
-                                        0.0,
-                                        crate::session_loop::perception::scores::Relevance::SessionBoundary,
-                                    ),
-                                };
-                                score_and_submit(
-                                    &app,
-                                    care_handle.as_ref(),
-                                    conn,
-                                    stored.fg_app.as_deref(),
-                                    rule,
-                                    dur,
-                                    rel,
-                                    now,
-                                    night,
-                                    &context.current(),
-                                    hard,
-                                    activity.recent().to_vec(),
-                                    idle,
-                                    battery,
-                                    muted,
-                                );
-                            }
-                            if let Some(entry) = dispatch_hit(&app, hit, cfg.mood_link) {
+                            // 该命中是否已路由进关怀 LLM 队列（真入队，含 care 总开关为开）。
+                            let queued = match &care_conn {
+                                Some(conn) => {
+                                    let dur = if rule == "focus_streak" {
+                                        // 专注时长 = 同一应用连续占用的秒数；其余规则是状态转变，时长 0
+                                        stored.fg_secs.unwrap_or(0) as f64
+                                    } else {
+                                        0.0
+                                    };
+                                    score_and_submit(
+                                        &app,
+                                        care_handle.as_ref(),
+                                        conn,
+                                        stored.fg_app.as_deref(),
+                                        rule,
+                                        dur,
+                                        crate::session_loop::perception::scores::RULE_HIT_RELEVANCE,
+                                        now,
+                                        night,
+                                        &context.current(),
+                                        hard,
+                                        activity.recent().to_vec(),
+                                        idle,
+                                        battery,
+                                        muted,
+                                    )
+                                }
+                                None => false,
+                            };
+                            // 已入关怀队列→轻气泡交给关怀链（NEVA 决定轻提醒/延迟入池），不对同一事件双弹
+                            if let Some(entry) =
+                                dispatch_hit(&app, suppress_notice_if_queued(hit, queued), cfg.mood_link)
+                            {
                                 perception_mood = Some(entry);
                             }
                         }
@@ -929,6 +930,9 @@ fn next_wake_timeout(
 ///
 /// ★ **所有事件都落统计**（含最终被 Ignore 的）——设计定稿 §5.5 的标定闭环唯一
 ///   数据来源。只记"发出去了什么"就永远无法回答"这个功能为什么不说话"。
+///
+/// 返回 `true` = 这次机会**真的入了关怀 LLM 队列**（路由为 `CareLlmQueue` ∧ care 总开关开 ∧ `submit` 落库成功）。
+///   调用方据此把同一命中的轻气泡交给关怀链，不再双弹（`suppress_notice_if_queued`）。
 #[allow(clippy::too_many_arguments)]
 fn score_and_submit(
     app: &AppHandle<impl tauri::Runtime>,
@@ -950,7 +954,7 @@ fn score_and_submit(
     on_battery: Option<bool>,
     // quiet_hours: 勿扰判定（由 worker 每轮算一次后传入，见 `CareEvent::quiet_hours`）
     quiet_hours: bool,
-) {
+) -> bool {
     let max_per_day = app
         .try_state::<crate::config::ConfigManager>()
         .and_then(|cm| cm.get::<i64>("perception.care.max_proactive_per_day"))
@@ -979,7 +983,7 @@ fn score_and_submit(
             now,
         ) {
             Some(v) => v,
-            None => return, // 查询失败：不评分也不落统计（宁缺一条，不写错一条）
+            None => return false, // 查询失败：不评分也不落统计（宁缺一条，不写错一条）
         }
     };
     let route_str = route.as_str().to_string();
@@ -999,18 +1003,18 @@ fn score_and_submit(
         }
     }
     if !care_runner::should_route_to_llm(route) {
-        return;
+        return false;
     }
     // ★ 总开关：关闭时**不入队**（既不写队列也不调 LLM）。
     //   统计在上面**照记**——影子评分的数据正是"用户开着关怀之后"要用来标定权重的，
     //   而用户的典型路径是"先跑一阵子再决定开不开"，所以关着的时候也要积累
     //   （这正是 shadow scoring 的意义：先有数据，再决定参数）。
     if !care_runner::care_enabled(app) {
-        return;
+        return false;
     }
-    let Some(handle) = care else { return };
+    let Some(handle) = care else { return false };
     let summary = build_care_summary(rule, fg_app, duration_secs);
-    let _ = handle.submit(care_runner::CareEvent {
+    handle.submit(care_runner::CareEvent {
         now,
         rule: rule.to_string(),
         scores,
@@ -1024,7 +1028,16 @@ fn score_and_submit(
         on_battery,
         expires_fast: care_runner::expires_fast_rule(rule),
         quiet_hours,
-    });
+    })
+}
+
+/// 命中已入关怀 LLM 队列 → 抓掉它的轻气泡文案（同一事件由关怀链决定怎么说、说不说）。
+/// ★ 只拿掉 `float_notice`：`mood` 心境扰动与 `observation_template` 观察笔记不依赖弹窗、照常走。
+fn suppress_notice_if_queued(mut hit: RuleHit, queued: bool) -> RuleHit {
+    if queued {
+        hit.float_notice = None;
+    }
+    hit
 }
 
 /// 事件摘要 → 给 LLM 与记忆的自然语言（**不含窗口标题**）。
@@ -1925,9 +1938,11 @@ fn dispatch_hit<R: tauri::Runtime>(
 ) -> Option<crate::anima::model::MoodLogEntry> {
     if let Some(notice) = hit.float_notice {
         let app = app.clone();
+        let rule_id = hit.rule_id;
         tauri::async_runtime::spawn(async move {
-            let args = serde_json::json!({ "content": notice, "style": "notice" }).to_string();
-            crate::ai_chat::tools::float_window::show_float_tool_best_effort(&app, &args).await;
+            // 带跨通道 180s 全局冷却（与关怀链的 Float/Bubble 共用一个名额），情绪由规则 id 归一。
+            crate::session_loop::perception::delivery::show_rule_notice(&app, rule_id, &notice)
+                .await;
         });
     }
     if let Some(template) = hit.observation_template {
@@ -2202,6 +2217,8 @@ async fn run_screen_summary<R: tauri::Runtime>(
     }
     Ok(Some(one_line))
 }
+#[cfg(test)]
+mod care_dedupe_tests;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]

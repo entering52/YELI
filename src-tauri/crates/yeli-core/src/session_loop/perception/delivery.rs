@@ -19,8 +19,10 @@ use crate::ai_chat::tools::live2d_act::{normalize_emotion, BodyActPayload};
 use crate::ai_chat::tools::speak;
 use crate::events::EVENT_BODY_ACT;
 use crate::session_loop::perception::blockers;
+use crate::session_loop::perception::care_runner::care_emotion_for_rule;
 use crate::session_loop::perception::gate::{self, GateInput, GateVerdict, Purpose};
 use crate::session_loop::perception::snapshot::EnvSnapshotCache;
+use crate::session_loop::perception::ui_cooldown::show_float_cooled;
 
 /// 配置键：通道集合（字符串数组）
 pub const CHANNELS_KEY: &str = "perception.care.channels";
@@ -146,6 +148,25 @@ fn float_args(content: &str, style: &str, emotion: &str) -> String {
     serde_json::json!({ "content": content, "style": style, "emotion": emotion }).to_string()
 }
 
+/// 规则引擎轻气泡（`RuleHit::float_notice`）的 `show_float` 参数：情绪由规则 id 经
+/// `care_emotion_for_rule` → [`resolve_care_emotion`] 归一，与关怀 LLM 链同一张表、同一个回落值。
+pub(crate) fn rule_notice_args(rule_id: &str, content: &str) -> String {
+    float_args(
+        content,
+        "notice",
+        resolve_care_emotion(care_emotion_for_rule(rule_id)),
+    )
+}
+
+/// 弹规则引擎的轻气泡（`dispatch_hit` 的唯一弹窗调用）：带跨通道全局冷却，返回是否真的弹出。
+pub(crate) async fn show_rule_notice<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    rule_id: &str,
+    content: &str,
+) -> bool {
+    show_float_cooled(app, &rule_notice_args(rule_id, content)).await
+}
+
 /// 扇出：先 `route_channels`，再逐个放行通道投递。返回**实际投递**的通道
 /// （Tts 在语音关闭 `tts.enabled=false` 时被静默跳过，不在返回值里）。
 ///
@@ -165,24 +186,14 @@ pub async fn deliver_channels<R: tauri::Runtime>(
     for ch in allowed {
         match ch {
             // 浮窗 / 气泡的「已送达」以 show_float 实际返回 shown 为准：被门或 5s·3 次限流拦下
-            // （`Ok("blocked…")`）不得计入返回值。
+            // （`Ok("blocked…")`）或跨通道 180s 全局冷却拦下的，不得计入返回值。
             CareChannel::Float => {
-                if !crate::ai_chat::tools::float_window::show_float_tool_best_effort(
-                    app,
-                    &float_args(content, "conversation", emotion),
-                )
-                .await
-                {
+                if !show_float_cooled(app, &float_args(content, "conversation", emotion)).await {
                     continue;
                 }
             }
             CareChannel::Bubble => {
-                if !crate::ai_chat::tools::float_window::show_float_tool_best_effort(
-                    app,
-                    &float_args(content, "notice", emotion),
-                )
-                .await
-                {
+                if !show_float_cooled(app, &float_args(content, "notice", emotion)).await {
                     continue;
                 }
             }
@@ -587,6 +598,7 @@ mod tests {
         for ch in [CareChannel::Float, CareChannel::Bubble] {
             for (raw, want) in cases {
                 reset_rate_limit_for_test();
+                crate::session_loop::perception::ui_cooldown::reset_for_test(&handle);
                 acts.lock().unwrap().clear();
                 floats.lock().unwrap().clear();
                 let got = deliver_channels(
@@ -622,6 +634,100 @@ mod tests {
                 assert!(CANONICAL_EMOTIONS.contains(&act_emotion));
             }
         }
+        reset_rate_limit_for_test();
+    }
+
+    /// 规则轻气泡的 show_float 参数带规范情绪：规则 id → `care_emotion_for_rule` → 归一（缺省 happy）。
+    #[test]
+    fn rule_notice_args_carry_the_canonical_emotion() {
+        for (rule, want) in [
+            ("focus_streak", "happy"),
+            ("late_night", "sleepy"),
+            ("未知规则", "happy"),
+        ] {
+            let v: serde_json::Value =
+                serde_json::from_str(&rule_notice_args(rule, "提醒")).unwrap();
+            assert_eq!(v["style"], "notice", "{rule}");
+            assert_eq!(v["content"], "提醒", "{rule}");
+            assert_eq!(v["emotion"], want, "{rule}");
+        }
+    }
+
+    /// 跨通道 180s 全局冷却：规则轻气泡与关怀 Float/Bubble 共用同一个名额。
+    /// ① 规则气泡先弹 → 同窗内关怀气泡/浮窗被拦下、不计入已送达，而 Act 不受影响；
+    /// ② 冷却过期后放行（过期语义由 `ui_cooldown` 的单元测试精确验证，这里用重置模拟）；
+    /// ③ 没真弹出（被 5s 限流拦下）的尝试不消耗名额。
+    #[tokio::test]
+    async fn proactive_popups_share_one_cross_channel_cooldown() {
+        use crate::ai_chat::tools::float_window::{
+            reset_rate_limit_for_test, show_float_tool_best_effort,
+        };
+        use crate::events::EVENT_FLOAT_SHOW;
+        let _store_lock = crate::config::test_store_lock();
+        let _live = blockers::pin_detect_live(blockers::HardState::default);
+        let app = tauri::test::mock_builder()
+            .build(crate::test_support::isolated_mock_context())
+            .expect("mock app build failed");
+        let handle = app.handle().clone();
+        let floats = collect(&handle, EVENT_FLOAT_SHOW);
+        let acts = collect(&handle, EVENT_BODY_ACT);
+
+        // ① 规则轻气泡先弹，占名额
+        reset_rate_limit_for_test();
+        assert!(show_rule_notice(&handle, "focus_streak", "连续专注了 45 分钟").await);
+        // 排除 5s 限流干扰：下面被拦下的只能是 180s 冷却
+        reset_rate_limit_for_test();
+        for ch in [CareChannel::Bubble, CareChannel::Float] {
+            let got = deliver_channels(
+                &handle,
+                &[CareChannel::Act, ch],
+                &open_input(),
+                "记得喝水",
+                None,
+            )
+            .await;
+            assert_eq!(
+                got,
+                vec![CareChannel::Act],
+                "{ch:?} 冷却内不得弹、不得计入已送达，Act 照常"
+            );
+        }
+        assert!(
+            !show_rule_notice(&handle, "late_night", "该休息了").await,
+            "规则气泡也在同一冷却内"
+        );
+        settle().await;
+        assert_eq!(floats.lock().unwrap().len(), 1, "只有第一次真的弹出");
+        assert_eq!(acts.lock().unwrap().len(), 2, "Act 不受冷却影响");
+
+        // ② 冷却过期 → 放行
+        crate::session_loop::perception::ui_cooldown::reset_for_test(&handle);
+        reset_rate_limit_for_test();
+        let got = deliver_channels(
+            &handle,
+            &[CareChannel::Bubble],
+            &open_input(),
+            "记得喝水",
+            None,
+        )
+        .await;
+        assert_eq!(got, vec![CareChannel::Bubble]);
+
+        // ③ 没真弹出的尝试不吃名额：先用非冷却路径占满 5s 限流，再弹规则气泡
+        crate::session_loop::perception::ui_cooldown::reset_for_test(&handle);
+        reset_rate_limit_for_test();
+        assert!(
+            show_float_tool_best_effort(&handle, &rule_notice_args("focus_streak", "占位")).await
+        );
+        assert!(
+            !show_rule_notice(&handle, "focus_streak", "被限流").await,
+            "5s 限流内弹不出来"
+        );
+        reset_rate_limit_for_test();
+        assert!(
+            show_rule_notice(&handle, "focus_streak", "限流解除后").await,
+            "上一次没弹出，名额必须已回滚"
+        );
         reset_rate_limit_for_test();
     }
 }
