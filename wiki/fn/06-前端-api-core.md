@@ -174,8 +174,7 @@
 | `ChatEntry` / `ChatPart` / `ToolEntry` | 渲染模型：一条消息 = 结构化 parts（顺序即时间线，text 段与工具痕迹天然交错）；ToolEntry 存**完整**结果/错误（渲染层截断 + 展开） | useChat | 渲染组件 |
 | `appendText(entry, text)` | 流式 delta 唯一入口（追加到末尾 text part，无则创建） | useChat 流式回调 | — |
 | `entryText(entry)` | entry 当前可见文本（气泡/保存用） | SpeechBubble | — |
-| `migrateLegacyToParts(content, tools)` | 旧数据一次性转换：旧 tool_entries 按 offset 切 content 成 parts（转换结果即 parts——渲染层不再有切片逻辑） | DB 加载路径 | — |
-| `serializeParts` / `deserializeParts` / `deserializeToolEntries` | parts 的 DB 列 JSON 序列化/反序列化（tool 只存 done/failed；损坏 JSON → null 走旧转换） | insertMessage / fetchHistory | — |
+| `serializeParts` / `deserializeParts` | parts 的 DB 列 JSON 序列化/反序列化（tool 只存 done/failed；损坏 JSON → null，加载方按 content 纯文本兜底；旧 tool_entries 运行时迁移 `migrateLegacyToParts` / `deserializeToolEntries` 已于 2026-12-08 移除） | insertMessage / fetchHistory | — |
 | `buildChatRequest(opts)` | 组装 ChatRequest（provider/persona/skill/记忆注入等前置聚合）。2026-09-15 起稳定前缀只剩两条 system 消息（`<env>` 工作目录 + `<persona source="user-editable">…</persona>`），**技能 SOP 改走 `system_prompt` 字段**（动态区） | useChat | `startChatStream` |
 | `PERSONA_OPEN` / `PERSONA_CLOSE`（常量） | 人设层**出处标注**（落点 2）：`PERSONA_OPEN` 恒为 `<persona source="user-editable">` 一行，包裹用户人设。**只标出处、不写优先级声明**（2026-09-15 撤回原先那段"可覆盖风格与表达 / 不可覆盖安全边界、工具纪律、事实性要求"，见修改记录 ⑤）。⚠️ 标签本身无解析器、纯文本，**防不住注入**——真正防线是运行准则「安全」节的语义规则，这里只起划区块 + 出处标注作用 | `buildChatRequest` | — |
 | `parseGoalProposal(text)` / `stripGoalProposalMarker(...)` | 解析 `[GOAL_PROPOSAL]{...}` 标记（非法 → null 视为普通文本）/ 剥离标记原文（仅合法时剥离） | useChat 流式处理 | goalConfirm |

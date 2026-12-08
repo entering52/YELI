@@ -4,16 +4,12 @@ import { useRustConfig } from '@/composables/useRustConfig'
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { EVENT } from '@/types/events'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import {
-  deserializeParts, deserializeToolEntries, migrateLegacyToParts,
-  type ChatEntry, type ChatPart,
-} from '@/core/chatFlow'
+import { deserializeParts, type ChatEntry, type ChatPart } from '@/core/chatFlow'
 
 interface DbMessage {
   id: number
   role: string
   content: string
-  tool_entries: string | null
   parts: string | null
   turn_id: string | null
   created_at: string
@@ -23,9 +19,7 @@ interface DbMessage {
 
 /**
  * DB 行 → 渲染模型条目（ChatEntry，parts 消息模型）。
- * parts 列优先（新数据）；旧数据（无 parts 列值）→ tool_entries（旧 ToolEntry[] 带 offset）
- * 一次性转换为 parts（migrateLegacyToParts 按 offset 切分 content）——旧数据只在
- * 加载时转换这一次，渲染层不再有任何切片逻辑。
+ * 只认 parts 列；parts 为空时按 content 纯文本兜底（防止无 parts 的纯文本行漏渲染）。
  * P1：turn_id 列 → ChatEntry.turnId（消息级分叉边界用）。
  */
 function mapDbRow(msg: DbMessage): ChatEntry {
@@ -35,35 +29,12 @@ function mapDbRow(msg: DbMessage): ChatEntry {
     const t = Date.parse(msg.created_at.trim().replace(' ', 'T') + 'Z')
     return Number.isNaN(t) ? msg.created_at : t
   })()
-  const parts: ChatPart[] | null = deserializeParts(msg.parts)
-  if (parts) {
-    return {
-      id: String(msg.id),
-      role: msg.role === 'assistant' ? 'assistant' : 'user',
-      parts,
-      timestamp,
-      source: msg.source,
-      turnId: msg.turn_id ?? undefined,
-    }
-  }
-  // 旧数据兼容：tool_entries（全文+offset）→ parts
-  const legacyTools = deserializeToolEntries(msg.tool_entries)
-  if (legacyTools.length > 0) {
-    return {
-      id: String(msg.id),
-      role: msg.role === 'assistant' ? 'assistant' : 'user',
-      parts: migrateLegacyToParts(msg.content, legacyTools),
-      timestamp,
-      source: msg.source,
-      turnId: msg.turn_id ?? undefined,
-    }
-  }
-  // 旧数据兼容：无工具消息 → 整段文本单 part（parts 模型下消息必须可渲染）
-  const legacyParts: ChatPart[] = msg.content ? [{ kind: 'text', text: msg.content }] : []
+  const parts: ChatPart[] =
+    deserializeParts(msg.parts) ?? (msg.content ? [{ kind: 'text', text: msg.content }] : [])
   return {
     id: String(msg.id),
     role: msg.role === 'assistant' ? 'assistant' : 'user',
-    parts: legacyParts,
+    parts,
     timestamp,
     source: msg.source,
     turnId: msg.turn_id ?? undefined,

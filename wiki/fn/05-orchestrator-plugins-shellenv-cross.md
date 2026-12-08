@@ -573,7 +573,6 @@ flowchart TD
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
 | `ConfigManager<R>`（`from_app`） | 配置管理器（tauri store 后端）：全部持久配置的唯一入口 | lib.rs setup（managed state） | store 插件 |
-| `migrate_from_legacy(app)` | 旧版本配置迁移 | `from_app` | — |
 | `get<T>` / `get_raw` / `set<T>` / `set_raw` | 类型化读写 / 原始 JSON 读写（raw 供批读避免逐键反序列化开销） | 全部模块 | store |
 | `validate_mcp_command(command)` | MCP 服务器命令校验（R3.3.1/R4.4.4）：拒绝 shell/脚本解释器（含 .exe 变体）与控制字符——威胁模型：webview 被 XSS 后经 ConfigSet 注入任意命令 → RCE。**2026-10-06 实体现址 `mcp_policy.rs`（config.rs 留 `pub use`，调用点路径不变）** | `set_mcp_configs` | — |
 | provider 族：`get_providers` / `set_providers` / `get_provider_by_id` / `get_provider_info_list` / `get_active_provider_id` / `set_active_provider_id` | provider 配置集合管理（apiKey 字段被 set_providers 忽略——密钥只走 keychain） | 设置页 / ai_chat | store |

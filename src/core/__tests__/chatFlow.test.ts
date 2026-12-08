@@ -1,13 +1,10 @@
-// parts 消息模型核心验证：appendText / entryText / migrateLegacyToParts /
-// serializeParts / deserializeParts / deserializeToolEntries。
+// parts 消息模型核心验证：appendText / entryText / serializeParts / deserializeParts。
 import { describe, it, expect } from 'vitest'
 import {
   appendText,
   entryText,
-  migrateLegacyToParts,
   serializeParts,
   deserializeParts,
-  deserializeToolEntries,
   type ChatEntry,
   type ChatPart,
   type MediaPart,
@@ -91,42 +88,6 @@ describe('appendText / entryText', () => {
   it('media part 不进 entryText 全文（图像不是文本，模型侧靠引用标记）', () => {
     const e = entry({ parts: [{ kind: 'text', text: 'A' }, { kind: 'media', media: media() }] })
     expect(entryText(e)).toBe('A')
-  })
-})
-
-describe('migrateLegacyToParts（旧数据一次性转换）', () => {
-  it('旧 ToolEntry（带 offset）→ text/tool 交错 parts，空白段丢弃', () => {
-    const legacy = [
-      { ...tool({ id: 'r1', name: 'read' }), offset: 10 },
-      { ...tool({ id: 'w1', name: 'write' }), offset: 20 },
-    ]
-    const parts = migrateLegacyToParts('0123456789ABCDEFGHIJ', legacy)
-    expect(parts).toEqual([
-      { kind: 'text', text: '0123456789' },
-      { kind: 'tool', tool: expect.objectContaining({ name: 'read' }) },
-      { kind: 'text', text: 'ABCDEFGHIJ' },
-      { kind: 'tool', tool: expect.objectContaining({ name: 'write' }) },
-    ])
-  })
-
-  it('尾段纯空白（旧模型空气泡根因）→ 不产生 text part', () => {
-    const legacy = [{ ...tool(), offset: 21 }]
-    const parts = migrateLegacyToParts('首先，读取一个现有文件：\n\n\n\n', legacy)
-    expect(parts.filter(p => p.kind === 'text')).toHaveLength(1)
-    expect(parts.some(p => p.kind === 'tool')).toBe(true)
-  })
-
-  it('无工具 → 整段文本单 part', () => {
-    expect(migrateLegacyToParts('普通消息', [])).toEqual([{ kind: 'text', text: '普通消息' }])
-  })
-
-  it('offset 越界钳制到文本长度', () => {
-    const legacy = [{ ...tool(), offset: 999 }]
-    const parts = migrateLegacyToParts('短文本', legacy)
-    expect(parts).toEqual([
-      { kind: 'text', text: '短文本' },
-      { kind: 'tool', tool: expect.objectContaining({ name: 'read' }) },
-    ])
   })
 })
 
@@ -245,23 +206,5 @@ describe('serializeParts / deserializeParts', () => {
 
   it('sticker part 缺 url → 丢弃（不渲染空壳）', () => {
     expect(deserializeParts('[{"kind":"sticker","sticker":{"label":"x"}}]')).toBeNull()
-  })
-})
-
-describe('deserializeToolEntries（旧 tool_entries 列）', () => {
-  it('解析合法条目；running/非法行过滤', () => {
-    const json = JSON.stringify([
-      tool({ status: 'done' }),
-      tool({ status: 'running', id: 't2' }),
-      { junk: 1 },
-    ])
-    const entries = deserializeToolEntries(json)
-    expect(entries).toHaveLength(1)
-    expect(entries[0].id).toBe('t1')
-  })
-
-  it('null/损坏 JSON → 空数组', () => {
-    expect(deserializeToolEntries(null)).toEqual([])
-    expect(deserializeToolEntries('bad')).toEqual([])
   })
 })

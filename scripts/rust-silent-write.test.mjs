@@ -199,7 +199,6 @@ const DISPOSALS = [
   { file: 'src-tauri/crates/yeli-core/src/session_loop/perception/snapshot.rs', fam: 'fs-remove', kind: 'OTHER', n: 2, why: 'journal 清空（remove_ref 幂等 ⇒ 下次启动重扫）、旧版本崩溃残留的环境感知临时截图清扫（专属前缀、一次性迁移；2026-12-08 L2 截屏改内存路径后「截屏失败路径」与「读完字节后删临时截图」两处已随临时文件一起删除，4 → 2）' },
   { file: 'src-tauri/crates/yeli-core/src/test_support.rs', fam: 'fs-remove', kind: 'OTHER', n: 1, why: '按 `cfg(any(test, feature = "test-helpers"))` 声明的测试支撑模块，不进产物；清的是测试数据目录' },
   { file: 'src-tauri/src/rpc/tests/media.rs', fam: 'fs-remove', kind: 'OTHER', n: 6, why: '（2026-12-05 `rpc.rs` 拆成 `rpc/` 目录后，这 6 处随内联测试原样迁入 `rpc/tests/media.rs`，条数与形态未变。）全在测试里清测试现场。⚠️ 第一百九十九/二百批之前这里是 7 处：多出的一处是 `ClearAllData` 的遗留旧库清扫（旧库本体 `yeli_memory.db` 也在删除条件里），它当时 `let _ =` 把 Err 丢掉、连它自己注释写的"失败仅日志"都没实现 ⇒ 用户要求彻底清除时旧库可能静默残留。那处已改成走 `yeli_core::fs_discard::remove_file_logged`，不再算丢弃；"删不掉时要不要向用户回报部分失败"仍挂待拍板（账本 §7.220）' },
-  { file: 'src-tauri/src/logging.rs', fam: 'fs-remove', kind: 'OTHER', n: 1, why: '2026-11-02 日志迁移新增：旧 %TEMP% 日志目录搬空后的 best-effort 清理；remove_dir 只能删空目录，失败即旧目录原地残留（下次启动 migrate 再试），后果只是 %TEMP% 多一个目录，不涉用户数据落盘' },
   // ── 第二百一十六批：`fs-mkdir` 一族入面后的 7 处（现测，逐条读过）。
   //   4 处在测试代码里（前三条整文件测试模块 / 该行落在测试区间内），3 处产品侧各有**下游响亮失败**——
   //   这一族的"为什么丢掉是安全的"不是"目录不重要"，而是"建不出来的后果会在紧随的写入上显形"。

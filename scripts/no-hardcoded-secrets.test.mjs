@@ -541,8 +541,6 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
     'src-tauri/crates/yeli-core/src/session_loop/perception/snapshot/screen_tests.rs',
     'src-tauri/crates/yeli-core/src/skill_evolution/tests.rs',
     'src-tauri/src/drift_guard.rs',
-    'src-tauri/src/lesson_phase0.rs',
-    'src-tauri/src/lesson_phase0/annotations.rs',
     'src-tauri/src/acl/tests/checks.rs',
     'src-tauri/src/acl/tests/mod.rs',
     'src-tauri/src/rpc/tests/task_store.rs',

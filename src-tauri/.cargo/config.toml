@@ -10,3 +10,10 @@
 # （前端 @bindings/* 唯一来源），不再分裂到 crates/*/bindings/ 或仓库根 bindings/。
 [env]
 TS_RS_EXPORT_DIR = { value = "bindings", relative = true }
+
+# 编译并行度上限（2026-12-09）：默认满核并行时，`cargo test --workspace` 与 npm test:db
+# 同时跑会撑爆 Windows 页面文件（os error 1455），中途被打断的任务只留 .rmeta 不出 .rlib，
+# 连带报 `sherpa_onnx_sys required to be available in rlib format`（eval_turn 示例）。
+# 临时要更高并行可用 `cargo ... -j N` 覆盖（命令行优先于本文件）。
+[build]
+jobs = 4

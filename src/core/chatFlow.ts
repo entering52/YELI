@@ -4,8 +4,8 @@
 // 参考：opencode packages/opencode/src/session/message.ts（TextPart/ToolInvocationPart/
 // ReasoningPart 状态机 call→result）；grok-build tool entries 持久条目语义。
 //
-// 迁移说明：旧模型（content 全文 + ToolEntry.offset 事后切片）的残留仅存在于
-// DB 旧数据——加载时 migrateLegacyTools 一次性转换为 parts；新数据直接存 parts。
+// 旧模型（content 全文 + ToolEntry.offset 事后切片）的 tool_entries 运行时迁移已于 2026-12-08 移除：
+// 只认 parts 列；无 parts 的行由加载方按 content 纯文本兜底。
 
 /** 回合内工具调用条目（grok-build 语义：持久条目 + 状态机）。
  *  detail 存**完整**结果/错误（渲染层截断 + 点击展开，回溯可查成败原因）。 */
@@ -104,7 +104,7 @@ export interface ChatEntry {
   source?: string
   /** P1：回合标识（与 Rust rollout turn_id 对齐；消息级分叉边界用） */
   turnId?: string
-  /** 兼容字段：旧数据（全文+offset 工具）加载时转换，新数据不填 */
+  /** 可选的全文/工具快照字段（渲染以 parts 为准） */
   content?: string
   tools?: ToolEntry[]
 }
@@ -128,35 +128,6 @@ export function appendText(entry: ChatEntry, text: string): void {
   }
 }
 
-/**
- * 旧数据一次性转换（DB 加载路径）：旧 tool_entries（ToolEntry[] 带 offset）→ 按
- * offset 把 content 切成 text parts 并与工具交错（旧模型的事后切片只在这里发生一次，
- * 转换结果即 parts——渲染层不再有任何切片逻辑）。
- * 无工具 / 无 offset 信息 → 整段文本单 part。
- */
-export function migrateLegacyToParts(content: string, tools: ToolEntry[]): ChatPart[] {
-  const parts: ChatPart[] = []
-  const settled = [...tools].sort((a, b) => (a as ToolEntry & { offset?: number }).offset! - (b as ToolEntry & { offset?: number }).offset!)
-  let cursor = 0
-  for (const t of settled) {
-    const off = Math.min(Math.max((t as ToolEntry & { offset?: number }).offset ?? 0, 0), content.length)
-    if (off > cursor) {
-      const seg = content.slice(cursor, off)
-      if (seg.trim() !== '') parts.push({ kind: 'text', text: seg })
-      cursor = off
-    }
-    parts.push({ kind: 'tool', tool: t })
-  }
-  if (cursor < content.length) {
-    const tail = content.slice(cursor)
-    if (tail.trim() !== '') parts.push({ kind: 'text', text: tail })
-  }
-  if (parts.length === 0 && content) {
-    parts.push({ kind: 'text', text: content })
-  }
-  return parts
-}
-
 /** 序列化 parts 为 DB 列 JSON（tool 只存 done/failed——running 未完成无结论；
  *  media 无中间态，落盘即终态，恒存） */
 export function serializeParts(parts: ChatPart[]): string | null {
@@ -178,7 +149,7 @@ function readMediaAsset(v: unknown): MediaAsset | null {
   return v as MediaAsset
 }
 
-/** DB parts 列反序列化（缺列 / 损坏 JSON / 非法行 → null，由调用方走旧数据转换） */
+/** DB parts 列反序列化（缺列 / 损坏 JSON / 非法行 → null，由调用方走纯文本兜底） */
 export function deserializeParts(json: string | null | undefined): ChatPart[] | null {
   if (!json) return null
   try {
@@ -228,22 +199,5 @@ export function deserializeParts(json: string | null | undefined): ChatPart[] | 
     return out.length > 0 ? out : null
   } catch {
     return null
-  }
-}
-
-/** 旧 tool_entries 列反序列化（加载旧数据用；损坏 JSON → 空数组） */
-export function deserializeToolEntries(json: string | null | undefined): ToolEntry[] {
-  if (!json) return []
-  try {
-    const arr: unknown = JSON.parse(json)
-    if (!Array.isArray(arr)) return []
-    return arr.filter(
-      (t): t is ToolEntry =>
-        !!t && typeof t === 'object' &&
-        typeof (t as ToolEntry).name === 'string' &&
-        ((t as ToolEntry).status === 'done' || (t as ToolEntry).status === 'failed'),
-    )
-  } catch {
-    return []
   }
 }

@@ -149,34 +149,6 @@ async fn test_recover_from_bak_restores_valid_config() {
     assert!(content.contains("keep"), "主文件有效时不应被 .bak 覆盖");
 }
 
-/// 旧版迁移：.yuki_config.json 的 yuki_theme → theme
-#[tokio::test]
-async fn test_migrate_from_legacy_maps_keys() {
-    let (_app, handle, _store_lock) = mock_app();
-    let cm = ConfigManager::from_app(&handle).expect("from_app failed");
-
-    let old_store = handle
-        .store(".yuki_config.json")
-        .expect("open legacy store");
-    old_store.set("yuki_theme".to_string(), serde_json::json!("yuki-dark"));
-    old_store.save().expect("save legacy store");
-    drop(old_store);
-
-    cm.migrate_from_legacy(&handle).expect("migrate failed");
-
-    let theme: Option<String> = cm
-        .store
-        .get("theme")
-        .and_then(|v| v.as_str().map(|s| s.to_string()));
-    assert_eq!(
-        theme,
-        Some("yuki-dark".into()),
-        "yuki_theme 必须映射到 theme"
-    );
-    let migrated: Option<bool> = cm.store.get("_migrated").and_then(|v| v.as_bool());
-    assert_eq!(migrated, Some(true), "必须打 _migrated 标记");
-}
-
 /// B4 (R2.4.1)：config 明文 api_key 迁移 —— get_providers 后 config 明文清除、
 /// 密钥落到 DPAPI secrets 文件（或 keyring）且能读回。
 #[tokio::test]

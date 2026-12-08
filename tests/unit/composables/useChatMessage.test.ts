@@ -15,14 +15,12 @@ vi.mock('@tauri-apps/api/event', () => ({ emit, listen }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: currentWindow }))
 vi.mock('@/core/chatFlow', () => ({
   deserializeParts: (value: string | null) => value ? JSON.parse(value) : null,
-  deserializeToolEntries: () => [],
-  migrateLegacyToParts: () => [],
 }))
 
 import { useChatMessage } from '@/composables/useChatMessage'
 
 const row = (id: number, content: string) => ({
-  id, role: 'assistant', content, tool_entries: null, parts: JSON.stringify([{ kind: 'text', text: content }]),
+  id, role: 'assistant', content, parts: JSON.stringify([{ kind: 'text', text: content }]),
   turn_id: null, created_at: '2026-01-01 00:00:00',
 })
 

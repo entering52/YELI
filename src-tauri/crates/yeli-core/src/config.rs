@@ -224,64 +224,6 @@ impl<R: tauri::Runtime> ConfigManager<R> {
         Ok(())
     }
 
-    pub fn migrate_from_legacy(&self, app: &AppHandle<R>) -> Result<(), String> {
-        self.commit("*", |store| {
-            if store.get("_migrated").is_some() {
-                return Ok(());
-            }
-
-            // Open old store; if file doesn't exist, Store creates an empty one — no crash
-            let old_store = app
-                .store(".yuki_config.json")
-                .map_err(|e| AppError::Config(format!("Failed to open legacy store: {}", e)))?;
-
-            // ponytail: simple static mapping, add a registry if this list grows past ~20 entries
-            let mappings: &[(&str, &str)] = &[
-                ("yuki_active_ai", "providers.activeId"),
-                ("yuki_ai_list", "providers.list"),
-                ("yuki_persona", "persona"),
-                ("yuki_tts_enabled", "tts.enabled"),
-                ("yuki_tts_list", "tts.list"),
-                ("yuki_tts_active_id", "tts.activeId"),
-                ("yuki_theme", "theme"),
-                ("yuki_active_session", "session.activeId"),
-                ("yuki_agent_skills", "skills.list"),
-                ("yuki_workspace_path", "workspace.path"),
-                ("yuki_mcp_configs", "mcp.configs"),
-                ("yuki_chat_sessions", "chat.sessions"),
-                ("yeli_chat_sessions", "chat.sessions"),
-                ("yuki_model_motions", "motion_aliases"),
-                ("adapters.mimocode.cmd", "adapter.mimocode.path"),
-                ("adapters.codex.cmd", "adapter.codex.path"),
-                ("adapters.opencode.cmd", "adapter.opencode.path"),
-            ];
-
-            let mut count = 0u32;
-            for (old_key, new_key) in mappings {
-                if let Some(value) = old_store.get(*old_key) {
-                    store.set(new_key.to_string(), value);
-                    count += 1;
-                }
-            }
-
-            store.set("_migrated".to_string(), serde_json::json!(true));
-
-            if count > 0 {
-                emit_log(
-                    app,
-                    "info",
-                    "ConfigManager",
-                    &format!(
-                        "migrated {} keys from .yuki_config.json → yeli_rust.json",
-                        count
-                    ),
-                );
-            }
-            Ok(())
-        })
-        .map_err(|e| e.to_string())
-    }
-
     /// save_lock 取锁的统一入口：中毒绕过（into_inner，口径不变）但**必须留痕**——
     /// 静默绕毒会让后续读/写读到中间态却无迹可查（2026-11-03 补可观测性）。
     /// 毒不会自愈，故每进程只警一次（WARNED 原子标志），避免每把锁刷屏。

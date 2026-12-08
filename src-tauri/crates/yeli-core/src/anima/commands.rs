@@ -38,8 +38,8 @@ pub struct AnimaState {
 }
 impl AnimaState {
     // DEVIATION(R24): AnimaState opens its own independent SQLite connection to yeli.db
-    // instead of sharing the connection from crate::db::Database. This is because:
-    //   - Database uses std::sync::Mutex while Anima uses parking_lot::Mutex (incompatible lock types)
+    // instead of sharing a connection with other subsystems (the old shared connection wrapper no longer exists). This is because:
+    //   - The former shared wrapper used std::sync::Mutex while Anima uses parking_lot::Mutex (incompatible lock types)
     //   - Both connections set WAL journal mode, which allows concurrent readers and a single writer
     //   - WAL ensures migrations in one connection are visible to the other after checkpoint
     //   - Refactoring the Mutex type would require touching every file in the anima/ module

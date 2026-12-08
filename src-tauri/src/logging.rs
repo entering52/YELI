@@ -78,19 +78,19 @@ impl<W: Write> Write for SanitizingWriter<W> {
 const DEFAULT_LOG_FILTER: &str =
     "info,yeli_core=debug,Perception=debug,DbGrowth=debug,mcp_stderr=debug";
 
-/// 2026-11-02 之前的日志目录：系统临时目录下的 yeli_logs。临时目录会被磁盘
-/// 清理器静默清空，且用户按提示去找"应用日志"时根本想不到在这里。
-fn legacy_temp_log_dir() -> PathBuf {
+/// 兜底日志目录：系统临时目录下的 yeli_logs。仅在 APPDATA 缺失/为空、
+/// 或调用方未给目录时使用（临时目录会被磁盘清理器清空，所以不是首选）。
+fn fallback_temp_log_dir() -> PathBuf {
     std::env::temp_dir().join("yeli_logs")
 }
 
 /// 由 Roaming 基目录拼出固定日志目录（`<base>\<identifier>\logs`，与 Tauri
-/// `app_log_dir` 的布局一致）。base 为 None/空串时退回旧临时目录——仍然
+/// `app_log_dir` 的布局一致）。base 为 None/空串时退回兜底临时目录——仍然
 /// "绝不写相对 CWD"（原 init_logging 的底线保留）。
 fn log_dir_under(base: Option<&std::ffi::OsStr>) -> PathBuf {
     match base {
         Some(b) if !b.is_empty() => Path::new(b).join(crate::APP_DATA_DIR_NAME).join("logs"),
-        _ => legacy_temp_log_dir(),
+        _ => fallback_temp_log_dir(),
     }
 }
 
@@ -102,52 +102,6 @@ pub fn resolve_log_dir() -> PathBuf {
     log_dir_under(std::env::var_os("APPDATA").as_deref())
 }
 
-/// 把旧目录里的滚动日志搬进新目录（同名不覆盖，非日志文件不动）。
-/// 返回搬移数量。搬迁失败（占用/权限）就把文件留在原地，下次启动再试。
-fn migrate_logs_from(old: &Path, target: &Path) -> usize {
-    let Ok(entries) = std::fs::read_dir(old) else {
-        return 0;
-    };
-    let mut moved = 0;
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        if !name.starts_with("yeli.log") {
-            continue; // 目录里可能有别的东西，只认自己的滚动日志
-        }
-        let to = target.join(name);
-        if to.exists() {
-            continue; // 同名冲突：宁可留双份，不可覆盖已有排障材料
-        }
-        if std::fs::rename(entry.path(), &to).is_ok() {
-            moved += 1;
-        }
-    }
-    // 搬空了的旧目录顺手清掉；还有残余（别的东西/搬不动的文件）就保留。
-    let _ = std::fs::remove_dir(old);
-    moved
-}
-
-/// 启动时的日志目录准备：解析固定目录 → 建目录 → 迁移旧 %TEMP% 日志。
-/// tracing 尚未初始化，这里只能 eprintln（release 无控制台则静默，搬迁是
-/// best-effort 的整理动作，不影响日志可用性）。
-pub fn prepare_log_dir() -> PathBuf {
-    let dir = resolve_log_dir();
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let moved = migrate_logs_from(&legacy_temp_log_dir(), &dir);
-        if moved > 0 {
-            eprintln!(
-                "migrated {moved} legacy log file(s) from {} to {}",
-                legacy_temp_log_dir().display(),
-                dir.display()
-            );
-        }
-    }
-    dir
-}
-
 /// 本次运行的日志目录（init_logging 之后可用；之前为 None）。
 pub fn current_log_dir() -> Option<PathBuf> {
     LOG_DIR.get().cloned()
@@ -156,12 +110,12 @@ pub fn current_log_dir() -> Option<PathBuf> {
 /// Initialise the tracing subscriber with JSON file logging + human-readable stderr.
 ///
 /// `log_dir` is the directory for the rolling daily log file. When `None`,
-/// falls back to the legacy temp-dir location so we never write
+/// falls back to the temp-dir location so we never write
 /// relative to CWD.
 pub fn init_logging(log_dir: Option<&Path>) {
     let dir = match log_dir {
         Some(p) => p.to_path_buf(),
-        None => legacy_temp_log_dir(),
+        None => fallback_temp_log_dir(),
     };
     // appender 也会自建目录，但提前建一次：失败时 stderr 层仍在，不至于全盲。
     if std::fs::create_dir_all(&dir).is_err() {
@@ -194,7 +148,7 @@ pub fn init_logging(log_dir: Option<&Path>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{legacy_temp_log_dir, log_dir_under, migrate_logs_from, DEFAULT_LOG_FILTER};
+    use super::{fallback_temp_log_dir, log_dir_under, DEFAULT_LOG_FILTER};
 
     /// 固定日志目录：Roaming 基目录 + identifier + logs；identifier 必须走
     /// drift_guard 钉住的 `crate::APP_DATA_DIR_NAME`，不许出现第二份字面量。
@@ -207,58 +161,11 @@ mod tests {
             log_dir_under(Some(std::ffi::OsStr::new("C:\\UserData"))),
             expected
         );
-        // APPDATA 缺失/为空：退回旧临时目录（原 init_logging 的兜底行为保留）
-        assert_eq!(log_dir_under(None), legacy_temp_log_dir());
+        // APPDATA 缺失/为空：退回兜底临时目录（原 init_logging 的兜底行为保留）
+        assert_eq!(log_dir_under(None), fallback_temp_log_dir());
         assert_eq!(
             log_dir_under(Some(std::ffi::OsStr::new(""))),
-            legacy_temp_log_dir()
-        );
-    }
-
-    /// 旧 %TEMP% 日志迁移：只搬滚动日志、同名不覆盖、别的东西不动、空目录清掉。
-    #[test]
-    fn migrate_moves_only_yeli_logs_and_skips_conflicts() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let old = tmp.path().join("old");
-        let target = tmp.path().join("new");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::write(old.join("yeli.log.2026-10-01"), "a").unwrap();
-        std::fs::write(old.join("yeli.log.2026-11-02"), "b").unwrap();
-        std::fs::write(old.join("notes.txt"), "keep").unwrap();
-        std::fs::write(target.join("yeli.log.2026-11-02"), "already here").unwrap();
-
-        let moved = migrate_logs_from(&old, &target);
-
-        assert_eq!(moved, 1, "只该搬走没有冲突的那一个文件");
-        assert!(
-            target.join("yeli.log.2026-10-01").exists(),
-            "无冲突的旧日志必须搬过来"
-        );
-        assert!(
-            std::fs::read_to_string(target.join("yeli.log.2026-11-02"))
-                .unwrap()
-                .contains("already"),
-            "同名冲突时不得覆盖新目录里已有的日志"
-        );
-        assert!(
-            old.join("yeli.log.2026-11-02").exists(),
-            "冲突的旧文件留在原地等下次"
-        );
-        assert!(old.join("notes.txt").exists(), "非日志文件不许动");
-        assert!(
-            !old.join("yeli.log.2026-10-01").exists(),
-            "搬走的文件不该在旧目录残留"
-        );
-    }
-
-    /// 源目录不存在（全新安装/已被清理）：迁移是 no-op，不许 panic。
-    #[test]
-    fn migrate_with_missing_source_is_noop() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        assert_eq!(
-            migrate_logs_from(&tmp.path().join("nope"), &tmp.path().join("new")),
-            0
+            fallback_temp_log_dir()
         );
     }
 

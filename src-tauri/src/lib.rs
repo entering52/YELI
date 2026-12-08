@@ -27,8 +27,6 @@ pub mod window_manager;
 
 #[cfg(test)]
 mod drift_guard;
-#[cfg(test)]
-mod lesson_phase0;
 
 use device_query::{DeviceQuery, DeviceState};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -314,8 +312,8 @@ fn cua_emergency_status(
 // ============================================================================
 
 pub fn run() {
-    // 固定日志目录 + 迁移旧 %TEMP% 日志（旧位置会被磁盘清理器清掉），见 prepare_log_dir。
-    crate::logging::init_logging(Some(&crate::logging::prepare_log_dir()));
+    // 固定日志目录（%APPDATA%\<identifier>\logs），建目录与失败报告由 init_logging 负责。
+    crate::logging::init_logging(Some(&crate::logging::resolve_log_dir()));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -611,19 +609,6 @@ fn initialize_backend(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
             None
         }
     };
-
-    if let Some(ref cm) = config_manager {
-        if let Err(e) = cm.migrate_from_legacy(app) {
-            // A2 / R2.4.4: setup 内可拿 app handle → 经 emit_log 脱敏后广播，
-            // 不再 eprintln 直写 stderr（绕过 SanitizingWriter）。
-            crate::emit_log(
-                app,
-                "warn",
-                "ConfigManager",
-                &format!("migration warning: {e}"),
-            );
-        }
-    }
 
     if let Some(cm) = config_manager {
         app.manage(cm);
