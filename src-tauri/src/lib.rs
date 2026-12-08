@@ -4,8 +4,8 @@
 // 骨架对齐（2026-08-24，参考 codex-rs 分层）：
 //   yeli-protocol（纯契约）→ yeli-core（agent 核心）→ yeli（本 crate：app 壳）
 // 本 crate 只做组装（run/托盘/窗口事件/ordered_shutdown）、前端 RPC 分发（rpc.rs，边界留痕在
-// ipc_error_log.rs）、窗口管理（window_manager.rs）、日志初始化（logging.rs）与打包资源
-// （builtin_model.rs）。agent 业务全部在 yeli-core；下方 glob re-export 维持既有路径兼容。
+// ipc_error_log.rs）、窗口管理（window_manager.rs）与日志初始化（logging.rs）。
+// agent 业务全部在 yeli-core；下方 glob re-export 维持既有路径兼容。
 //
 // Windows 链接噪音治理（2026-08-19）：CRT 冲突由 .cargo/config.toml 的
 // /NODEFAULTLIB:LIBCMT 根治；link.exe 打印"正在创建库 .lib/.exp"属信息性
@@ -17,7 +17,6 @@ pub use yeli_core::*;
 pub use yeli_protocol;
 
 pub mod acl;
-pub(crate) mod builtin_model;
 mod embedding;
 pub(crate) mod ipc_error_log;
 pub mod logging;
@@ -526,7 +525,6 @@ pub fn run() {
             crate::session_loop::perception::commands::anima_deferred_care_list,
             crate::session_loop::perception::commands::anima_care_decisions,
             crate::session_loop::perception::commands::anima_perception_stats,
-            crate::builtin_model::get_builtin_model_path,
             crate::window_manager::window_restore_position,
             crate::window_manager::toggle_mouse_tracking,
             // A2A 服务（设置页开关 / 端口 / 令牌 / 监听模式 / 每日上限 / 状态查询）

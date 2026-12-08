@@ -46,8 +46,6 @@ fn main() {
             "anima_deferred_care_list",
             "anima_care_decisions",
             "anima_perception_stats",
-            // 内置默认 Live2D 模型路径（只读资源路径，无敏感数据）
-            "get_builtin_model_path",
             // 窗口管理与鼠标跟踪
             "window_restore_position",
             "toggle_mouse_tracking",

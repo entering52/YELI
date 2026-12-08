@@ -11,7 +11,6 @@ import { useRustConfig } from '@/composables/useRustConfig'
 import { useConfirm } from '@/composables/useConfirm'
 import { isConfigDegradedError } from '@/api/rpc'
 import { getErrorMessage } from '@/core/errors'
-import { ensureBuiltinModel } from '@/core/modelRegistry'
 import {
   isJunkPackageEntry,
   isValidMoc3Header,
@@ -22,8 +21,8 @@ import {
 } from '@/core/live2dPreflight'
 import JSZip from 'jszip'
 // R6.1.1: Live2DManager（pixi.js + pixi-live2d-display）动态加载，
-// 避免将渲染库打进 settings 窗口首屏 bundle（P6）
-import { loadLive2DSDK } from '@/core/live2dSdk'
+// 避免将渲染库打进 settings 窗口首屏 bundle（P6）；SDK 也只在导入截帧前才按需加载
+import { loadLive2DSDK, getSdkFailureReason } from '@/core/live2dSdk'
 import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 const MOCK_AVATAR_SVG = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300"><rect width="200" height="300" fill="%231a1b26"/><circle cx="100" cy="90" r="35" fill="%234facfe"/><path d="M50,300 L50,240 C50,190 70,160 100,160 C130,160 150,190 150,240 L150,300" fill="%234facfe" opacity="0.8"/></svg>`
@@ -42,8 +41,6 @@ const uploadStatusText = ref('')
 const { confirm, notify } = useConfirm()
 
 const loadModels = async () => {
-  // L3-3: 空库先尝试内置默认模型 seed（幂等；无内置资产则空态引导）
-  await ensureBuiltinModel()
   const savedModels = (await useRustConfig().get<ModelEntry[]>('yeli_models')) ?? []
   modelRegistry.value = savedModels
   // L3-3: 移除 /ele_a0/preview.png 幻影注入；无 preview 一律用 MOCK_AVATAR_SVG 兜底
@@ -249,9 +246,12 @@ const processUploadSimulation = async (file: File) => {
     // ⚠️ 被调方差异（2026-09-21 已修）：`Live2DManager.destroyApp()` 此前用
     // `removeView=false`（yuki 是 true），会留下带已丢失 context 的 canvas →
     // 连续导入两个模型时第二张剪影可能空白。现已改回 yuki 语义。
-    // 注意 SDK 已在 index.html 同步加载，这里的 loadLive2DSDK() 只是就绪断言。
+    // 注意 SDK 不再随 index.html 同步加载：这里的 loadLive2DSDK() 是真正的按需注入，必须排在 import Live2DManager 之前。
+    // SDK 失败（缺失/被拦）时不能继续 import：cubism4 模块求值期会抛错，直接走下方「默认剪影」降级。
     try {
       await loadLive2DSDK()
+      const sdkFailure = getSdkFailureReason()
+      if (sdkFailure) throw new Error(`Live2D Core SDK 未能加载：${sdkFailure}`)
       if (hiddenCanvasRef.value) {
         const { Live2DManager } = await import('@/core/Live2DManager')
         const tempManager = new Live2DManager(hiddenCanvasRef.value)

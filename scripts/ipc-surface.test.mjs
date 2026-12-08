@@ -440,7 +440,8 @@ const dupes = (a) => a.filter((v, i) => a.indexOf(v) !== i)
 
 test('采集器是活的：每张表都读到东西，且形状符合实测基线', () => {
   // 下限 70/60 → 70/50（2026-12-04：阶段二摘除 persona/rhythm/relation/dream 共 11 条命令后 handlers=59；这只是"采集器没坏"的存活门槛）
-  assert.ok(defined.length >= 70, `只读到 ${defined.length} 个命令定义 —— 解析器或目录遍历坏了`)
+  // 下限 70 → 65（2026-12-08：删掉零调用方的 get_builtin_model_path 后 defined=69；仍只是存活门槛，留 4 条余量）
+  assert.ok(defined.length >= 65, `只读到 ${defined.length} 个命令定义 —— 解析器或目录遍历坏了`)
   assert.ok(handlers.length >= 50, `只读到 ${handlers.length} 项注册`)
   assert.ok(manifest.length >= 50, `只读到 ${manifest.length} 项 manifest 声明`)
   assert.ok(capOf.size >= 50, `只读到 ${capOf.size} 个裸 allow-* 权限`)

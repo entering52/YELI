@@ -10,7 +10,7 @@ default-run = "yeli"
 # 骨架对齐（2026-08-24，参考 codex-rs workspace 分层）：
 #   yeli-protocol（纯契约）→ yeli-core（agent 核心）→ yeli（本 crate：Tauri app 壳）
 # 本 crate 只保留组装（lib.rs run）、前端 RPC 分发（rpc.rs）、窗口/托盘
-# （window_manager.rs）、日志初始化（logging.rs）与打包资源（builtin_model.rs）。
+# （window_manager.rs）与日志初始化（logging.rs）。
 [workspace]
 members = ["crates/yeli-protocol", "crates/yeli-core"]
 

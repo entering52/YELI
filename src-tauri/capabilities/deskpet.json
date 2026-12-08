@@ -50,7 +50,6 @@
     },
     "allow-rpc-handler",
     "allow-claim-turn",
-    "allow-turn-poll",
-    "allow-get-builtin-model-path"
+    "allow-turn-poll"
   ]
 }

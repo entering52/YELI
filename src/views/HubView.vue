@@ -5,7 +5,8 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createUnlistenRegistry } from '@/composables/useTauriEvents'
 import { EVENT } from '@/types/events'
-import { useAuxWindows } from '@/composables/useAuxWindows'
+import { useAuxWindows, prewarmAuxWindows } from '@/composables/useAuxWindows'
+import { runWhenIdle } from '@/core/idle'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { subscribeToTaskStatus } from '@/core/orchestrator/delegation'
 import { handleDelegationEvent, cancelActiveDelegation } from '@/core/persona/delegationBridge'
@@ -219,6 +220,9 @@ const unlistenVisibilityTicker = useVisibilityTicker(getManager)
 // ── 窗口打开 ──
 // 规格（尺寸/装饰/位置恢复）与启动期预创建共用 useAuxWindows 的单一真相源
 const { settings, chatRoom, agent } = useAuxWindows()
+// 启动后空闲预热三个常规窗口；卸载（含启动失败销毁 hub / 页面重载）后不许再触发迟到的预热
+let disposed = false
+let cancelPrewarm: (() => void) | null = null
 
 // ── 生命周期 ──
 // F-3: 外层 try/catch 兜底串行初始化链（任一 await reject 不再产生 unhandled rejection，记录后可诊断）。
@@ -285,12 +289,14 @@ onMounted(async () => {
 
   if (perf) performance.mark('hub-live2d-ready')
 
-  // 启动 PixiJS ticker，30fps 驱动渲染
+  // 启动 PixiJS ticker，30fps 驱动渲染——仅在模型已 ready 时起。无模型（empty）时根本没有 manager，
+  // 不空转；之后导入并启用模型由 useLive2D 的 MODEL_CHANGED 懒加载路径自己补启。
   const mgr = getManager()
-  mgr?.startTicker()
+  if (modelState.value === 'ready') mgr?.startTicker()
 
-  // 窗口预热惰性化（2026-11-02）：prewarm 接线移除，首点再建（open() 兜底），
-  // machinery 与单测保留在 useAuxWindows/useWindowManager。
+  // 空闲期非阻塞预热（隐藏 + 入缓存）：只调度、不 await —— 绝不阻塞下方监听注册与桌宠恢复。
+  // 预热进行中就被点击时，open() 会等同 label 的 in-flight 预热再激活，不会重复建窗。
+  if (!disposed) cancelPrewarm = runWhenIdle(() => { if (!disposed) void prewarmAuxWindows() })
   // 批 262 刀三：此处原有「失焦/最小化 → isWindowHidden → 暂停 orb 动画与状态栏时钟」整段，已删。
   // 取证见 docs/polish/discussions/2026-10-23-可见性事件取证.md：
   //   ① `tauri://minimized` / `tauri://unminimized` **零生产者**——全仓 Rust 0 命中、cargo registry
@@ -475,6 +481,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  cancelPrewarm?.()
   getManager()?.stopTicker()
   unlistenVisibilityTicker?.()
   listeners.dispose()

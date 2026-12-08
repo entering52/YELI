@@ -81,7 +81,6 @@
     "allow-anima-care-decisions",
     "allow-anima-perception-stats",
     "allow-window-restore-position",
-    "allow-get-builtin-model-path",
     "allow-toggle-mouse-tracking",
     "allow-a2a-get-config",
     "allow-a2a-set-enabled",

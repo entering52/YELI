@@ -3,7 +3,7 @@
 // 音量计算只在 Rust（D1）：本控制器按 sliceMs 播放时钟逐片消费 volumes，
 // 映射曲线 min(1, sqrt(v) * 1.9)（AAAAGENT cubism-renderer.mjs L219），
 // 打断/播放结束 ≤200ms 归零（A2）。
-import { Live2DModel } from 'pixi-live2d-display/cubism4'
+import type { Live2DModel } from 'pixi-live2d-display/cubism4'
 
 const PARAM_MOUTH_OPEN_Y = 'ParamMouthOpenY'
 

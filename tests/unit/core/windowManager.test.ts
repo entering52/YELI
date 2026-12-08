@@ -192,4 +192,87 @@ describe('window manager', () => {
     await useWindowManager('chat-room', '/', { windowOptions: {} }).open()
     expect(native.spawned).toHaveLength(0)
   })
+
+  describe('预热 in-flight 去重与 open() 竞态', () => {
+    function stubActivation(inst: (typeof native.created)[number], calls: string[]) {
+      inst.unminimize = async () => { calls.push('unminimize') }
+      inst.show = async () => { calls.push('show') }
+      inst.setFocus = async () => { calls.push('focus') }
+    }
+
+    it('open() during an in-flight prewarm waits for it instead of creating a duplicate window', async () => {
+      const prewarm = prewarmWindow('settings', '/', { windowOptions: { visible: false } })
+      await microtasks()
+      expect(native.spawned).toHaveLength(1) // 预热已发起建窗，尚未收到 tauri://created
+
+      const calls: string[] = []
+      stubActivation(native.created[0], calls)
+      const manager = useWindowManager('settings', '/', { windowOptions: {} })
+      const opened = manager.open()
+      await microtasks()
+      expect(native.spawned).toHaveLength(1) // 没有第二次 new WebviewWindow
+      expect(calls).toEqual([]) // 还在等预热，未激活
+      expect(native.getByLabel).toHaveBeenCalledTimes(1) // 只有预热自己的那次查找
+
+      native.created[0].fire('tauri://created')
+      await prewarm
+      await opened
+      expect(native.spawned).toHaveLength(1)
+      expect(calls).toEqual(['unminimize', 'show', 'focus']) // 预热落地后直接激活缓存窗口
+      expect(manager.error.value).toBeNull()
+      expect(manager.isOpening.value).toBe(false)
+    })
+
+    it('dedupes concurrent prewarms of the same label into one native creation', async () => {
+      const first = prewarmWindow('settings', '/', { windowOptions: {} })
+      const second = prewarmWindow('settings', '/', { windowOptions: {} })
+      await microtasks()
+      expect(native.spawned).toHaveLength(1)
+      native.created[0].fire('tauri://created')
+      await Promise.all([first, second])
+      expect(native.spawned).toHaveLength(1)
+    })
+
+    it('does not block different labels on each other', async () => {
+      const a = prewarmWindow('settings', '/', { windowOptions: {} })
+      const b = prewarmWindow('chat-room', '/', { windowOptions: {} })
+      await microtasks()
+      expect(native.spawned.map(s => s.label)).toEqual(['settings', 'chat-room'])
+      native.created.forEach(w => w.fire('tauri://created'))
+      await Promise.all([a, b])
+    })
+
+    it('falls back to the normal open path when the awaited prewarm fails', async () => {
+      const prewarm = prewarmWindow('settings', '/', { windowOptions: { visible: false } })
+      const prewarmSettled = prewarm.then(() => 'ok', () => 'failed')
+      await microtasks()
+      const manager = useWindowManager('settings', '/', { windowOptions: {} })
+      const opened = manager.open()
+      await microtasks()
+      expect(native.spawned).toHaveLength(1)
+
+      native.created[0].fire('tauri://error', 'prewarm native failure')
+      expect(await prewarmSettled).toBe('failed')
+      await vi.advanceTimersByTimeAsync(0) // 冲刷 open() 从等待到建窗的整条微任务链
+      // 预热失败不卡死 open()：退回查找 → 建窗（这次不带预热标记）
+      expect(native.spawned).toHaveLength(2)
+      expect(native.spawned[1].options.url).toBe('/')
+      native.created[1].fire('tauri://created')
+      await opened
+      expect(manager.error.value).toBeNull()
+    })
+
+    it('clears the in-flight entry once settled, so a later prewarm can run again', async () => {
+      const failed = prewarmWindow('settings', '/', { windowOptions: {} }).catch(() => 'failed')
+      await microtasks()
+      native.created[0].fire('tauri://error', 'boom')
+      expect(await failed).toBe('failed')
+
+      const again = prewarmWindow('settings', '/', { windowOptions: {} })
+      await microtasks()
+      expect(native.spawned).toHaveLength(2)
+      native.created[1].fire('tauri://created')
+      await again
+    })
+  })
 })

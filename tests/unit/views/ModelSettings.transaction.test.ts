@@ -23,9 +23,9 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   set: vi.fn(),
   deleteModelFolder: vi.fn(),
-  ensureBuiltinModel: vi.fn(),
   loadAsync: vi.fn(),
   loadLive2DSDK: vi.fn(),
+  getSdkFailureReason: vi.fn(),
   confirm: vi.fn(),
   notify: vi.fn(),
 }))
@@ -42,8 +42,7 @@ vi.mock('@/composables/useConfirm', () => ({
 // imageRefPath 是 useImageRefs 的传递依赖（ModelSettings 复用 toAssetUrl）；这里补个替身，
 // 防将来测试走到解析分支时因「mock 工厂缺导出」整文件红。
 vi.mock('@/api/fs', () => ({ deleteModelFolder: mocks.deleteModelFolder, imageRefPath: vi.fn() }))
-vi.mock('@/core/modelRegistry', () => ({ ensureBuiltinModel: mocks.ensureBuiltinModel }))
-vi.mock('@/core/live2dSdk', () => ({ loadLive2DSDK: mocks.loadLive2DSDK }))
+vi.mock('@/core/live2dSdk', () => ({ loadLive2DSDK: mocks.loadLive2DSDK, getSdkFailureReason: mocks.getSdkFailureReason }))
 vi.mock('jszip', () => ({ default: { loadAsync: mocks.loadAsync } }))
 // 离线截帧用的临时渲染器：真 PIXI 在 jsdom 起不来，且这里只关心事务顺序
 vi.mock('@/core/Live2DManager', () => ({
@@ -153,9 +152,9 @@ beforeEach(() => {
   mocks.get.mockReset()
   mocks.set.mockReset()
   mocks.deleteModelFolder.mockReset().mockResolvedValue(true)
-  mocks.ensureBuiltinModel.mockReset().mockResolvedValue(undefined)
   mocks.loadAsync.mockReset().mockResolvedValue(fakeZip())
   mocks.loadLive2DSDK.mockReset().mockResolvedValue(undefined)
+  mocks.getSdkFailureReason.mockReset().mockReturnValue(null)
   mocks.confirm.mockReset().mockResolvedValue(true)
   mocks.notify.mockReset().mockResolvedValue(true)
   mockEmit.mockReset().mockResolvedValue(undefined)
@@ -191,6 +190,35 @@ describe('ModelSettings 导入事务', () => {
     expect(mockEmit).toHaveBeenCalledWith(EVENT.MODEL_CHANGED, expect.any(String))
     expect(mocks.deleteModelFolder).not.toHaveBeenCalled()
     expect(notifyMessages()).toHaveLength(0)
+  })
+
+  it('SDK 按需加载在截帧前、且排在 import Live2DManager 之前；SDK 失败 → 不渲染，导入照常成功（默认剪影降级）', async () => {
+    const { Live2DManager } = await import('@/core/Live2DManager')
+    const constructed = Live2DManager as unknown as ReturnType<typeof vi.fn>
+
+    // 成功路径：SDK 已加载 → 才创建临时渲染器
+    wrapper = await mountLibrary([], '')
+    constructed.mockClear()
+    await pickZip(wrapper)
+    expect(mocks.loadLive2DSDK).toHaveBeenCalledTimes(1)
+    expect(constructed).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+
+    // 失败路径：loadLive2DSDK resolve 但带失败原因 → 绝不 import/构造 Live2DManager（cubism4 求值期会抛）
+    mocks.loadLive2DSDK.mockClear()
+    mocks.getSdkFailureReason.mockReturnValue('文件缺失')
+    constructed.mockClear()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    wrapper = await mountLibrary([], '')
+    await pickZip(wrapper)
+    expect(mocks.loadLive2DSDK).toHaveBeenCalledTimes(1)
+    expect(constructed).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('离线渲染截帧失败'), expect.anything())
+    // 截帧只是封面：降级不影响入库与激活
+    expect(wrapper.findAll('.model-lib-card')).toHaveLength(1)
+    expect(wrapper.findAll('.model-lib-card.is-active')).toHaveLength(1)
+    expect(notifyMessages()).toHaveLength(0)
+    warn.mockRestore()
   })
 
   it('配置写入硬失败：卡片必须撤回、激活态回退，且刚写的目录一并删掉', async () => {

@@ -33,8 +33,9 @@ const mocks = vi.hoisted(() => {
     setupModelChangeListener: vi.fn(() => settle()),
     initEngine: vi.fn(() => Promise.resolve(true)),
     applyFraming: vi.fn(),
+    startTicker: vi.fn(),
     getManager: vi.fn(() => ({
-      startTicker: vi.fn(), stopTicker: vi.fn(), applyFraming: mocks.applyFraming,
+      startTicker: mocks.startTicker, stopTicker: vi.fn(), applyFraming: mocks.applyFraming,
       handleDpiChange: vi.fn(), getMotionList: vi.fn(() => ({})), getExpressionList: vi.fn(() => []),
     })),
     loadRegistry: vi.fn(() => Promise.resolve()),
@@ -200,10 +201,11 @@ describe('hub 挂载链：一处订阅注册失败只作废那一订阅', () => 
     mockListen.mockImplementation(ok)
     mockGetCurrentWindow.mockImplementation(() => ({ label: 'hub' }))
     mocks.applyFraming.mockReset()
+    mocks.startTicker.mockReset()
     for (const fn of [mocks.reportStartupStage, mocks.subscribeStatus, mocks.onDpiChanged,
       mocks.setupModelChangeListener, mocks.initEngine, mocks.loadRegistry, mocks.initialize,
       mocks.loadTtsConfig, mocks.emotionInit, mocks.restoreDeskPet, mocks.initSessionListener,
-      mocks.agentStateInit, mocks.rcGet]) {
+      mocks.agentStateInit, mocks.rcGet, mocks.prewarmAuxWindows]) {
       fn.mockReset()
     }
     mocks.reportStartupStage.mockImplementation(ok)
@@ -221,6 +223,8 @@ describe('hub 挂载链：一处订阅注册失败只作废那一订阅', () => 
   afterEach(() => {
     view?.unmount()
     view = null
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -341,6 +345,110 @@ describe('hub 挂载链：一处订阅注册失败只作废那一订阅', () => 
     expect(mockListen).toHaveBeenCalledTimes(11)
     unlisteners.forEach((unlisten, n) => {
       expect(unlisten, `第 ${n} 路迟到的监听没有立即释放 ⇒ 每次重挂载叠一份泄漏`).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('Live2D 渲染循环（ticker）只在有模型时起', () => {
+    it('⬚ 模型加载成功（ready） ⇒ 启动 ticker，并按半身取景', async () => {
+      mocks.initEngine.mockImplementation(() => Promise.resolve(true))
+      await mountHub()
+      expect(mocks.startTicker).toHaveBeenCalledTimes(1)
+      expect(mocks.applyFraming).toHaveBeenCalledWith('half')
+    })
+
+    it('⬛ 无模型（initEngine 返回 false → empty） ⇒ 不空转 ticker，启动照常到 ready', async () => {
+      mocks.initEngine.mockImplementation(() => Promise.resolve(false))
+      await mountHub()
+      expect(mocks.startTicker).not.toHaveBeenCalled()
+      expect(mocks.applyFraming).not.toHaveBeenCalled()
+      expect(reachedReady()).toBe(true)
+      // 空态不影响后续链路：监听与桌宠恢复照做
+      expect(tailFacts()).toEqual({ dpi: 1, delegation: 1, session: 1, deskPet: 1, emotion: 1 })
+    })
+
+    it('⬜ 模型初始化抛错（SDK/动态 import 失败 → error） ⇒ 不起 ticker，也不把整扇窗报成启动失败', async () => {
+      mocks.initEngine.mockImplementation(() => Promise.reject(new Error('Live2D Core SDK 未能加载')))
+      await mountHub()
+      expect(mocks.startTicker).not.toHaveBeenCalled()
+      expect(startupStages()).toEqual(['view', 'ready'])
+      expect(tailFacts().session).toBe(1)
+    })
+  })
+
+  describe('空闲预热辅助窗口（prewarmAuxWindows）', () => {
+    /** 把 requestIdleCallback 换成可手动触发的队列（jsdom 没有它） */
+    function stubIdle() {
+      const queue: Array<() => void> = []
+      const ric = vi.fn((cb: () => void) => queue.push(cb))
+      const cancel = vi.fn()
+      vi.stubGlobal('requestIdleCallback', ric)
+      vi.stubGlobal('cancelIdleCallback', cancel)
+      return { queue, ric, cancel }
+    }
+
+    it('⑧ ready 与引擎/ticker 之后才调度预热：挂载链不等它，空闲回调触发后恰好预热一次', async () => {
+      const idle = stubIdle()
+      await mountHub()
+
+      // 链尾的桌宠恢复 / 会话监听都跑完了，而预热还没触发 ⇒ 没有把预热 await 在挂载链上
+      expect(tailFacts()).toEqual({ dpi: 1, delegation: 1, session: 1, deskPet: 1, emotion: 1 })
+      expect(reachedReady()).toBe(true)
+      expect(idle.ric).toHaveBeenCalledTimes(1)
+      expect(mocks.prewarmAuxWindows).not.toHaveBeenCalled()
+
+      // 顺序：调度发生在 ready 上报与 Live2D initEngine 之后
+      const scheduledAt = idle.ric.mock.invocationCallOrder[0]
+      const readyAt = mocks.reportStartupStage.mock.invocationCallOrder[startupStages().indexOf('ready')]
+      expect(scheduledAt).toBeGreaterThan(readyAt)
+      expect(scheduledAt).toBeGreaterThan(mocks.initEngine.mock.invocationCallOrder[0])
+
+      idle.queue[0]()
+      expect(mocks.prewarmAuxWindows).toHaveBeenCalledTimes(1)
+    })
+
+    it('⑨ 卸载先于空闲回调 ⇒ 取消调度，迟到的回调也不再预热', async () => {
+      const idle = stubIdle()
+      const host = await mountHub()
+      host.unmount()
+      view = null
+
+      expect(idle.cancel).toHaveBeenCalledWith(1) // stub 的 id = 队列长度
+      idle.queue[0]() // 即使取消没拦住，回调里还有 disposed 守卫
+      expect(mocks.prewarmAuxWindows).not.toHaveBeenCalled()
+    })
+
+    it('⑩ 挂载链还在跑时就被卸载（如启动失败销毁 hub） ⇒ 根本不会调度预热', async () => {
+      const idle = stubIdle()
+      const gate = deferred()
+      mocks.initEngine.mockImplementation(() => gate.promise.then(() => true))
+      const host = mount(HubView, { shallow: true })
+      await flushPromises()
+      host.unmount()
+      gate.resolve(() => {})
+      await flushPromises()
+
+      expect(idle.ric).not.toHaveBeenCalled()
+      expect(mocks.prewarmAuxWindows).not.toHaveBeenCalled()
+    })
+
+    it('⑪ 没有 requestIdleCallback 时退化为 800ms 定时器，到点才预热，卸载后不再触发', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      vi.stubGlobal('requestIdleCallback', undefined)
+      const host = await mountHub()
+      vi.advanceTimersByTime(799)
+      expect(mocks.prewarmAuxWindows).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(mocks.prewarmAuxWindows).toHaveBeenCalledTimes(1)
+
+      // 另一份挂载：定时器还没到就卸载 ⇒ 不再触发
+      host.unmount()
+      view = null
+      mocks.prewarmAuxWindows.mockClear()
+      const again = await mountHub()
+      again.unmount()
+      view = null
+      vi.advanceTimersByTime(5000)
+      expect(mocks.prewarmAuxWindows).not.toHaveBeenCalled()
     })
   })
 })

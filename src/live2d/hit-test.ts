@@ -1,4 +1,4 @@
-import { Live2DModel } from 'pixi-live2d-display/cubism4'
+import type { Live2DModel } from 'pixi-live2d-display/cubism4'
 
 export interface HitTestResult {
   isHit: boolean

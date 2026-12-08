@@ -70,9 +70,18 @@ export function createWebviewWindow(label: string, options: WindowOptions_): Pro
 // 监听 tauri://destroyed 清除缓存；重开优先走缓存 show()+setFocus()。
 const windowCache = new Map<string, WebviewWindow>()
 
+// 预热进行中（in-flight）登记：同 label 的预热只跑一份，且 open() 撞上预热时先等它落地再走缓存激活。
+// 否则预热的 createWebviewWindow 还没 resolve（缓存里还没有），open() 会再建一个同名窗口，
+// 两次 new WebviewWindow 同 label ⇒ 后一个被 Rust 拒绝，用户看到「打开窗口失败」。
+const inFlightPrewarms = new Map<string, Promise<void>>()
+
+/** open() 最多等预热这么久；与 createWebviewWindow 自身的建窗超时同档，预热卡死不得连带卡死 open()。 */
+const PREWARM_WAIT_MS = 10_000
+
 /** 仅供测试重置模块级缓存 */
 export function _resetWindowCacheForTests(): void {
   windowCache.clear()
+  inFlightPrewarms.clear()
 }
 
 function cacheWindow(label: string, win: WebviewWindow): void {
@@ -109,6 +118,22 @@ export async function prewarmWindow(
   url: string,
   options: UseWindowManagerOptions,
 ): Promise<void> {
+  // 同步登记（async 函数体在首个 await 前同步执行）：紧接着的第二次调用 / open() 一定看得到。
+  const pending = inFlightPrewarms.get(label)
+  if (pending) return pending
+  const run: Promise<void> = doPrewarm(label, url, options).finally(() => {
+    // 身份比对：测试重置后同 label 可能已登记了新的一份，别误删。
+    if (inFlightPrewarms.get(label) === run) inFlightPrewarms.delete(label)
+  })
+  inFlightPrewarms.set(label, run)
+  return run
+}
+
+async function doPrewarm(
+  label: string,
+  url: string,
+  options: UseWindowManagerOptions,
+): Promise<void> {
   if (windowCache.has(label)) return
   const existing = await WebviewWindow.getByLabel(label).catch(() => null)
   if (existing) {
@@ -135,6 +160,15 @@ export function useWindowManager(label: string, url: string, options: UseWindowM
     error.value = null
     console.info(`[window:${label}] open requested`)
     try {
+      // 0. 同 label 预热进行中：等它落地（成功 ⇒ 下面直接命中缓存）。预热失败/超时只记日志，
+      //    继续走下面的 缓存 → 查找 → 建窗 原路径，不让一次预热异常卡死 open()。
+      const prewarming = inFlightPrewarms.get(label)
+      if (prewarming) {
+        console.info(`[window:${label}] waiting for in-flight prewarm`)
+        await bounded(prewarming, PREWARM_WAIT_MS, 'Window prewarm wait timed out').catch((e) => {
+          console.warn(`[window:${label}] 预热未成功，退回常规打开路径:`, e)
+        })
+      }
       // 1. 缓存实例优先（隐藏窗口仍存活，直接激活）
       const cached = windowCache.get(label)
       if (cached) {

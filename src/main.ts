@@ -10,7 +10,6 @@ import { EVENT } from '@/types/events'
 import type { Window } from '@tauri-apps/api/window'
 import { useConsole } from "@/composables/useConsole";
 import { WINDOW_LABELS } from '@/core/windowLabels';
-import { loadLive2DSDK } from '@/core/live2dSdk';
 import { reportStartupStage } from '@/api/startup';
 import { showInitialWindow, waitForView, isPrewarmedWindow } from '@/core/windowStartup';
 import { reloadOrDefer } from '@/core/clearAllInFlight'
@@ -73,11 +72,8 @@ async function bootstrap() {
       performance.measure('initTheme', 'console-end', 'theme-end')
     }
 
-    // ponytail: load Live2D SDK before Vue mount, only for windows that use it
-    if (win.label === WINDOW_LABELS.hub || win.label === WINDOW_LABELS.deskpet) {
-      await loadLive2DSDK()
-      if (win.label === WINDOW_LABELS.hub) await reportStartupStage('sdk');
-    }
+    // Live2D SDK 不在启动期预加载：useLive2D 查到目标模型后才按需注入（无模型/非 Live2D 窗口零加载）。
+    // 启动阶段照常 theme → view → ready 单调推进（Rust 侧 Sdk 阶段不再被上报，watchdog 对缺档无要求）。
 
     app = createApp(App);
     app.use(createPinia());

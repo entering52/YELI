@@ -1,5 +1,7 @@
-// L5 build boundary: ordinary windows must not execute the Cubism plugin before SDK loading.
+// L5 build boundary: windows must not execute the Cubism plugin before SDK loading.
 // Rules: isolated window contexts; retain dynamic import boundaries rather than preload every window.
+// SDK 现在按需动态注入（index.html 不再同步加载），所以连 hub / 桌宠也不允许静态依赖 cubism4：
+// 它们必须经 useLive2D.ensureManager 的「loadLive2DSDK → 动态 import(Live2DManager)」才能碰渲染栏。
 import type { Plugin } from 'vite'
 
 export interface WindowChunk {
@@ -11,6 +13,8 @@ export interface WindowChunk {
 const protectedModules = [
   '/src/main.ts',
   '/src/splash.ts',
+  '/src/views/HubView.vue',
+  '/src/views/deskpet/DeskPetView.vue',
   '/src/views/SettingsView.vue',
   '/src/views/ChatView.vue',
   '/src/views/AgentSpaceView.vue',

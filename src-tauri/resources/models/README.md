@@ -1,14 +1,10 @@
-# 内置 Live2D 模型资源
+# Live2D 模型资源目录
 
-此目录存放随包内置的默认 Live2D 模型（小文件，git 提交，区别于 sherpa 大模型 gitignore 策略）。
+**打包不带任何内置 Live2D 模型**：新用户首启默认无模型，hub / 桌宠走空态引导（不加载 Live2D SDK、
+不建 WebGL 上下文）；用户在设置页导入并启用模型后，由 `MODEL_CHANGED` 现场懒加载渲染。
+（此前的 `get_builtin_model_path` 命令与前端 `ensureBuiltinModel()` seed 已删除。）
 
-**格式**：`ele_a0/model.model3.json`（`.moc3` + 纹理 PNG + 可选 motion / preview）。
-
-**放置后生效链路**：
-- dev：`cargo run` 经 `cwd/resources/models/...` 解析（命令 `get_builtin_model_path`）
-- prod：NSIS 经 `tauri.conf.json` `bundle.resources` 的 `resources/models/**` 打包到
-  `<resource_dir>/resources/models/...`，与 `sherpa.rs` 解析路径语义一致
-- 前端首启空库时由 `ensureBuiltinModel()` 自动 seed 为内置默认模型（`origin='builtin'`，不可删）
+本目录目前只放表情预设示例（`expressions.example.json`，见下文）。
 
 **注意**：本目录不能为空 —— tauri-build 对不匹配的 glob 会直接报错
 （`glob pattern ... path not found`），保留本 README 即满足 glob 匹配。
