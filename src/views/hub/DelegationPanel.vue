@@ -9,6 +9,8 @@ import { truncateText } from '@/core/text'
 
 defineProps<{
   delegations: ActiveDelegation[]
+  /** 纯净模式：整块 HUD 淡出（样式见 styles/hud.css），同时 inert 让键盘焦点不再进入看不见的按钮 */
+  hudHidden?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -40,7 +42,12 @@ function formatElapsed(secs: number): string {
 
 <template>
   <Transition name="panel-fade">
-    <div v-if="delegations.length > 0" class="delegation-panel">
+    <div
+      v-if="delegations.length > 0"
+      class="delegation-panel hud-fade"
+      :class="{ 'hud-off': hudHidden }"
+      :inert="hudHidden"
+    >
       <!-- 面板标题 -->
       <div class="panel-header">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12">
@@ -114,15 +121,12 @@ function formatElapsed(secs: number): string {
   flex-direction: column;
   gap: 0;
   padding: 10px 12px;
-  background: var(--glass-bg);
-  border: 0.5px solid var(--panel-border);
+  background: var(--hud-glass-bg);
+  border: 1px solid var(--hud-glass-border);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   border-radius: var(--radius-lg);
-  box-shadow:
-    var(--panel-shadow-in),
-    0 0 12px rgba(255,255,255,0.02),
-    var(--panel-shadow-out);
+  box-shadow: var(--hud-glass-shadow);
 }
 
 /* ── 标题 ── */
@@ -131,13 +135,13 @@ function formatElapsed(secs: number): string {
   align-items: center;
   gap: 6px;
   margin-bottom: 8px;
-  color: var(--text-label);
+  color: var(--hud-text-label);
 }
 
 .panel-title {
   font-size: 10px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   letter-spacing: 0.01em;
   flex: 1;
 }
@@ -145,7 +149,7 @@ function formatElapsed(secs: number): string {
 .task-count {
   font-size: 9px;
   font-weight: 400;
-  color: var(--text-label);
+  color: var(--hud-text-label);
   font-variant-numeric: tabular-nums;
 }
 
@@ -156,16 +160,23 @@ function formatElapsed(secs: number): string {
   align-items: center;
   justify-content: center;
   background: transparent;
-  border: 0.5px solid var(--border-sep);
+  border: 0.5px solid var(--hud-glass-border);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  color: var(--text-label);
-  transition: all 0.2s ease;
+  color: var(--hud-text-label);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
   padding: 0;
 }
 .clear-btn:hover {
-  background: var(--btn-glass-hover);
-  color: var(--text-primary);
+  background: var(--hud-hover-bg);
+  color: var(--hud-text-primary);
+}
+.clear-btn:active,
+.cancel-btn:active {
+  transform: scale(var(--press-scale));
 }
 
 /* ── 委托列表 ── */
@@ -181,12 +192,12 @@ function formatElapsed(secs: number): string {
   gap: 6px;
   padding: 5px 6px;
   border-radius: var(--radius-md);
-  background: var(--btn-glass);
+  background: var(--hud-control-bg);
   border: 0.5px solid transparent;
-  transition: all 0.2s ease;
+  transition: background-color var(--duration-fast) var(--ease-smooth);
 }
 .task-row:hover {
-  background: var(--btn-glass-hover);
+  background: var(--hud-hover-bg);
 }
 
 /* ── 目标信息 ── */
@@ -201,21 +212,21 @@ function formatElapsed(secs: number): string {
 .task-agent {
   font-size: 9px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   letter-spacing: 0.01em;
 }
 
 .task-objective {
   font-size: 9px;
   font-weight: 400;
-  color: var(--text-secondary);
+  color: var(--hud-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .task-origin {
-  color: var(--text-label);
+  color: var(--hud-text-label);
   font-size: 8px;
   white-space: nowrap;
   overflow: hidden;
@@ -232,34 +243,35 @@ function formatElapsed(secs: number): string {
   letter-spacing: 0.02em;
 }
 
+/* 状态徽章：浮在深色 HUD 上，统一用 --hud-status-*（两主题同一档）派生底色与描边 */
 .status-running {
-  background: var(--settings-accent-bg);
-  color: var(--interactive-primary);
-  border: 0.5px solid var(--border-focus);
+  background: color-mix(in srgb, var(--hud-status-accent) 16%, transparent);
+  color: var(--hud-status-accent);
+  border: 0.5px solid color-mix(in srgb, var(--hud-status-accent) 40%, transparent);
 }
 
 .status-done {
-  background: rgba(74, 222, 128, 0.12);
-  color: var(--status-success);
-  border: 0.5px solid rgba(74, 222, 128, 0.2);
+  background: color-mix(in srgb, var(--hud-status-success) 14%, transparent);
+  color: var(--hud-status-success);
+  border: 0.5px solid color-mix(in srgb, var(--hud-status-success) 30%, transparent);
 }
 
 .status-fail {
-  background: rgba(248, 113, 113, 0.12);
-  color: var(--status-danger);
-  border: 0.5px solid rgba(248, 113, 113, 0.2);
+  background: color-mix(in srgb, var(--hud-status-danger) 14%, transparent);
+  color: var(--hud-status-danger);
+  border: 0.5px solid color-mix(in srgb, var(--hud-status-danger) 30%, transparent);
 }
 
 .status-timeout {
-  background: rgba(251, 191, 36, 0.12);
-  color: var(--status-warning);
-  border: 0.5px solid rgba(251, 191, 36, 0.2);
+  background: color-mix(in srgb, var(--hud-status-warning) 14%, transparent);
+  color: var(--hud-status-warning);
+  border: 0.5px solid color-mix(in srgb, var(--hud-status-warning) 30%, transparent);
 }
 
 .status-cancel {
-  background: rgba(156, 163, 175, 0.1);
-  color: var(--text-label);
-  border: 0.5px solid var(--border-sep);
+  background: var(--hud-control-bg);
+  color: var(--hud-text-label);
+  border: 0.5px solid var(--hud-glass-border);
 }
 
 /* ── 耗时 / 操作 ── */
@@ -273,13 +285,13 @@ function formatElapsed(secs: number): string {
 .task-elapsed {
   font-size: 9px;
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   font-variant-numeric: tabular-nums;
   min-width: 36px;
   text-align: right;
 }
 .task-elapsed.dim {
-  color: var(--text-label);
+  color: var(--hud-text-label);
   max-width: 72px;
   white-space: nowrap;
   overflow: hidden;
@@ -293,24 +305,30 @@ function formatElapsed(secs: number): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--btn-glass);
-  border: 0.5px solid var(--border-sep);
+  background: var(--hud-control-bg);
+  border: 0.5px solid var(--hud-glass-border);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  color: var(--text-label);
-  transition: all 0.2s ease;
+  color: var(--hud-text-label);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
   padding: 0;
 }
 .cancel-btn:hover {
-  background: color-mix(in srgb, var(--status-danger) 15%, transparent);
-  border-color: color-mix(in srgb, var(--status-danger) 30%, transparent);
-  color: var(--status-danger);
+  background: color-mix(in srgb, var(--hud-status-danger) 18%, transparent);
+  border-color: color-mix(in srgb, var(--hud-status-danger) 40%, transparent);
+  color: var(--hud-status-danger);
 }
 
 /* ── 过渡动画 ── */
 .panel-fade-enter-active,
 .panel-fade-leave-active {
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    opacity var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-fast) var(--ease-smooth);
 }
 .panel-fade-enter-from,
 .panel-fade-leave-to {

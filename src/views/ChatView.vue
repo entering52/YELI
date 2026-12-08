@@ -641,7 +641,10 @@ onUnmounted(() => { stopAutoVoice(); stopTTS(); destroySessionListener(); destro
   border-radius: var(--radius-md);
   background: transparent; border: none;
   color: var(--text-tertiary); cursor: pointer;
-  transition: all 0.18s var(--ease-spring);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 .icon-btn:hover { background: var(--btn-glass-hover); color: var(--text-primary); }
 .icon-btn:disabled { opacity: 0.3; cursor: not-allowed; background: transparent; }
@@ -666,7 +669,7 @@ onUnmounted(() => { stopAutoVoice(); stopTTS(); destroySessionListener(); destro
 }
 @keyframes chip-pulse { 50% { opacity: 0.35; } }
 
-/* ── 日常/工作 分段控件（原型 seg / seg-item）── */
+/* 日常/工作 分段控件（原型 seg / seg-item）。选中态 = 品牌微光强调色实底 + --text-on-accent（对比度锁见 text-contrast.test.mjs） */
 .seg {
   display: inline-flex; padding: 2px; gap: 2px;
   border-radius: var(--radius-full);
@@ -678,15 +681,20 @@ onUnmounted(() => { stopAutoVoice(); stopTTS(); destroySessionListener(); destro
   font-size: 12px; font-weight: 500;
   color: var(--text-tertiary); cursor: pointer;
   border: none; background: transparent;
-  transition: all 0.2s var(--ease-spring);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
-.seg-item:hover:not(:disabled) { color: var(--text-secondary); }
+.seg-item:hover:not(:disabled):not(.active) { color: var(--text-secondary); }
 .seg-item.active {
-  background: var(--chat-avatar-bg);
-  color: var(--chat-avatar-color);
-  box-shadow: inset 0 0 0 0.5px var(--chat-avatar-border);
+  background: var(--yeli-accent);
+  color: var(--text-on-accent);
 }
 .seg-item:disabled { cursor: not-allowed; opacity: 0.45; }
+
+/* 顶栏切换 / 操作按钮的统一按压微反馈（与设置窗同一个 --press-scale；禁用态不缩，reduce-motion 下 token 已置 1） */
+.chat-header button:not(:disabled):active { transform: scale(var(--press-scale)); }
 
 /* ── 图片预览 ── */
 .image-preview-overlay {

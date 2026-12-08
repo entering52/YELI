@@ -2,7 +2,7 @@
 // 覆盖三件事：
 //   1. 逐点数值断言：valence ∈ {-1,-0.5,0,0.5,1} × arousal ∈ {0,0.5,1} × retention ∈ {0,0.5,1}
 //      的 hue/sat/light/alpha 与文档 §13.6 公式逐位相等（公式禁改）。
-//   2. **一致性锚**：星图节点（starMapRender.drawNode 的 fillStyle）与列表 orb（SettingsView
+//   2. **一致性锚**：星图节点（starMapRender.drawNode 的 fillStyle）与列表 orb（MemorySettings
 //      memoryOrbStyle）的颜色来源必须是同一个函数——前者用「同入参输出逐位相等」做行为断言，
 //      后者用源码扫描断言（SFC 内部函数无法 import，故扫描函数体：必须调用 memoryOrbColor 且
 //      不得再出现手抄公式的特征串）。任一 侧重新手抄 → 本文件变红。
@@ -128,15 +128,15 @@ describe('一致性锚：星图节点与列表 orb 同源', () => {
 
   it('星图侧与列表侧都必须 import 同一个模块（同一函数身份）', () => {
     const render = readSource('src/core/starMapRender.ts')
-    const view = readSource('src/views/SettingsView.vue')
+    const view = readSource('src/views/settings/MemorySettings.vue')
     expect(render).toContain("from '@/core/memoryColor'")
     expect(view).toContain("from '@/core/memoryColor'")
     // 星图侧不得再持有配色常量（hue/sat/alpha 已全部移交共享模块）
     expect(render).not.toMatch(/const (HUE_POS_BASE|HUE_NEG_BASE|SAT_BASE|ALPHA_MIN)\s*=/)
   })
 
-  it('SettingsView::memoryOrbStyle 调用 memoryOrbColor，且不再手抄公式', () => {
-    const body = extractFunctionBody(readSource('src/views/SettingsView.vue'), 'function memoryOrbStyle')
+  it('MemorySettings::memoryOrbStyle 调用 memoryOrbColor，且不再手抄公式', () => {
+    const body = extractFunctionBody(readSource('src/views/settings/MemorySettings.vue'), 'function memoryOrbStyle')
     // 切法自检（项目纪律：扫描器坏了必须显性失败，不能静默通过）
     expect(body.length).toBeGreaterThan(80)
     expect(body).toContain('borderLeft')

@@ -84,7 +84,8 @@ function mountView() {
   return wrapper
 }
 const safety = () => wrapper!.get('.desktop-safety')
-const refreshButton = () => safety().get('.desktop-safety-head button')
+// 标题行第一个按钮现在是说明提示图标（ⓘ），刷新按钮用自己的类名取
+const refreshButton = () => safety().get('.desktop-safety-refresh')
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -127,7 +128,7 @@ describe('电脑操作看板：真实模板', () => {
     expect(safety().text()).toContain('无登记任务')
     expect(safety().findAll('input, select, [role="switch"]')).toHaveLength(0)
     const blocks = wrapper!.get('.content').element.children
-    expect([...blocks].slice(0, 3).map(el => el.className)).toEqual(['now-card', 'desktop-safety', 'goal-card'])
+    expect([...blocks].slice(0, 3).map(el => el.className)).toEqual(['now-card is-idle', 'desktop-safety', 'goal-card'])
     expect(mockInvoke).toHaveBeenCalledWith('cua_emergency_status')
     expect(wrapper!.findAll('nav[aria-label="视图切换"] button').map(b => b.text())).toEqual(['工作台', '历史', '终端'])
   })

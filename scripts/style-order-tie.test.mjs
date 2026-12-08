@@ -220,21 +220,17 @@ export async function collectTies(root = ROOT) {
 // ── 登记表（由本锚自己的 collectTies 生成后逐字复制；`data-v-pin` 是本锚喂给编译器的合成 scope id，
 //    不是仓里真实存在的属性 —— 换这个 id 就要整表重取）
 const REGISTRY = [
-  'GLOBAL_WINS | src/views/SettingsView.vue [.action-text-btn.danger:hover] 0030 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]] 0020',
-  'GLOBAL_WINS | src/views/SettingsView.vue [.settings-container .sidebar-item:not(.active)] 0030 × src/views/SettingsView.vue [.sidebar-item[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.action-text-btn.danger:hover] 0030 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]:hover] 0030',
-  'ORDER | src/views/SettingsView.vue [.action-text-btn.danger] 0020 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.action-text-btn:hover] 0020 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.emo-tab.active .badge] 0030 × src/views/settings/EmotionLinkSettings.vue [.emo-tab .badge[data-v-pin]] 0030',
-  'ORDER | src/views/SettingsView.vue [.emo-tab.active] 0020 × src/views/settings/EmotionLinkSettings.vue [.emo-tab[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.emo-tab:hover] 0020 × src/views/settings/EmotionLinkSettings.vue [.emo-tab[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.motion-check-item.checked] 0020 × src/views/settings/EmotionLinkSettings.vue [.motion-check-item[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.motion-check-item:hover] 0020 × src/views/settings/EmotionLinkSettings.vue [.motion-check-item[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.settings-container .setting-desc] 0020 × src/views/SettingsView.vue [.setting-desc[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.settings-container .settings-sidebar] 0020 × src/views/SettingsView.vue [.settings-sidebar[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.settings-container .sidebar-item:not(.active)] 0030 × src/views/SettingsView.vue [.sidebar-item[data-v-pin]:hover] 0030',
-  'ORDER | src/views/SettingsView.vue [.theme-card.is-active] 0020 × src/views/settings/ThemeSettings.vue [.theme-card[data-v-pin]] 0020',
-  'ORDER | src/views/SettingsView.vue [.theme-card:hover] 0020 × src/views/settings/ThemeSettings.vue [.theme-card[data-v-pin]] 0020',
+  'GLOBAL_WINS | src/styles/settings-shared.css [.action-text-btn.danger:hover] 0030 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.action-text-btn.danger:hover] 0030 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]:hover] 0030',
+  'ORDER | src/styles/settings-shared.css [.action-text-btn.danger] 0020 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.action-text-btn:hover] 0020 × src/views/settings/ThemeSettings.vue [.action-text-btn[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.emo-tab.active .badge] 0030 × src/views/settings/EmotionLinkSettings.vue [.emo-tab .badge[data-v-pin]] 0030',
+  'ORDER | src/styles/settings-shared.css [.emo-tab.active] 0020 × src/views/settings/EmotionLinkSettings.vue [.emo-tab[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.emo-tab:hover] 0020 × src/views/settings/EmotionLinkSettings.vue [.emo-tab[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.motion-check-item.checked] 0020 × src/views/settings/EmotionLinkSettings.vue [.motion-check-item[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.motion-check-item:hover] 0020 × src/views/settings/EmotionLinkSettings.vue [.motion-check-item[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.theme-card.is-active] 0020 × src/views/settings/ThemeSettings.vue [.theme-card[data-v-pin]] 0020',
+  'ORDER | src/styles/settings-shared.css [.theme-card:hover] 0020 × src/views/settings/ThemeSettings.vue [.theme-card[data-v-pin]] 0020',
 ]
 
 test('specificity 的分量规则逐项可判（含 :not/:is/:where/伪元素/属性/标签）', () => {

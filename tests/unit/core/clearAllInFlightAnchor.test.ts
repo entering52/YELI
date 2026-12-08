@@ -6,7 +6,7 @@
 // 为什么这条只能做成源码锚：`main.ts` 的 `bootstrap()` 会建 Vue 应用、按窗口 label 去拉
 // Live2D SDK 与 IM 生命周期，jsdom 里跑它等于把整个启动流程重演一遍。流程侧的四条真机形状
 // （广播抢在响应之前 / 半清通知不被抢掉 / 压掉的广播要补 / 守卫不许把窗口打聋）由
-// `tests/unit/views/SettingsView.clearAll.test.ts` 的 ⑩–⑬ 驱动**生产的那个 `reloadOrDefer`**
+// `tests/unit/views/MemorySettings.clearAll.test.ts` 的 ⑩–⑬ 驱动**生产的那个 `reloadOrDefer`**
 // 跑出来；本锚只补 main.ts 这一处调用点。
 //
 // 判据带正反夹具（裸 `window.location.reload()` 那一形必须被认出来），否则它是一条恒真的字符串检查。
@@ -43,8 +43,10 @@ describe('config://changed {key:"*"} 的整窗刷新必须走带守卫的那一�
     expect(isGuarded(branches[0]), `站点身体是：${branches[0].trim()}`).toBe(true)
   })
 
-  it('设置视图不再重复挂一枚 * 刷新（同一扇窗两个触发点，延后逻辑就会漏一半）', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/views/SettingsView.vue'), 'utf8')
-    expect(starBranches(source), '刷新只由入口那处负责').toHaveLength(0)
+  it('设置视图（外壳 + 抽出的常规 / 记忆页）不再重复挂一枚 * 刷新（同一扇窗两个触发点，延后逻辑就会漏一半）', () => {
+    for (const f of ['src/views/SettingsView.vue', 'src/views/settings/GeneralSettings.vue', 'src/views/settings/MemorySettings.vue']) {
+      const source = readFileSync(resolve(process.cwd(), f), 'utf8')
+      expect(starBranches(source), `${f}：刷新只由入口那处负责`).toHaveLength(0)
+    }
   })
 })

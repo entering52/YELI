@@ -165,6 +165,31 @@
   --glass-radius: 16px;
 
   /* ═══════════════════════════════════════════════
+     主窗 HUD 浮层（2026-12-08 UI 优化 Step 3）
+     只给 Hub 主窗口的浮在壁纸上的 HUD 用（状态栏 / 左侧面板 / 快捷栏 / 外部任务），
+     设置窗与聊天室等常规面板仍走 --glass-bg。
+     壁纸由用户任选：亮色壁纸上，跟主题走的 --glass-bg（暗 0.50 / 亮 0.30）托不住次级文字，
+     所以 HUD 在两个主题下都是「深色玻璃 + 浅色文字」，只在 :root 定义一份、亮色主题块不覆写。
+     对比度锁：text-contrast.test.mjs 把 --hud-glass-bg 合成到纯白壁纸（最坏情形）上判 4.5:1。
+     ═══════════════════════════════════════════════ */
+  --hud-glass-bg: rgba(18, 18, 22, 0.68);
+  --hud-glass-border: rgba(255, 255, 255, 0.16);      /* 1px 微亮描边：把浮层从壁纸上勾出来 */
+  --hud-glass-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, var(--shadow-lg);
+  --hud-hover-bg: rgba(255, 255, 255, 0.10);
+  --hud-control-bg: rgba(255, 255, 255, 0.06);        /* 毛玻璃按钮 / 下拉触发器底 */
+  --hud-text-primary: #f4f4f8;
+  --hud-text-secondary: #e6e6ec;
+  --hud-text-label: #d8d8e0;
+  /* HUD 状态点：亮色主题的 --status-* 是为浅底调的深色，落在深色 HUD 上会沉掉，所以两主题统一用一档偏亮的色值；
+     亮度按「纯白壁纸合成底」的最坏情形选，作图形件过 3:1（见 text-contrast.test.mjs） */
+  --hud-status-success: #7ccd80;
+  --hud-status-warning: #ffa726;
+  --hud-status-danger: #ffa198;
+  --hud-status-info: #9cc4ec;
+  --hud-status-accent: #aab1f0;
+  --hud-status-idle: #b4b4be;
+
+  /* ═══════════════════════════════════════════════
      排版 (Typography)
      ═══════════════════════════════════════════════ */
   --font-family-primary: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -307,6 +332,11 @@
   --status-warning: #ffa726;
   --status-danger: var(--clr-error);
   --status-info: #8bb4e0;
+  /* 状态色的淡底 / 描边（2026-12-08 UI 优化 Step 2）：设置窗的成功/失败条、危险按钮悬停底、退出键悬停边框都吃这三枚，
+     组件里不许再手写 rgba(…) 状态色。由 --status-* 派生，随明暗主题自动换色。 */
+  --status-success-soft: color-mix(in srgb, var(--status-success) 14%, transparent);
+  --status-danger-soft: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  --status-danger-edge: color-mix(in srgb, var(--status-danger) 32%, transparent);
 
   /* ═══════════════════════════════════════════════
      图标 (Icons)
@@ -587,6 +617,9 @@
   --status-warning: #e65100;
   --status-danger: var(--clr-error);
   --status-info: #235d97;
+  --status-success-soft: color-mix(in srgb, var(--status-success) 14%, transparent);
+  --status-danger-soft: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  --status-danger-edge: color-mix(in srgb, var(--status-danger) 32%, transparent);
 
   /* ═══════════════════════════════════════════════
      图标 (Icons)

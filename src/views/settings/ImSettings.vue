@@ -658,9 +658,10 @@ async function saveWechatOwner() {
       <p class="hint">QQ/微信不渲染 Markdown，开启后发送前自动剥离 **、#、代码块等标记（聊天室内显示不受影响）</p>
     </div>
 
+    <!-- .settings-popup：经 Teleport 挂到 body，吃不到 .settings-container 里的统一按压基线，靠这个类并入同一条规则（styles/settings-shared.css） -->
     <Teleport to="body">
       <Transition name="modal-fade">
-        <div v-if="scanning || qrError" class="modal-overlay" @click.self="cancelScan">
+        <div v-if="scanning || qrError" class="modal-overlay settings-popup" @click.self="cancelScan">
           <div class="qr-modal" role="dialog" aria-label="微信扫码登录">
             <div class="qr-modal-header">
               <span class="qr-modal-title">微信扫码登录</span>
@@ -923,10 +924,6 @@ async function saveWechatOwner() {
 
 .glass-btn:active {
   background: var(--btn-glass-active);
-}
-/* 弹窗通过 <Teleport to="body"> 挂到 .settings-container 之外，吃不到设置窗的统一按压基线，这里用同一个 Token 单独声明。 */
-.glass-btn:active:not(:disabled) {
-  transform: scale(var(--press-scale));
 }
 
 .glass-btn:disabled {

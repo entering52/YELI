@@ -1,8 +1,10 @@
 <!-- L7 用户可见层 — 记忆册（PRD §7.2） -->
 <!-- 职责: 列表 / 筛选 / 置顶（进出核心画像）/ 更正（保留版本轨迹）/ 删除（软撤销，立即从召回摘除）；内嵌被遗忘权与已撤销恢复 -->
 <!-- 规则: R8.6.4, T0-T6 字号 / 语义 Token（禁硬编码色值） -->
+<!-- 2026-12-08 UI 优化 Step 2：超长记忆默认折叠到 4 行（点「展开全文」用 CollapseReveal 平滑展开）；核心画像容量条；
+     「活跃记忆总数」与「记忆册可见条数」的统计口径说明；原生 Emoji 换成 SettingsLineIcon。 -->
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import {
   animaMemoryBookList,
   animaMemorySetPinned,
@@ -18,6 +20,11 @@ import { useTauriEvents } from '@/composables/useTauriEvents'
 import { useConfirm } from '@/composables/useConfirm'
 import { getErrorMessage } from '@/core/errors'
 import MemoryEraseCard from './MemoryEraseCard.vue'
+import CollapseReveal from '@/components/CollapseReveal.vue'
+import SettingsLineIcon from '@/components/SettingsLineIcon.vue'
+
+/** 库内「活跃记忆」总数（anima_stats.active_count）。由宿主传入，用来把两种统计口径并排说清；不传则不显示口径说明。 */
+withDefaults(defineProps<{ activeCount?: number | null }>(), { activeCount: null })
 
 // 原生 window.confirm() 在本应用静默返回 true 且没有任何 UI ⇒ 删除必须走应用内确认
 const { confirm } = useConfirm()
@@ -53,6 +60,36 @@ const saving = ref(false)
 const historyOpen = ref<Record<string, boolean>>({})
 const histories = ref<Record<string, MemoryVersion[]>>({})
 const showErase = ref(false)
+
+// ── 超长记忆折叠（默认 4 行，点「展开全文」平滑展开）──
+// 是否「超长」靠实测而不是按字数猜：折叠态下比较 scrollHeight / clientHeight。
+// 宽度变化（窗口缩放、子 Tab 从隐藏切回来）靠 ResizeObserver 重测；元素没有布局高度（display:none）时跳过，
+// 避免把已知的「超长」误测成「不超长」。
+const expanded = ref<Record<string, boolean>>({})
+const overflowing = ref<Record<string, boolean>>({})
+const clampEls = new Map<string, HTMLElement>()
+const rootEl = ref<HTMLElement | null>(null)
+let resizeObs: ResizeObserver | null = null
+
+function setClampEl(id: string, el: unknown): void {
+  if (el instanceof HTMLElement) clampEls.set(id, el)
+  else clampEls.delete(id)
+}
+
+function measureClamp(): void {
+  for (const [id, el] of clampEls) {
+    if (expanded.value[id] || el.clientHeight === 0) continue
+    const over = el.scrollHeight > el.clientHeight + 1
+    if (over !== !!overflowing.value[id]) overflowing.value[id] = over
+  }
+}
+
+async function toggleExpand(id: string): Promise<void> {
+  expanded.value[id] = !expanded.value[id]
+  // 收起后折叠段落重新挂载，等它落地再测一次
+  await nextTick()
+  measureClamp()
+}
 
 let seq = 0 // 丢弃乱序返回的旧请求
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -232,11 +269,20 @@ watch(keyword, () => {
   if (keywordTimer) clearTimeout(keywordTimer)
   keywordTimer = setTimeout(() => void resetAndLoad(), 300)
 })
+// 列表变了（首屏、加载更多、更正/删除后重取）就重测哪些条目超长
+watch(items, () => void nextTick(measureClamp), { flush: 'post' })
 
-onMounted(() => void resetAndLoad())
+onMounted(() => {
+  void resetAndLoad()
+  if (typeof ResizeObserver !== 'undefined' && rootEl.value) {
+    resizeObs = new ResizeObserver(() => measureClamp())
+    resizeObs.observe(rootEl.value)
+  }
+})
 onBeforeUnmount(() => {
   if (reloadTimer) clearTimeout(reloadTimer)
   if (keywordTimer) clearTimeout(keywordTimer)
+  resizeObs?.disconnect()
 })
 
 // 对话里说「忘掉 / 更正」、他窗口擦除、记忆写入都会改列表 —— 一律失效重取（不在本地猜哪一行该改）
@@ -250,11 +296,26 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <div class="book">
+  <div ref="rootEl" class="book">
     <p class="book-summary">
-      她现在记着 {{ total }} 条 · 已置顶 {{ pinnedCount }} 条 · 核心画像 {{ profileChars }}/{{ profileMax }} 字
+      记忆册可见 {{ total }} 条<template v-if="hasFilter()">（当前筛选）</template> · 已置顶 {{ pinnedCount }} 条 · 核心画像 {{ profileChars }}/{{ profileMax }} 字
     </p>
+    <!-- 核心画像容量条：只用 transform 缩放，接近上限时换危险色 -->
+    <div
+      class="profile-meter"
+      :class="{ 'is-full': profileMax > 0 && profileChars / profileMax >= 0.9 }"
+      role="meter"
+      aria-label="核心画像容量"
+      aria-valuemin="0"
+      :aria-valuemax="profileMax"
+      :aria-valuenow="profileChars"
+    >
+      <span class="profile-meter-fill" :style="{ transform: `scaleX(${profileMax > 0 ? Math.min(1, profileChars / profileMax) : 0})` }"></span>
+    </div>
     <p class="book-hint">置顶的内容会进入「核心画像」，每轮对话都带上；只适合姓名、称呼、职业、长期沟通偏好这类几乎不会变的信息（单条 ≤ {{ itemMax }} 字）。</p>
+    <p v-if="activeCount !== null" class="book-caliber">
+      统计口径：库内「活跃记忆」共 {{ activeCount }} 条，包含已过期、已被更正取代的旧版；记忆册只列当前有效的记忆，所以可见条数更少，也会随筛选变化。
+    </p>
 
     <div class="book-filters">
       <select v-model="typeFilter" class="field-input" aria-label="按类型筛选">
@@ -283,8 +344,8 @@ defineExpose({ reload })
     <ul v-else class="book-list">
       <li v-for="e in items" :key="e.id" class="book-item" :class="{ pinned: e.isPinned }">
         <div class="book-meta">
-          <span v-if="e.isPinned && e.inProfile" class="tag tag-pin">📌 核心画像</span>
-          <span v-else-if="e.isPinned" class="tag tag-warn" title="核心画像已满，这条已置顶但暂未进入画像">📌 已置顶 · 未进入画像</span>
+          <span v-if="e.isPinned && e.inProfile" class="tag tag-pin"><SettingsLineIcon name="bookmark" :size="11" /> 核心画像</span>
+          <span v-else-if="e.isPinned" class="tag tag-warn" title="核心画像已满，这条已置顶但暂未进入画像"><SettingsLineIcon name="bookmark" :size="11" /> 已置顶 · 未进入画像</span>
           <span v-if="e.isCorrected" class="tag tag-fix">已更正</span>
           <span class="tag">{{ TYPE_LABELS[e.memoryType] ?? e.memoryType }}</span>
           <span class="meta-text">{{ SOURCE_LABELS[e.source] ?? e.source }} · {{ formatTime(e.createdAt) }}</span>
@@ -299,8 +360,25 @@ defineExpose({ reload })
           </div>
         </div>
         <template v-else>
-          <p class="book-content">{{ e.content }}</p>
+          <!-- 超长条目：折叠段落与全文各包一层 CollapseReveal，同时一收一展，高度从 4 行平滑过渡到全文（opacity + grid-rows）。
+               尚未实测为超长的条目用普通折叠段落，供测量。 -->
+          <template v-if="overflowing[e.id]">
+            <CollapseReveal :open="!expanded[e.id]">
+              <p :ref="(el) => setClampEl(e.id, el)" class="book-content book-clamp">{{ e.content }}</p>
+            </CollapseReveal>
+            <CollapseReveal :open="!!expanded[e.id]">
+              <p :id="`book-full-${e.id}`" class="book-content">{{ e.content }}</p>
+            </CollapseReveal>
+          </template>
+          <p v-else :ref="(el) => setClampEl(e.id, el)" class="book-content book-clamp">{{ e.content }}</p>
           <div class="book-actions">
+            <button
+              v-if="overflowing[e.id]"
+              class="btn btn-sm btn-link"
+              :aria-expanded="!!expanded[e.id]"
+              :aria-controls="`book-full-${e.id}`"
+              @click="toggleExpand(e.id)"
+            >{{ expanded[e.id] ? '收起' : '展开全文' }}</button>
             <button class="btn btn-sm" @click="togglePin(e)">{{ e.isPinned ? '取消置顶' : '置顶' }}</button>
             <button class="btn btn-sm" @click="startEdit(e)">更正</button>
             <button v-if="e.hasHistory" class="btn btn-sm" @click="toggleHistory(e)">{{ historyOpen[e.id] ? '收起轨迹' : '版本轨迹' }}</button>
@@ -350,6 +428,32 @@ defineExpose({ reload })
   color: var(--text-tertiary);
   margin: 0;
   line-height: 1.4;
+}
+
+.book-caliber {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* 核心画像容量条：轨道固定宽度，填充块用 transform: scaleX（只动合成属性，不触发布局） */
+.profile-meter {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--border-default);
+  overflow: hidden;
+}
+.profile-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--yeli-accent);
+  transform-origin: left center;
+  transition: transform var(--duration-normal) var(--ease-out);
+}
+.profile-meter.is-full .profile-meter-fill {
+  background: var(--status-danger);
 }
 
 .book-filters {
@@ -440,6 +544,9 @@ defineExpose({ reload })
 }
 
 .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   padding: 1px 8px;
   border-radius: var(--radius-full);
@@ -473,6 +580,15 @@ defineExpose({ reload })
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 超长记忆默认折叠到 4 行（与脚本里的超长实测配套：改行数只改这一处） */
+.book-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
 }
 
 .book-warn {
@@ -562,6 +678,17 @@ defineExpose({ reload })
 .btn-sm {
   padding: 2px 10px;
   font-size: 11px;
+}
+
+/* 「展开全文 / 收起」：无边框的文字链接形态，用强调色文字色 */
+.btn-link {
+  border-color: transparent;
+  background: transparent;
+  color: var(--yeli-text-accent);
+}
+.btn-link:hover:not(:disabled) {
+  background: var(--interactive-hover);
+  border-color: transparent;
 }
 
 .btn-danger {

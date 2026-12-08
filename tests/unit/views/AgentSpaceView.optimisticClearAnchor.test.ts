@@ -4,15 +4,17 @@
 // 连"我刚才写了什么"都拿不回来。批 254 让失败上屏解决了"看不见"，这条锚守住另一半：
 // **失败时不许吞掉用户已经打进去的字**。
 //
-// 只能做成源码锚：`AgentSpaceView.vue`（2098 行）会拉起 TerminalPanel（xterm）、useEvolution、
-// Live2D 相关的整条挂载链，jsdom 里挂它等于重演整个窗口启动；这两处调用点由本锚盯，
-// 「失败返回 false」的契约由 `useAgentSpace.writeFailure.test.ts` 守。
+// 只能做成源码锚：这两处调用点由本锚盯，「失败返回 false」的契约由 `useAgentSpace.writeFailure.test.ts` 守。
+// 2026-12-08（UI 优化 Step 3）：计划与待办的编辑逻辑随卡片拆到 `views/agent-space/AgentTodoBoard.vue`，
+// 写函数不再是 useAgentSpace 的 `todoAdd / todoUpdate` 直调，而是外壳传进来的 `props.add / props.update`
+// （同一个函数、同一份「失败返回 false」契约），所以锚点读那个文件、守卫形状按 props.* 判。
 //
 // 判据带正反夹具：无条件「写完就清」与「先清后写」两形都必须被认成不合规，否则这是一条恒真的字符串检查。
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+const BOARD = 'src/views/agent-space/AgentTodoBoard.vue'
 const FN = /async function (submitNewTodo|saveEditTodo)\([\s\S]*?\n\}/g
 
 function bodies(source: string): Map<string, string> {
@@ -62,22 +64,22 @@ describe('Agent 工作空间：写操作没成功就不许清用户的输入', (
   })
 
   it('两处调用点都存在且都被写结果守卫', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/views/AgentSpaceView.vue'), 'utf8')
+    const source = readFileSync(resolve(process.cwd(), BOARD), 'utf8')
     const found = bodies(source)
     // 采到 0 处同样是问题：函数改名/挪走之后这条锚会静默失效
     expect([...found.keys()].sort()).toEqual(['saveEditTodo', 'submitNewTodo'])
     expect(
-      clearGuardedByWrite(found.get('submitNewTodo')!, "newTodoTitle.value = ''", 'todoAdd'),
+      clearGuardedByWrite(found.get('submitNewTodo')!, "newTodoTitle.value = ''", 'props\\.add'),
       `submitNewTodo 在失败时会吞掉用户输入：\n${found.get('submitNewTodo')}`,
     ).toBe(true)
     expect(
-      clearGuardedByWrite(found.get('saveEditTodo')!, 'editingId.value = null', 'todoUpdate'),
+      clearGuardedByWrite(found.get('saveEditTodo')!, 'editingId.value = null', 'props\\.update'),
       `saveEditTodo 在失败时会关掉编辑器：\n${found.get('saveEditTodo')}`,
     ).toBe(true)
   })
 
   it('视图不替 todoAdd/todoUpdate 兜错误：上屏只由 composable 的一处出口负责', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/views/AgentSpaceView.vue'), 'utf8')
+    const source = readFileSync(resolve(process.cwd(), BOARD), 'utf8')
     const found = bodies(source)
     for (const body of found.values()) {
       expect(body, '视图里再弹一次错误就是两处口径，composable 的出口会被稀释').not.toMatch(/notify\(|catch\s*\(/)

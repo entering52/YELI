@@ -54,11 +54,13 @@ const VIDEO_SECONDS_PER_DAY: BudgetField = { key: 'maxVideoSecondsPerDay', label
 
 /** 预算输入框按组拆开渲染：「出图张数」对视频组没有意义、「视频秒数」对图像组没有意义，
  *  原先两组都渲染全部三项，用户会在不相干的组里填值。
+ *  「每日最多调用次数」两组都要渲染：后端 check_budget（media/config.rs）对任何能力都先检查 max_calls_per_day，
+ *  视频组也受它约束；不显示就改不了（Step 1 曾误把它从视频组隐藏，2026-12-08 补回）。
  *  ⚠️ 不渲染不等于不写：后端 MediaBudget 是完整的三字段结构，隐藏字段仍带着从配置读回的原值一起保存（见 readBudget），
  *  不会把旧配置里的非零值默默清掉。 */
 const BUDGET_FIELDS: Record<MediaGroup, BudgetField[]> = {
   image: [CALLS_PER_DAY, IMAGES_PER_CALL],
-  video: [VIDEO_SECONDS_PER_DAY],
+  video: [CALLS_PER_DAY, VIDEO_SECONDS_PER_DAY],
 }
 const ALL_BUDGET_FIELDS: BudgetField[] = [CALLS_PER_DAY, IMAGES_PER_CALL, VIDEO_SECONDS_PER_DAY]
 

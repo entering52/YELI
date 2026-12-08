@@ -533,9 +533,10 @@ useTauriEvents(() => [
     </div>
 
     <!-- 模态框（替代原生 prompt/confirm；Teleport 到 body 避免被滚动容器裁切） -->
+    <!-- .settings-popup：经 Teleport 挂到 body，吃不到 .settings-container 里的统一按压基线，靠这个类并入同一条规则（styles/settings-shared.css） -->
     <Teleport to="body">
       <Transition name="modal-pop" @after-enter="onModalShown">
-        <div v-if="modal.kind !== 'none'" class="modal-overlay" @click.self="closeModal">
+        <div v-if="modal.kind !== 'none'" class="modal-overlay settings-popup" @click.self="closeModal">
           <!-- 输入路径添加目录 -->
           <div v-if="modal.kind === 'addDir'" class="modal-box" role="dialog" aria-modal="true" aria-label="添加技能目录">
             <div class="modal-head">
@@ -621,8 +622,6 @@ useTauriEvents(() => [
     transform var(--duration-instant) var(--ease-out);
 }
 .sk-btn:hover { background: var(--interactive-hover); border-color: var(--border-strong, var(--border-default)); }
-/* 新建/删除确认弹窗通过 <Teleport to="body"> 挂到 .settings-container 之外，吃不到设置窗的统一按压基线，这里用同一个 Token 单独声明。 */
-.sk-btn:active:not(:disabled) { transform: scale(var(--press-scale)); }
 .sk-btn.primary { background: var(--interactive-secondary); border-color: transparent; }
 .sk-btn.primary:hover { filter: brightness(1.15); }
 

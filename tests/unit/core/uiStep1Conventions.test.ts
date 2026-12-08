@@ -12,6 +12,9 @@ import { registry } from '@/core/ParameterRegistry'
 const read = (rel: string) => readFileSync(resolve(process.cwd(), rel), 'utf8')
 
 const SETTINGS_PAGES = [
+  // 2026-12-08 Step 2：常规 / 记忆管理从 SettingsView 抽成独立组件，页头规则随它们走
+  'src/views/settings/GeneralSettings.vue',
+  'src/views/settings/MemorySettings.vue',
   'src/views/settings/A2aSettings.vue',
   'src/views/settings/AiProviderSettings.vue',
   'src/views/settings/EmotionLinkSettings.vue',
@@ -38,11 +41,11 @@ describe('设置页统一页头（SettingsPageHeader）', () => {
     expect(tpl).not.toMatch(/<h2[\s>]/)
   })
 
-  it('SettingsView 内联页（常规/Skill/MCP/记忆）用 SettingsPageHeader，插件页的页头由 PluginManagerView 自己渲染（不重复）', () => {
+  it('SettingsView 内联页（Skill/MCP）用 SettingsPageHeader，插件页的页头由 PluginManagerView 自己渲染（不重复）', () => {
     const tpl = templateOf(read('src/views/SettingsView.vue'))
     expect(tpl).not.toMatch(/class="page-title"/)
     expect(tpl).not.toMatch(/class="page-desc"/)
-    for (const title of ['常规设置', 'Skill 管理', 'MCP 节点', '记忆管理']) {
+    for (const title of ['Skill 管理', 'MCP 节点']) {
       expect(tpl).toContain(`<SettingsPageHeader title="${title}"`)
     }
     // 插件管理标题只出现一次：在 PluginManagerView 里，不在 SettingsView 的包裹层里
@@ -58,15 +61,24 @@ describe('设置页统一页头（SettingsPageHeader）', () => {
     }
   })
 
-  it('P0 文案：SettingsView 不再有裸 Markdown 星号，「不读窗口标题」用 <strong>', () => {
-    const tpl = templateOf(read('src/views/SettingsView.vue'))
+  it('P0 文案：常规设置页不再有裸 Markdown 星号，「不读窗口标题」用 <strong>', () => {
+    const tpl = templateOf(read('src/views/settings/GeneralSettings.vue'))
     expect(tpl).not.toContain('**')
     expect(tpl).toContain('<strong>不读窗口标题</strong>')
   })
 })
 
 describe('本轮新增样式只用 Token', () => {
-  const NEW_STYLE_FILES = ['src/styles/settings-controls.css', 'src/components/SettingsPageHeader.vue']
+  const NEW_STYLE_FILES = [
+    'src/styles/settings-controls.css',
+    'src/styles/settings-shared.css', // Step 2：原 SettingsView 非 scoped 块迁出后的归宿，已清掉字面量颜色与 transition: all
+    'src/components/SettingsPageHeader.vue',
+    'src/components/SettingsLineIcon.vue',
+    'src/views/SettingsView.vue',
+    'src/views/settings/GeneralSettings.vue',
+    'src/views/settings/MemorySettings.vue',
+    'src/views/settings/AboutSettings.vue',
+  ]
   const stripCssComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '')
 
   it.each(NEW_STYLE_FILES)('%s：无字面量颜色 / 无 transition: all / 无裸 z-index', (file) => {

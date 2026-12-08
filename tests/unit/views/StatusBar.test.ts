@@ -61,7 +61,6 @@ async function mountStatusBar(modelState: ModelLoadState = 'ready'): Promise<{
   const wrapper = mount(StatusBar, {
     props: {
       modelState,
-      mood: '平静',
       agentState: '',
       agentToolName: '',
       screenWatch: false,
@@ -102,9 +101,10 @@ describe('StatusBar 当前语境', () => {
     await emitEnv(snapshot({ contextKind: 'unknown', sessionDurationSecs: 2520 }))
     expect(wrapper.text()).not.toContain('42 分钟')
 
-    // 状态栏本体（运行中 / 心情）仍在
+    // 状态栏本体（运行中 / 时间）仍在；心情只在左侧 StatusPanel 展示（2026-12-08 去重），顶栏不再有这一项
     expect(wrapper.text()).toContain('运行中')
-    expect(wrapper.text()).toContain('平静')
+    expect(wrapper.find('.mood-label').exists()).toBe(false)
+    expect(wrapper.find('.time-label').exists()).toBe(true)
   })
 
   it('blocked: true → 同一行追加「忙碌中」，不弹窗也不加告警色', async () => {

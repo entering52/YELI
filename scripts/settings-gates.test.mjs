@@ -27,7 +27,7 @@ import { parseRustConfigKeys, rustSources } from './config-contract.mjs'
 const ROOT = resolve(import.meta.dirname, '..')
 const norm = (p) => p.split(sep).join('/')
 const GATES = 'src/core/settingsGates.ts'
-const VIEW = 'src/views/SettingsView.vue'
+const VIEW = 'src/views/settings/GeneralSettings.vue' // 2026-12-08 Step 2：常规设置页从 SettingsView.vue 抽出。门控入参、写侧、读侧都随它搬家
 const CARE = 'src/views/settings/PerceptionCareSettings.vue'
 const UNIT = 'tests/unit/core/settingsGates.test.ts'
 const read = (f) => readFileSync(join(ROOT, f), 'utf8')
@@ -203,7 +203,7 @@ export function callArgs(src, fn) {
 }
 
 /**
- * 每个门控入参**应该**接哪个配置键（人工核对：写侧 `SettingsView.vue:411-432`、读侧 `:628-633`；
+ * 每个门控入参**应该**接哪个配置键（人工核对：`GeneralSettings.vue` 的 saveWithRollback 写侧与 onMounted 读侧；
  * Rust 读点 `snapshot.rs:770/772/780` 与 `spontaneous.rs::read_config`）。
  * 只判"ref 有没有接配置"不够：把 `foreground` 误接成 `perceptionScreen.value` 是另一个真实键、
  * 真实读点，那种判法照绿 ⇒ 这张表就是把最后一步堵上（§7.36 记的边界，§7.37 收口）。

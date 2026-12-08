@@ -45,6 +45,11 @@ import QuickActions from './hub/QuickActions.vue'
 import ChatHistoryPanel from './hub/ChatHistoryPanel.vue'
 import SpeechBubble from './hub/SpeechBubble.vue'
 import DelegationPanel from './hub/DelegationPanel.vue'
+import HudToggle from './hub/HudToggle.vue'
+import '@/styles/hud.css'
+
+// 纯净模式：临时隐去 HUD 浮层，只剩壁纸 / Live2D / 窗口控制 / 恢复按钮。本次会话的视图状态，不写配置。
+const hudPure = ref(false)
 
 const { addLog } = useConsole()
 
@@ -493,13 +498,17 @@ onUnmounted(() => {
       backgroundColor: hubBg.bgColor || undefined,
     }"></div>
 
-    <!-- 窗口控制按钮 (右上角) -->
-    <div class="window-controls">
+    <!-- 右上角：纯净模式开关在窗口控制左侧，不属于任何被隐去的浮层 -->
+    <div class="hud-corner">
+      <HudToggle :pure="hudPure" @toggle="hudPure = !hudPure" />
       <WindowControls maximizable close-action="close" />
     </div>
 
-    <!-- 顶部状态栏 -->
-    <StatusBar :model-state="modelState" :mood="currentMood || '开心'" :agent-state="agentState.agentState.value" :agent-tool-name="agentState.agentToolName.value" :screen-watch="screenWatchEnabled" />
+    <!-- 顶部状态栏（心情在左侧面板展示，这里不重复） -->
+    <StatusBar
+      class="hud-fade" :class="{ 'hud-off': hudPure }" :inert="hudPure"
+      :model-state="modelState" :agent-state="agentState.agentState.value" :agent-tool-name="agentState.agentToolName.value" :screen-watch="screenWatchEnabled"
+    />
 
     <!-- ConfigManager 降级 banner（R2.x：只读降级 + 一次呈现，避开顶部控件行） -->
     <ConfigDegradedBanner :top="48" />
@@ -511,6 +520,7 @@ onUnmounted(() => {
 
     <!-- 左侧信息面板 -->
     <StatusPanel
+      class="hud-fade" :class="{ 'hud-off': hudPure }" :inert="hudPure"
       :companion-days="companionDays"
       :mood="currentMood || '开心'"
       :memory-count="memoryCount"
@@ -552,7 +562,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 底部区域: 输入框(可折叠) + 功能栏(始终可见) -->
-    <div class="bottom-area">
+    <div class="bottom-area hud-fade" :class="{ 'hud-off': hudPure }" :inert="hudPure">
       <ChatHistoryPanel
         v-if="showInput"
         :is-chat-history-open="isChatHistoryOpen"
@@ -593,6 +603,7 @@ onUnmounted(() => {
 
     <!-- 委托状态面板（右上） -->
     <DelegationPanel
+      :hud-hidden="hudPure"
       :delegations="delegationStore.activeDelegations"
       @cancel="(taskId: string) => cancelActiveDelegation(taskId, (tid, status) => delegationStore.updateStatus(tid, status))"
       @clear="delegationStore.clearFinished"
@@ -657,12 +668,17 @@ onUnmounted(() => {
    ⇒ 就算绑上也看不见。要恢复这层视觉请先设计（那是加功能，不是修 bug）。详见
    docs/polish/discussions/2026-10-23-可见性事件取证.md。 */
 
-/* ── 窗口控制按钮（样式统一在 WindowControls 组件：主界面同款去边框）── */
-.window-controls {
+/* ── 右上角：纯净模式开关 + 窗口控制（按钮样式在 WindowControls 组件）──
+   ❗ 老的 `.window-controls` 包裹层 14px + 子组件根节点同名被 scoped 重复命中，按钮实际距边 28px；
+   flex 行不能再重叠匹配，故改类名并把有效位置显式写成 28px（与改前一致）。 */
+.hud-corner {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: 28px;
+  right: 28px;
   z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* ── Live2D 模型区域 ── */
@@ -745,6 +761,7 @@ onUnmounted(() => {
 
 /* ── 底部区域 ── */
 .bottom-area {
+  --hud-shift: 6px;   /* 纯净模式淡出时底部面板向下微移（顶部面板默认向上） */
   position: absolute;
   bottom: 2.5%;
   left: 22%;

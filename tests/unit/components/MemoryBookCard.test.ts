@@ -2,9 +2,11 @@
 //
 // 走**真的** useConfirm + AppConfirmDialog（不 stub）：删除必须先问，且取消就一条都不动。
 // 后端校验失败（过长 / 为空 / 找不到）走返回值的 `status`，不是 reject —— 所以这里既测 status 分支也测 reject 分支。
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 import MemoryBookCard from '@/views/settings/MemoryBookCard.vue'
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue'
 import { useConfirm } from '@/composables/useConfirm'
@@ -52,8 +54,8 @@ function route(handlers: Record<string, Handler | unknown>) {
 const calls = (cmd: string) => mockInvoke.mock.calls.filter((c) => c[0] === cmd)
 const lastArgs = (cmd: string) => calls(cmd).at(-1)?.[1] as Record<string, any>
 
-const mountBook = () =>
-  mount(defineComponent({ render: () => h('div', [h(MemoryBookCard), h(AppConfirmDialog)]) }), { attachTo: document.body })
+const mountBook = (props: Record<string, unknown> = {}) =>
+  mount(defineComponent({ render: () => h('div', [h(MemoryBookCard, props), h(AppConfirmDialog)]) }), { attachTo: document.body })
 
 const btn = (w: VueWrapper, text: string) => {
   const b = w.findAll('button').find((x) => x.text() === text)
@@ -90,10 +92,11 @@ describe('记忆册', () => {
     expect(lastArgs('anima_memory_book_list').query).toEqual({
       memoryType: null, pinned: null, keyword: null, sort: 'newest', limit: 30, offset: 0,
     })
-    expect(w.get('.book-summary').text()).toBe('她现在记着 3 条 · 已置顶 2 条 · 核心画像 24/1200 字')
+    expect(w.get('.book-summary').text()).toBe('记忆册可见 3 条 · 已置顶 2 条 · 核心画像 24/1200 字')
     const items = w.findAll('.book-item')
     expect(items).toHaveLength(3)
-    expect(items[0].text()).toContain('📌 核心画像')
+    expect(items[0].text()).toContain('核心画像')
+    expect(items[0].find('.tag-pin svg').exists()).toBe(true) // 线性图标，不再是原生 Emoji
     expect(items[0].text()).toContain('已更正')
     expect(items[0].text()).toContain('你说的')
     expect(items[0].text()).toContain('版本轨迹')
@@ -368,5 +371,115 @@ describe('记忆册', () => {
     await btn(w, '收起「按条件擦除 / 已撤销记忆」').trigger('click')
     expect(w.find('.revoked-list').exists()).toBe(false)
     w.unmount()
+  })
+})
+
+// 2026-12-08 UI 优化 Step 2：核心画像容量条 / 统计口径说明 / 超长记忆折叠
+describe('记忆册 · 容量条 / 统计口径 / 超长折叠', () => {
+  beforeEach(() => {
+    mockInvoke.mockReset()
+    route({})
+  })
+  afterEach(() => {
+    useConfirm().settle(false)
+    document.querySelectorAll('.confirm-overlay').forEach((n) => n.remove())
+    vi.restoreAllMocks()
+  })
+
+  it('核心画像容量条：用 transform 缩放表达比例，接近上限换危险色类', async () => {
+    route({ anima_memory_book_list: page([entry()], { profileChars: 300, profileMaxChars: 1200 }) })
+    const w = mountBook()
+    await flushPromises()
+    const meter = w.get('[role="meter"]')
+    expect(meter.attributes('aria-valuenow')).toBe('300')
+    expect(meter.attributes('aria-valuemax')).toBe('1200')
+    expect(w.get('.profile-meter-fill').attributes('style')).toContain('scaleX(0.25)')
+    expect(meter.classes()).not.toContain('is-full')
+    w.unmount()
+
+    route({ anima_memory_book_list: page([entry()], { profileChars: 1150, profileMaxChars: 1200 }) })
+    const full = mountBook()
+    await flushPromises()
+    expect(full.get('[role="meter"]').classes()).toContain('is-full')
+    full.unmount()
+  })
+
+  it('传入活跃记忆总数时标明两种统计口径的差异；不传则不显示', async () => {
+    route({ anima_memory_book_list: page([entry(), entry({ id: 'm2' })]) })
+    const w = mountBook({ activeCount: 12 })
+    await flushPromises()
+    const note = w.get('.book-caliber').text()
+    expect(note).toContain('活跃记忆')
+    expect(note).toContain('共 12 条')
+    expect(note).toContain('记忆册只列当前有效')
+    expect(w.get('.book-summary').text()).toContain('记忆册可见 2 条')
+    w.unmount()
+
+    const bare = mountBook()
+    await flushPromises()
+    expect(bare.find('.book-caliber').exists()).toBe(false)
+    bare.unmount()
+  })
+
+  it('筛选生效时摘要标注「当前筛选」（可见条数随筛选变化）', async () => {
+    route({ anima_memory_book_list: page([entry()]) })
+    const w = mountBook()
+    await flushPromises()
+    expect(w.get('.book-summary').text()).not.toContain('当前筛选')
+    await w.get('select[aria-label="按置顶筛选"]').setValue('pinned')
+    await flushPromises()
+    expect(w.get('.book-summary').text()).toContain('（当前筛选）')
+    w.unmount()
+  })
+
+  describe('超长记忆默认折叠（jsdom 没有布局，用 scrollHeight / clientHeight 的桩模拟「被截断」）', () => {
+    const LONG = '很长的一条记忆。'.repeat(40)
+
+    function fakeLayout() {
+      // 文字超过 100 个字符的段落视为被 4 行截断（内容高 200 > 可见高 80），短段落不截断
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(80)
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+        return (this.textContent ?? '').length > 100 ? 200 : 80
+      })
+    }
+    const settle = async () => { await flushPromises(); await nextTick(); await flushPromises() }
+
+    it('只有实测被截断的条目才有「展开全文」，点击在折叠段落与全文之间切换，再点收起', async () => {
+      fakeLayout()
+      route({ anima_memory_book_list: page([entry({ id: 'long', content: LONG }), entry({ id: 'short', content: '短' })]) })
+      const w = mountBook()
+      await settle()
+      const items = w.findAll('.book-item')
+      expect(items[1].text()).not.toContain('展开全文')
+      expect(items[1].find('.book-clamp').exists()).toBe(true)
+
+      const toggle = items[0].get('button[aria-expanded]')
+      expect(toggle.text()).toBe('展开全文')
+      expect(toggle.attributes('aria-expanded')).toBe('false')
+      expect(items[0].find('.book-clamp').exists()).toBe(true)
+      expect(items[0].find('#book-full-long').exists()).toBe(false)
+
+      await toggle.trigger('click')
+      await settle()
+      const opened = w.findAll('.book-item')[0]
+      expect(opened.get('button[aria-expanded]').text()).toBe('收起')
+      expect(opened.get('button[aria-expanded]').attributes('aria-expanded')).toBe('true')
+      expect(opened.get('#book-full-long').text()).toBe(LONG)
+      expect(opened.find('.book-clamp').exists()).toBe(false)
+
+      await opened.get('button[aria-expanded]').trigger('click')
+      await settle()
+      const closed = w.findAll('.book-item')[0]
+      expect(closed.get('button[aria-expanded]').text()).toBe('展开全文')
+      expect(closed.find('.book-clamp').exists()).toBe(true)
+      w.unmount()
+    })
+
+    it('折叠行数写在样式里且为 4 行；展开/收起走 CollapseReveal（不自己动高度）', () => {
+      const src = readFileSync(resolve(process.cwd(), 'src/views/settings/MemoryBookCard.vue'), 'utf8')
+      expect(src).toMatch(/\.book-clamp\s*\{[^}]*-webkit-line-clamp:\s*4;/)
+      expect(src).toContain("import CollapseReveal from '@/components/CollapseReveal.vue'")
+      expect(src).not.toMatch(/transition:[^;]*\b(max-height|height)\b/)
+    })
   })
 })

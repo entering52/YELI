@@ -7,6 +7,7 @@ import { animaMemoryErase, animaMemoryRestore, animaMemoryListRevoked, onMemoryR
 import { useTauriEvents } from '@/composables/useTauriEvents'
 import { useConfirm } from '@/composables/useConfirm'
 import { getErrorMessage } from '@/core/errors'
+import SettingsLineIcon from '@/components/SettingsLineIcon.vue'
 import type { EraseFilter } from '@/api/anima'
 
 withDefaults(defineProps<{ standalone?: boolean }>(), { standalone: true })
@@ -152,7 +153,7 @@ defineExpose({ refresh })
   <div v-if="standalone" class="yeli-card">
     <header class="card-head">
       <div>
-        <h4 class="card-title">⚖️ 被遗忘权</h4>
+        <h4 class="card-title"><SettingsLineIcon name="scale" :size="14" /> 被遗忘权</h4>
         <p class="card-desc">按条件擦除记忆，并管理已撤销记录（v1.6）</p>
       </div>
     </header>
@@ -192,7 +193,7 @@ defineExpose({ refresh })
       </li>
     </ul>
   </div>
-  <!-- wrapped 模式：仅正文（容器 / 标题栏 / 内边距由 CollapsibleCard 提供） -->
+  <!-- wrapped 模式：仅正文（容器 / 标题栏 / 内边距由宿主提供：MemoryBookCard 展开区） -->
   <template v-else>
     <!-- EraseFilter 表单：左列 subject+tags / 右列日期范围 -->
     <div class="erase-grid">
@@ -255,6 +256,9 @@ defineExpose({ refresh })
 }
 
 .card-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);

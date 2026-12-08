@@ -1,0 +1,1174 @@
+/* 设置中心共享样式（非 scoped，全局生效）。
+ *
+ * 2026-12-08 UI 优化 Step 2（阶段二 2.3 收口）：由 SettingsView.vue 末尾那块 1180 行的非 scoped <style> 整体迁出，
+ * 由 SettingsView.vue 显式 import（与 settings-controls.css 同级）。设置窗各子页都隐式依赖这里的类名，
+ * 因此它只放「多个页面共用」的卡片 / 表单行 / 开关 / 按钮 / 分割线 / 弹窗与按压反馈；
+ * 只属于某一页的样式留在那一页自己的 scoped 块里。
+ *
+ * 约束（与 settings-controls.css 同口径，scripts/ 下的门禁会盯）：
+ *  · 颜色只走 yeli-tokens.css 的变量，不写字面量颜色（状态色淡底用 --status-*-soft / -edge）；
+ *  · 动效只用 transform / opacity，过渡逐属性列出，不写「全属性」过渡；
+ *  · 不写四位数以上的裸层级。
+ */
+
+/* ── 键盘焦点环：设置窗内所有可聚焦控件 ── */
+.settings-container :is(button, input, select, textarea, [role=button]):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+
+/* ── 按压微反馈（统一基线）──
+   设置窗里所有可点的按钮——主要/次级/药丸/分段控件选项/开关——按下时轻量缩收。
+   · 只用 transform；比例取 --press-scale（0.975，prefers-reduced-motion 下归 1）。
+   · 禁用态取消缩放：:not(:disabled)，异步进行中的 [aria-busy=true] 一并排除。
+   · 整行展开类按钮（[aria-expanded]）和侧栏导航项不缩放：大面积一缩收像整行在抖。
+   · 特意写成「无类名主段」（button）：不与任何组件私有类的 scoped 规则形成同特异度的次序赌博面。
+   · 弹窗（ImSettings 扫码、SkillSettings 新建/删除确认）经 <Teleport to="body"> 挂在 .settings-container 之外，
+     所以弹窗根节点加 .settings-popup 类，与设置窗内的按钮走同一条规则、同一个 Token——
+     不再让各组件各自再抄一份 :active 声明。
+   transition（instant 档 ease-out）由各按钮类自己的 transition 声明带上。 */
+.settings-container button:not(:disabled, [aria-busy='true'], [aria-expanded], .sidebar-item):active,
+.settings-popup button:not(:disabled, [aria-busy='true'], [aria-expanded]):active {
+  transform: scale(var(--press-scale));
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   分区 / 分割线 / 分区标题
+   ═══════════════════════════════════════════════════════════════════ */
+.settings-section {
+  margin-bottom: 20px;
+}
+
+.section-divider {
+  height: 0.5px;
+  background: var(--border-subtle);
+  margin: 12px 0 8px;
+}
+
+.section-label {
+  font-size: 11px;          /* T3 */
+  font-weight: 500;
+  color: var(--text-tertiary);
+  margin-bottom: 10px;
+  letter-spacing: 0.02em;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   分段控件（segmented）：常规设置的各个二/三态选择、记忆管理的子 Tab 共用
+   选中态走品牌强调色：底 --yeli-accent、字 --text-on-accent（text-contrast.test.mjs 锁 ≥ 4.5:1）。
+   ═══════════════════════════════════════════════════════════════════ */
+/* 分段控件（隐藏 / 收起 / 展开这类二、三态选择；记忆管理的子 Tab 也用它） */
+.seg-group {
+  display: inline-flex;
+  border: 0.5px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.seg-btn {
+  padding: 4px 14px;
+  font-size: 12px;          /* T2 */
+  background: transparent;
+  color: var(--text-secondary);
+  border: none;
+  cursor: pointer;
+  /* hover 用背景/文字颜色平滑过渡；按压缩收（transform）用 instant 档，跟手。按压规则见文件顶部的
+     `.settings-container button:…:active`。 */
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+.seg-btn + .seg-btn { border-left: 0.5px solid var(--border-subtle); }
+.seg-btn.active {
+  /* 选中态走品牌强调色（Step 2 起；Step 1 曾暂留中性主色）：底 --yeli-accent、字 --text-on-accent。
+     这对色由 text-contrast.test.mjs 的强调色判据锁在 >= 4.5:1。 */
+  background: var(--yeli-accent);
+  color: var(--text-on-accent);
+  font-weight: 500;
+}
+.seg-btn:not(.active):hover { background: var(--btn-glass-hover); }
+/* 置灰：必须在上面 hover 规则**之后**——两者特异性相同（0,3,0），靠顺序取胜。
+   放前面会被 hover 覆盖，表现为"看着能点"。 */
+.seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.seg-btn:disabled:hover { background: transparent; }
+
+/* ═══════════════════════════════════════════════════════════════════
+   单行输入 / 设置操作按钮
+   ═══════════════════════════════════════════════════════════════════ */
+.setting-input {
+  flex: 1;
+  /* background-color（非 background 简写）：保住全局 select 基线的自绘箭头 */
+  background-color: var(--input-bg);
+  border: 0.5px solid var(--input-border);
+  color: var(--input-text);
+  padding: 6px 12px;
+  border-radius: 8px;       /* radius-sm */
+  font-size: 12px;          /* T2 */
+  font-family: inherit;
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-smooth);
+}
+
+/* select 变体：padding 简写吃掉全局基线的右侧让位，单独补回（箭头区） */
+select.setting-input {
+  padding-right: 26px;
+}
+
+.setting-input:focus {
+  border-color: var(--border-focus);
+  box-shadow: var(--interactive-focus);
+}
+
+.setting-input::placeholder {
+  color: var(--input-placeholder);
+}
+
+/* ── 设置操作按钮（工作目录选择/清除等）── */
+.settings-action-btn {
+  padding: 4px 10px;
+  border: 0.5px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--interactive-hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+.settings-action-btn:hover:not(:disabled) {
+  background: var(--interactive-pressed);
+  color: var(--text-primary);
+}
+.settings-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   页面通用：返回钮、输入域、徽标、按钮、卡片、开关……（以下沿用原非 scoped 块，仅清理字面量颜色与全属性过渡）
+   ═══════════════════════════════════════════════════════════════════ */
+/* ── 页面通用 ── */
+/* 页头布局（原 .page-header-flex / .header-with-back）已由 components/SettingsPageHeader.vue 统一接管，不再保留。 */
+.back-btn {
+  background: transparent;
+  border: 0.5px solid var(--border-default);
+  color: var(--text-tertiary);
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font-size: 11px;          /* T3 */
+  font-family: inherit;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+.back-btn:hover {
+  color: var(--text-primary);
+  background: var(--interactive-hover);
+}
+
+.flex-center-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-icon {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+}
+
+.btn-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.divider-line {
+  height: 0.5px;
+  background: var(--border-subtle);
+  margin: 12px 0 8px;
+}
+
+/* ── 输入域 ── */
+.input-field {
+  margin-bottom: 12px;
+}
+
+.input-field label {
+  display: block;
+  font-size: 11px;          /* T3 */
+  font-weight: 400;
+  color: var(--text-tertiary);
+  margin-bottom: 6px;
+}
+
+.input-field input[type="text"],
+.input-field input[type="password"],
+.input-field input[type="number"],
+.input-field input[type="email"],
+.input-field select,
+.input-field textarea {
+  width: 100%;
+  background-color: var(--input-bg);
+  border: 0.5px solid var(--input-border);
+  color: var(--input-text);
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  font-size: 12px;          /* T2 */
+  font-family: inherit;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color var(--duration-fast) var(--ease-smooth);
+}
+
+/* 数字输入：隐藏原生 spinner，与其他输入域视觉统一 */
+.input-field input[type="number"]::-webkit-outer-spin-button,
+.input-field input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.input-field input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* 下拉框：外观/自绘箭头/option 弹层底色由 yeli-tokens.css 全局 select 基线
+   统一提供（2026-08-26），此处仅补右侧让位（padding 简写覆盖基线 26px） */
+.input-field select {
+  padding-right: 30px;
+}
+
+.input-field input:hover,
+.input-field select:hover,
+.input-field textarea:hover {
+  border-color: var(--border-default);
+}
+
+.input-field input:focus,
+.input-field select:focus,
+.input-field textarea:focus {
+  border-color: var(--border-focus);
+  box-shadow: var(--interactive-focus);
+}
+
+.input-field input::placeholder,
+.input-field textarea::placeholder {
+  color: var(--input-placeholder);
+}
+
+.flex-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.val-badge {
+  font-size: 11px;          /* T3 */
+  font-weight: 500;
+  color: var(--interactive-primary);
+  background: var(--settings-item-active-bg);
+  padding: 2px 8px;
+  border-radius: var(--radius-md);
+}
+
+.large-textarea {
+  min-height: 140px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.6;
+}
+
+.persona-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.flex-grow {
+  flex: 1;
+}
+
+/* 滑块（range）的统一外观已拆到 src/styles/settings-controls.css（只有设置窗加载）。 */
+
+.range-marks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;          /* T4 */
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+
+/* ── 按钮 ── */
+.primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border-radius: var(--radius-md);
+  border: none;
+  cursor: pointer;
+  font-size: 12px;          /* T2 */
+  font-weight: 500;
+  font-family: inherit;
+  /* 主按钮走品牌强调色（Step 2 起）：底 --yeli-accent、字 --text-on-accent。
+     不再靠「.settings-container .primary-btn:not(.outline):not(.danger)」那条后加的覆盖规则改色。 */
+  background: var(--yeli-accent);
+  color: var(--text-on-accent);
+  /* hover：背景/边框/文字颜色平滑过渡；按压缩收用 instant 档。按压规则见文件顶部的
+     `.settings-container button:…:active`（禁用态不缩放）。 */
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    filter var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+.primary-btn:not(.outline):hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.primary-btn.outline {
+  background: transparent;
+  border: 0.5px solid var(--interactive-primary);
+  color: var(--interactive-primary);
+}
+
+.primary-btn.outline:hover {
+  background: var(--interactive-hover);
+}
+
+/* 危险操作一律用「描边危险按钮」（.danger.outline）：透明底 + 危险色边/字，悬停只给淡底。
+   不保留实心粉底的 .primary-btn.danger（已无任何使用方，不留废弃样式）。 */
+.primary-btn.danger.outline {
+  background: transparent;
+  border: 0.5px solid var(--clr-error);
+  color: var(--clr-error);
+}
+.primary-btn.danger.outline:hover {
+  background: var(--status-danger-soft);
+}
+
+.test-section {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.test-btn {
+  padding: 6px 16px;
+  border-radius: var(--radius-md);
+  border: 0.5px solid var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;          /* T2 */
+  font-family: inherit;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+.test-btn:hover {
+  background: var(--interactive-hover);
+  color: var(--text-primary);
+}
+
+.test-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.test-result {
+  font-size: 11px;          /* T3 */
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+}
+
+.test-result.success {
+  background: var(--status-success-soft);
+  color: var(--status-success);
+}
+
+.test-result.error {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.edit-form-card {
+  background: var(--clr-surface-container);
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-highlight),
+    var(--glass-shadow);
+}
+
+
+.action-text-btn {
+  background: transparent;
+  border: none;
+  color: var(--interactive-primary);
+  cursor: pointer;
+  font-size: 11px;          /* T3 */
+  font-family: inherit;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+.action-text-btn:hover {
+  background: var(--interactive-hover);
+}
+
+.action-text-btn.danger {
+  color: var(--status-danger);
+}
+
+.action-text-btn.danger:hover {
+  background: var(--status-danger-soft);
+}
+
+.action-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  border: 0.5px solid var(--border-default);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 11px;          /* T3 */
+  font-family: inherit;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+  line-height: 1.2;
+}
+
+.action-pill-btn:hover {
+  color: var(--text-primary);
+  background: var(--interactive-hover);
+}
+
+.action-pill-btn.edit:hover {
+  color: var(--interactive-primary);
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+.action-pill-btn.delete:hover {
+  color: var(--status-danger);
+  border-color: var(--status-danger);
+  background: var(--status-danger-soft);
+}
+
+.action-pill-btn .btn-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.status-badge {
+  font-size: 10px;          /* T4 */
+  color: var(--text-tertiary);
+}
+
+/* ── 主题选择 ── */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.theme-card {
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--radius-lg);      /* radius-lg */
+  padding: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth);
+  text-align: center;
+  background: var(--clr-surface-container);
+}
+
+.theme-card:hover {
+  border-color: var(--border-strong);
+  background: var(--clr-surface-container-high);
+}
+
+.theme-card.is-active {
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+/* 键盘可达（2026-08-28 整改）：主题卡片为可聚焦项 */
+.theme-card:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.theme-preview {
+  width: 100%;
+  height: 60px;
+  border-radius: var(--radius-md);
+  margin-bottom: 8px;
+}
+
+.theme-name {
+  font-size: 12px;          /* T2 */
+  color: var(--text-primary);
+}
+
+/* ── AI Provider ── */
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.provider-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--clr-surface-container);
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--radius-lg);      /* radius-lg */
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth);
+}
+
+.provider-card:hover {
+  background: var(--clr-surface-container-high);
+}
+
+.provider-card.active {
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+.provider-info {
+  flex: 1;
+  cursor: pointer;
+}
+
+.p-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.p-name {
+  font-size: 13px;          /* T1 */
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.active-badge {
+  font-size: 9px;           /* T5 */
+  background: var(--settings-accent-bg);
+  color: var(--interactive-primary);
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  line-height: 18px;
+}
+
+.p-meta {
+  font-size: 11px;          /* T3 */
+  color: var(--text-tertiary);
+}
+
+.provider-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ── TTS 引擎列表 ── */
+.engine-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.engine-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--clr-surface-container);
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--radius-lg);      /* radius-lg */
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth);
+}
+
+.engine-item:hover {
+  background: var(--clr-surface-container-high);
+}
+
+.engine-item.is-active {
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+.engine-item.is-editing {
+  border-color: var(--status-success);
+}
+
+.engine-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.engine-name {
+  font-size: 12px;          /* T2 */
+  color: var(--text-primary);
+}
+
+.engine-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.add-engine-btn {
+  width: 100%;
+  padding: 8px;
+  border: 0.5px dashed var(--border-default);
+  border-radius: var(--radius-md);      /* radius-md */
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 12px;          /* T2 */
+  font-family: inherit;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+.add-engine-btn:hover {
+  color: var(--interactive-primary);
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+/* ── Toggle Switch · 设置窗口开关的基准样式 ──
+   结构：label.switch > input[type=checkbox] + span.slider（状态由 input:checked 判定）。
+   尺寸/配色即本窗口所有开关的统一规格，按钮结构的同款实现在下方 .toggle-track / .toggle-knob。 */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch .slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--border-strong);
+  border-radius: var(--radius-2xl);
+  transition: background-color var(--duration-fast) var(--ease-smooth);
+}
+
+/* 开启态的轻微微光（--yeli-accent-glow）：用伪元素静态画好外扩光晕，只对 opacity 做过渡——
+   不直接过渡 box-shadow（非合成属性，会每帧重绘）。外扩光晕只在边框盒外绘制，不压到圆点上。 */
+.switch .slider::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 8px 1px var(--yeli-accent-glow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-smooth);
+}
+
+/* 2026-12-07：圆点的垂直居中改用固定 top: 4px（= (轨道 24 − 圆点 16) / 2），位移只剩 translateX；
+   切换用 --duration-fast + --ease-spring。下面的几何说明仍然成立。 */
+/* 圆点 16px；关态左留白 5px、开态右留白 4px（刻意不等），行程 = 44 − 5 − 16 − 4 = 19px。
+   为什么关态多 1px：关态是「白圆点在深轨道上」，亮色圆点视觉上会膨胀、留白看着比实际小；
+   开态是「深圆点在浅轨道上」，圆点显小，4px 已经足够。这 1px 差用来抵消视觉膨胀。
+   注：5px 在 125% 缩放下折合 6.25 设备像素（非整数，会吸附到 6 或 7），
+   4px = 5 设备像素可整除；若要求两态都严格落在整设备像素上，则需两态同为 4px。 */
+.switch .slider::before {
+  content: '';
+  position: absolute;
+  height: 16px;
+  width: 16px;
+  left: 5px;
+  top: 4px;
+  transform: translateX(0);
+  background: var(--toggle-knob-bg);
+  border-radius: var(--radius-full);
+  transition:
+    transform var(--duration-fast) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-smooth);
+}
+
+.switch input:checked + .slider {
+  background: var(--yeli-accent);
+}
+.switch input:checked + .slider::after {
+  opacity: 1;
+}
+
+/* 开态圆点转「强调色上的文字色」：圆点原色 纯白 落在暗色主题的淡紫蓝轨道上只有约 2.7:1，
+   改成 --text-on-accent（深靛墨，6.97:1）后「开」态圆点清晰可辨；亮色主题下该值为 纯白，与圆点原色一致。 */
+.switch input:checked + .slider::before {
+  transform: translateX(19px);
+  background: var(--text-on-accent);
+}
+
+/* 置灰（父开关关闭 / 无权限）：checkbox 本体是 opacity:0，没有这条则 :disabled
+   **完全没有视觉效果**——用户看到一个像能点、点了没反应的开关。
+   0.6 而非更低：`--toggle-knob-bg` 在明暗两主题都是 纯白，亮色主题下「关」
+   态本身就是浅灰胶囊 + 白圆钮，再压到 0.45 圆钮会整个消失在白底上。
+   取值对齐项目既有的 disabled 开关先例 `.a2a-toggle:disabled`（A2aSettings.vue）。
+   ⚠️ 必须留在本非 scoped 块内：子组件（PerceptionCareSettings）的开关也吃这条。 */
+.switch input:disabled + .slider {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ── 统一滑动开关 · 按钮/div 结构（与上面 .switch 同一套外观）──
+   「常规设置」页的 .switch 是设置窗口的开关基准样式：轨道 44×24、圆点 18、
+   关态留边 3px、开态位移 20px、轨道关 --border-strong / 开 --yeli-accent、圆点 --toggle-knob-bg。
+   Im / Mcp / Skill / A2a 的开关是 button[role=switch]（靠 .on 类而非 :checked 判定状态），
+   情感链接是 div，结构不同但外观必须一致，故几何与配色在这里统一定义一次。
+   ⚠️ 各组件的私有用例只保留布局与焦点环，不得再写 width/height/left/background 等外观属性。 */
+.toggle-track {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-2xl);
+  background: var(--border-strong);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+.toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 8px 1px var(--yeli-accent-glow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-smooth);
+}
+.toggle-track.on {
+  background: var(--yeli-accent);
+}
+.toggle-track.on::after {
+  opacity: 1;
+}
+.toggle-track:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.toggle-knob {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background: var(--toggle-knob-bg);
+  transform: translateX(0);
+  transition:
+    transform var(--duration-fast) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-smooth);
+}
+.toggle-track.on .toggle-knob {
+  transform: translateX(19px); /* 同 .switch：5 + 19 + 16 + 4 = 44 */
+  background: var(--text-on-accent); /* 同 .switch：暗色主题下保证开态圆点可辨 */
+}
+
+/* ── 上传区 ── */
+.upload-dropzone {
+  border: 2px dashed var(--border-default);
+  border-radius: var(--radius-xl);
+  padding: 32px;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth);
+  margin-bottom: 16px;
+}
+
+.upload-dropzone:hover {
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+.upload-dropzone.is-dragover {
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+.upload-dropzone.is-uploading {
+  border-color: var(--interactive-primary);
+  cursor: not-allowed;
+}
+
+.upload-icon {
+  font-size: 40px;
+  display: block;
+  margin-bottom: 8px;
+}
+
+.upload-icon svg {
+  width: 48px;
+  height: 48px;
+  color: var(--interactive-primary);
+}
+
+.upload-idle h3 {
+  font-size: 13px;          /* T1 */
+  font-weight: 600;
+  margin: 8px 0;
+  color: var(--text-primary);
+}
+
+.upload-idle p {
+  font-size: 11px;          /* T3 */
+  color: var(--text-tertiary);
+  margin: 0;
+}
+
+.hidden-input {
+  display: none;
+}
+
+.upload-progress-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.progress-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid var(--border-default);
+  border-top-color: var(--interactive-primary);
+  border-radius: var(--radius-full);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.progress-text {
+  font-size: 12px;          /* T2 */
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.progress-bar-bg {
+  width: 100%;
+  max-width: 300px;
+  height: 4px;
+  background: var(--input-bg);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: var(--gradient-brand);
+  border-radius: 2px;
+  transition: width 0.3s;
+}
+
+.progress-percent {
+  font-size: 11px;          /* T3 */
+  color: var(--text-tertiary);
+  margin: 0;
+}
+
+/* ── 模型库 ── */
+.model-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.model-lib-card {
+  position: relative;
+  background: var(--clr-surface-container);
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--radius-lg);      /* radius-lg */
+  padding: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth);
+  text-align: center;
+}
+
+.model-lib-card:hover {
+  background: var(--clr-surface-container-high);
+}
+
+.model-lib-card.is-active {
+  border-color: var(--interactive-primary);
+  background: var(--interactive-hover);
+}
+
+.model-delete-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--overlay-bg);
+  border: none;
+  color: var(--text-tertiary);
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.15s;
+  line-height: 1;
+}
+
+.model-lib-card:hover .model-delete-btn {
+  opacity: 1;
+}
+
+.model-delete-btn:hover {
+  color: var(--status-danger);
+  background: var(--status-danger-edge);
+}
+
+.model-preview-box {
+  width: 100%;
+  height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md);
+  background: var(--panel-bg);
+}
+
+.model-preview-box img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.no-preview-placeholder {
+  font-size: 10px;          /* T4 */
+  color: var(--text-tertiary);
+}
+
+.model-lib-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mod-name {
+  font-size: 12px;          /* T2 */
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Emotion Link ── */
+.emotion-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.emo-tab {
+  padding: 6px 12px;
+  border-radius: var(--radius-md);      /* radius-md */
+  border: 0.5px solid var(--border-default);
+  background: var(--clr-surface-container);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 12px;          /* T2 */
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+.emo-tab:hover {
+  background: var(--clr-surface-container-high);
+  color: var(--text-secondary);
+}
+
+.emo-tab.active {
+  background: var(--settings-item-active-bg);
+  border-color: var(--interactive-primary);
+  color: var(--interactive-primary);
+}
+
+.emo-tab .badge {
+  background: var(--interactive-hover);
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  font-size: 10px;          /* T4 */
+  line-height: 18px;
+}
+
+.emo-tab.active .badge {
+  background: var(--settings-accent-bg);
+}
+
+.motion-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.motion-group {
+  background: var(--clr-surface-container);
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--radius-lg);      /* radius-lg */
+  padding: 12px;
+}
+
+.group-name {
+  margin: 0 0 8px;
+  font-size: 12px;          /* T2 */
+  color: var(--text-tertiary);
+}
+
+.motion-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.motion-check-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  background: var(--input-bg);
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-size: 11px;          /* T3 */
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth);
+  color: var(--text-tertiary);
+}
+
+.motion-check-item:hover {
+  background: var(--interactive-hover);
+}
+
+.motion-check-item.checked {
+  background: var(--interactive-hover);
+  border-color: var(--interactive-primary);
+  color: var(--interactive-primary);
+}
+
+.motion-check-item input {
+  display: none;
+}
+
+.empty-state {
+  padding: 40px;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: 12px;          /* T2 */
+}
+
+/* ── 过渡动画 ── */
+.slide-fade-enter-active,
+.slide-fade-leave-active {
+  transition:
+    opacity var(--duration-normal) var(--ease-smooth),
+    transform var(--duration-normal) var(--ease-smooth);
+}
+
+.slide-fade-enter-from,
+.slide-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+

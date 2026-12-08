@@ -235,15 +235,12 @@ const onPosYInput = (e: Event) => {
   gap: 0;
   pointer-events: auto;
   padding: 12px 14px;
-  background: var(--glass-bg);
-  border: 0.5px solid var(--panel-border);
+  background: var(--hud-glass-bg);
+  border: 1px solid var(--hud-glass-border);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   border-radius: var(--radius-xl);
-  box-shadow:
-    var(--panel-shadow-in),
-    0 0 12px rgba(255,255,255,0.02),
-    var(--panel-shadow-out);
+  box-shadow: var(--hud-glass-shadow);
 }
 
 /* ── 状况区域 ── */
@@ -264,7 +261,7 @@ const onPosYInput = (e: Event) => {
 .stat-label {
   font-size: 10px;
   font-weight: 400;
-  color: var(--text-label);
+  color: var(--hud-text-label);
   line-height: 1;
   letter-spacing: 0.02em;
 }
@@ -272,7 +269,7 @@ const onPosYInput = (e: Event) => {
 .stat-value {
   font-size: 10px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   line-height: 1;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
@@ -290,37 +287,36 @@ const onPosYInput = (e: Event) => {
   align-items: center;
   margin-bottom: 8px;
   padding-top: 12px;
-  border-top: 0.5px solid var(--border-sep);
+  border-top: 0.5px solid var(--hud-glass-border);
 }
 
 .intimacy-label {
   font-size: 10px;
   font-weight: 400;
-  color: var(--text-label);
+  color: var(--hud-text-label);
   letter-spacing: 0.02em;
 }
 
 .intimacy-level {
   font-size: 10px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   font-variant-numeric: tabular-nums;
 }
 
 .progress-track {
   width: 100%;
   height: 3px;
-  background: var(--btn-glass);
+  background: var(--hud-control-bg);
   border-radius: var(--radius-sm);
   overflow: hidden;
-  box-shadow: var(--panel-shadow-in);
 }
 
 .progress-fill {
   height: 100%;
   background: var(--gradient-brand);
   border-radius: var(--radius-sm);
-  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width var(--duration-slow) var(--ease-smooth);
   box-shadow: var(--shadow-sm);
 }
 
@@ -341,20 +337,20 @@ const onPosYInput = (e: Event) => {
   border-radius: var(--radius-md);
   cursor: pointer;
   transition:
-    background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  color: var(--text-secondary);
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+  color: var(--hud-text-secondary);
   font-family: inherit;
 }
 .deskpet-row:hover {
-  background: var(--btn-glass-hover);
-  border-color: var(--panel-border);
-  color: var(--text-primary);
+  background: var(--hud-hover-bg);
+  border-color: var(--hud-glass-border);
+  color: var(--hud-text-primary);
 }
 .deskpet-row:active {
-  transform: scale(0.97);
+  transform: scale(var(--press-scale));
 }
 .deskpet-label {
   flex: 1;
@@ -369,10 +365,11 @@ const onPosYInput = (e: Event) => {
 .tools-section {
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 0.5px solid var(--border-sep);
+  border-top: 0.5px solid var(--hud-glass-border);
   position: relative;
 }
 
+/* 触发器：毛玻璃底 + 微亮描边（取代原先突兀的实底 --panel-bg），按压缩放与全局 --press-scale 同源 */
 .tools-btn {
   display: flex;
   align-items: center;
@@ -380,28 +377,26 @@ const onPosYInput = (e: Event) => {
   width: 100%;
   height: 28px;
   padding: 0 8px;
-  background: var(--panel-bg);
-  border: 0.5px solid var(--panel-border);
+  background: var(--hud-control-bg);
+  border: 1px solid var(--hud-glass-border);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   border-radius: var(--radius-md);
   cursor: pointer;
   transition:
-    background-color 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-    color 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-    transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  color: var(--text-secondary);
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+  color: var(--hud-text-secondary);
 }
-.tools-btn:hover {
-  background: var(--btn-glass-hover);
-  color: var(--text-primary);
-}
+.tools-btn:hover,
 .tools-btn.active {
-  background: var(--btn-glass-hover);
-  border-color: var(--panel-border);
-  color: var(--text-primary);
+  background: var(--hud-hover-bg);
+  color: var(--hud-text-primary);
 }
 .tools-btn:active {
-  transform: scale(0.97);
+  transform: scale(var(--press-scale));
 }
 
 .tools-label {
@@ -412,7 +407,7 @@ const onPosYInput = (e: Event) => {
 }
 
 .chevron {
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform var(--duration-fast) var(--ease-smooth);
 }
 .chevron.open {
   transform: rotate(180deg);
@@ -429,14 +424,12 @@ const onPosYInput = (e: Event) => {
   flex-direction: column;
   gap: 2px;
   padding: 3px;
-  background: var(--glass-bg);
-  border: 0.5px solid var(--panel-border);
+  background: var(--hud-glass-bg);
+  border: 1px solid var(--hud-glass-border);
   border-radius: var(--radius-md);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  box-shadow:
-    var(--panel-shadow-in),
-    var(--panel-shadow-out);
+  box-shadow: var(--hud-glass-shadow);
   will-change: transform, opacity;
 }
 
@@ -450,22 +443,22 @@ const onPosYInput = (e: Event) => {
   border-radius: var(--radius-md);
   cursor: pointer;
   transition:
-    background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  color: var(--text-secondary);
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
+  color: var(--hud-text-secondary);
   font-size: 10px;
   font-weight: 500;
   font-family: inherit;
 }
 .menu-item:hover {
-  background: var(--btn-glass-hover);
-  border-color: var(--panel-border);
-  color: var(--text-primary);
+  background: var(--hud-hover-bg);
+  border-color: var(--hud-glass-border);
+  color: var(--hud-text-primary);
 }
 .menu-item:active {
-  transform: scale(0.97);
+  transform: scale(var(--press-scale));
 }
 .menu-item:disabled {
   opacity: 0.4;
@@ -483,11 +476,10 @@ const onPosYInput = (e: Event) => {
   margin-left: auto;
   width: 28px;
   height: 16px;
-  background: var(--btn-glass);
-  border: 0.5px solid var(--panel-border);
+  background: var(--hud-control-bg);
+  border: 0.5px solid var(--hud-glass-border);
   border-radius: var(--radius-md);
   position: relative;
-  transition: background 0.25s ease;
 }
 .theme-toggle-thumb,
 .menu-toggle-thumb {
@@ -497,16 +489,16 @@ const onPosYInput = (e: Event) => {
   width: 10px;
   height: 10px;
   border-radius: var(--radius-full);
-  background: var(--text-secondary);
+  background: var(--hud-text-secondary);
   transform: translateY(-50%);
   transition:
-    transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-    background-color 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    transform var(--duration-fast) var(--ease-spring),
+    background-color var(--duration-fast) var(--ease-smooth);
 }
 .theme-toggle-thumb.on,
 .menu-toggle-thumb.on {
   transform: translate(12px, -50%);
-  background: var(--interactive-primary);
+  background: var(--hud-status-accent);
 }
 
 /* ── 模型调节面板（浮层，同上） ──
@@ -522,14 +514,12 @@ const onPosYInput = (e: Event) => {
   flex-direction: column;
   gap: 8px;
   padding: 8px 6px;
-  background: var(--glass-bg);
-  border: 0.5px solid var(--panel-border);
+  background: var(--hud-glass-bg);
+  border: 1px solid var(--hud-glass-border);
   border-radius: var(--radius-md);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  box-shadow:
-    var(--panel-shadow-in),
-    var(--panel-shadow-out);
+  box-shadow: var(--hud-glass-shadow);
   will-change: transform, opacity;
 }
 
@@ -542,7 +532,7 @@ const onPosYInput = (e: Event) => {
 .tuning-label {
   font-size: 9px;
   font-weight: 500;
-  color: var(--text-label);
+  color: var(--hud-text-label);
   width: 36px;
   flex-shrink: 0;
   letter-spacing: 0.02em;
@@ -554,7 +544,7 @@ const onPosYInput = (e: Event) => {
   -webkit-appearance: none;
   appearance: none;
   height: 3px;
-  background: var(--border-sep);
+  background: var(--hud-glass-border);
   border-radius: var(--radius-sm);
   outline: none;
 }
@@ -565,7 +555,7 @@ const onPosYInput = (e: Event) => {
   height: 12px;
   border-radius: var(--radius-full);
   background: var(--gradient-brand);
-  border: 0.5px solid var(--border-strong);
+  border: 0.5px solid var(--hud-glass-border);
   cursor: pointer;
   box-shadow: var(--shadow-sm);
 }
@@ -573,7 +563,7 @@ const onPosYInput = (e: Event) => {
 .tuning-val {
   font-size: 9px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--hud-text-secondary);
   width: 32px;
   text-align: right;
   flex-shrink: 0;
@@ -584,8 +574,8 @@ const onPosYInput = (e: Event) => {
 .menu-fade-enter-active,
 .menu-fade-leave-active {
   transition:
-    opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-    transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    opacity var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-fast) var(--ease-smooth);
 }
 .menu-fade-enter-from,
 .menu-fade-leave-to {
@@ -596,8 +586,8 @@ const onPosYInput = (e: Event) => {
 .tuning-slide-enter-active,
 .tuning-slide-leave-active {
   transition:
-    opacity 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-    transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    opacity var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-fast) var(--ease-smooth);
 }
 .tuning-slide-enter-from,
 .tuning-slide-leave-to {

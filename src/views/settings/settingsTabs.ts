@@ -1,9 +1,13 @@
 //! 设置窗侧边栏 tab 目录（id / 文案 / 图标单一来源）。
-//! 新增 tab 只需在此追加一项。
+//! 新增 tab 只需在此追加一项（并指定它属于哪一组）。
+
+/** 侧栏分组（极轻的分组小标题）：基础 / 伴侣与感知 / 引擎与扩展 / 连接与系统 */
+export type SettingsGroupId = 'base' | 'companion' | 'engine' | 'connect'
 
 export interface SettingsTab {
   id: string
   label: string
+  group: SettingsGroupId
   icon: string       // SVG HTML 字符串
   component?: string // 对应的动态组件名（可选）
 }
@@ -24,20 +28,39 @@ const UI_GLOBE = '<svg viewBox="0 0 256 256"><circle cx="128" cy="128" r="96" fi
 const UI_GRID = '<svg viewBox="0 0 256 256"><rect x="40" y="40" width="72" height="72" rx="12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"></rect><rect x="144" y="40" width="72" height="72" rx="12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"></rect><rect x="40" y="144" width="72" height="72" rx="12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"></rect><rect x="144" y="144" width="72" height="72" rx="12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"></rect></svg>'
 const UI_IMAGE = '<svg viewBox="0 0 256 256"><rect x="32" y="48" width="192" height="160" rx="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"></rect><circle cx="88" cy="100" r="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"></circle><path d="M224,168l-50.1-50.1a8,8,0,0,0-11.3,0L64,215.7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"></path></svg>'
 
-export const settingsTabs: SettingsTab[] = [
-  { id: 'general', label: '常规设置', icon: UI_GEAR },
-  { id: 'models', label: '模型管理', icon: UI_PACKAGE },
-  { id: 'persona', label: '人格设定', icon: UI_USER },
-  { id: 'theme', label: '个性化外观', icon: UI_PALETTE },
-  { id: 'ai', label: 'AI 引擎管理', icon: UI_CPU },
-  { id: 'media', label: '媒体生成', icon: UI_IMAGE },
-  { id: 'audio', label: '语音与合成', icon: UI_MIC },
-  { id: 'im', label: 'IM 接入', icon: UI_CHAT },
-  { id: 'a2a', label: 'A2A 服务', icon: UI_GLOBE },
-  { id: 'emotionLink', label: '情绪动作联动', icon: UI_SMILEY },
-  { id: 'memory', label: '记忆管理', icon: UI_DATABASE },
-  { id: 'skills', label: 'Skill 管理', icon: UI_LIGHTNING },
-  { id: 'mcp', label: 'MCP 节点', icon: UI_PLUG },
-  { id: 'plugins', label: '插件管理', icon: UI_GRID },
-  { id: 'about', label: '关于夜璃', icon: UI_INFO },
+/** 分组顺序即侧栏显示顺序 */
+export const settingsGroups: { id: SettingsGroupId; label: string }[] = [
+  { id: 'base', label: '基础' },
+  { id: 'companion', label: '伴侣与感知' },
+  { id: 'engine', label: '引擎与扩展' },
+  { id: 'connect', label: '连接与系统' },
 ]
+
+/** 共 15 项；数组顺序即组内显示顺序（先按组、再按组内顺序排列） */
+export const settingsTabs: SettingsTab[] = [
+  // 基础
+  { id: 'general', label: '常规设置', group: 'base', icon: UI_GEAR },
+  { id: 'theme', label: '个性化外观', group: 'base', icon: UI_PALETTE },
+  { id: 'persona', label: '人格设定', group: 'base', icon: UI_USER },
+  // 伴侣与感知
+  { id: 'models', label: '模型管理', group: 'companion', icon: UI_PACKAGE },
+  { id: 'emotionLink', label: '情绪动作联动', group: 'companion', icon: UI_SMILEY },
+  { id: 'audio', label: '语音与合成', group: 'companion', icon: UI_MIC },
+  { id: 'memory', label: '记忆管理', group: 'companion', icon: UI_DATABASE },
+  // 引擎与扩展
+  { id: 'ai', label: 'AI 引擎管理', group: 'engine', icon: UI_CPU },
+  { id: 'media', label: '媒体生成', group: 'engine', icon: UI_IMAGE },
+  { id: 'skills', label: 'Skill 管理', group: 'engine', icon: UI_LIGHTNING },
+  { id: 'mcp', label: 'MCP 节点', group: 'engine', icon: UI_PLUG },
+  { id: 'plugins', label: '插件管理', group: 'engine', icon: UI_GRID },
+  // 连接与系统
+  { id: 'im', label: 'IM 接入', group: 'connect', icon: UI_CHAT },
+  { id: 'a2a', label: 'A2A 服务', group: 'connect', icon: UI_GLOBE },
+  { id: 'about', label: '关于夜璃', group: 'connect', icon: UI_INFO },
+]
+
+/** 侧栏渲染用：按组分桶（组内顺序沿用 settingsTabs） */
+export const settingsTabGroups = settingsGroups.map((g) => ({
+  ...g,
+  tabs: settingsTabs.filter((t) => t.group === g.id),
+}))

@@ -88,7 +88,7 @@ describe('MediaGenSettings 读取与呈现', () => {
     expect((videoCard.find('input[type="password"]').element as HTMLInputElement).value).toBe('')
   })
 
-  it('预算输入按组拆开：图像组只有「调用次数 / 出图张数」，视频组只有「视频秒数」', async () => {
+  it('预算输入按组拆开：图像组「调用次数 / 出图张数」，视频组「调用次数 / 视频秒数」（调用次数两组都有：后端 check_budget 对任何能力都检查它）', async () => {
     const base = configView()
     const w = await mountLoaded(configView({
       video: { ...base.video, budget: { maxCallsPerDay: 0, maxImagesPerCall: 0, maxVideoSecondsPerDay: 45 } },
@@ -96,8 +96,8 @@ describe('MediaGenSettings 读取与呈现', () => {
     const [imageCard, videoCard] = cards(w)
     const labels = (c: ReturnType<typeof cards>[number]) => c.findAll('.budget-field label').map(l => l.text())
     expect(labels(imageCard)).toEqual(['每日最多调用次数', '单次最多出图张数'])
-    expect(labels(videoCard)).toEqual(['每日最多视频秒数'])
-    expect(videoCard.findAll('input[type="number"]').map(i => (i.element as HTMLInputElement).value)).toEqual(['45'])
+    expect(labels(videoCard)).toEqual(['每日最多调用次数', '每日最多视频秒数'])
+    expect(videoCard.findAll('input[type="number"]').map(i => (i.element as HTMLInputElement).value)).toEqual(['0', '45'])
   })
 
   it('测试说明紧贴按钮行（在结果条之前），不再沉到卡片最底边', async () => {

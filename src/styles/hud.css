@@ -1,0 +1,28 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   主窗 HUD 纯净模式（2026-12-08 UI 优化 Step 3）
+
+   用法：HUD 面板的根节点挂 `.hud-fade`；纯净模式开启时再叠 `.hud-off`，并加 `inert`
+   （inert 同时管住键盘焦点与指针命中，所以这里不再写 pointer-events）。
+   只动 opacity + transform（合成属性，不触发重排）；时长/缓动全部取 Token。
+   `--hud-shift` 决定淡出时的微移方向：顶部面板默认上移，底部面板由宿主设成正值下移。
+   减少动效：yeli-tokens.css 的全局 reduced-motion 已把过渡时长压到 0.01ms，这里再把位移归零，
+   只剩 opacity 的瞬时切换。
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.hud-fade {
+  --hud-shift: -6px;   /* 默认向上微移；底部面板在宿主里自己覆盖成正值（HubView .bottom-area） */
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.hud-fade.hud-off {
+  opacity: 0;
+  transform: translateY(var(--hud-shift));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-fade.hud-off {
+    transform: none;
+  }
+}

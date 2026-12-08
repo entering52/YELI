@@ -106,7 +106,7 @@ defineExpose({ loadTheme })
 
 <template>
   <div class="settings-page">
-    <SettingsPageHeader title="个性化外观" />
+    <SettingsPageHeader title="个性化外观" desc="调整全局明暗主题与主界面背景质感。" />
     <div class="theme-grid">
       <button v-for="theme in themeRegistry" :key="theme.id" type="button"
         :class="['theme-card', { 'is-active': activeThemeId === theme.id }]"

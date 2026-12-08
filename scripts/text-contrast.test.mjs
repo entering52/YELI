@@ -304,6 +304,56 @@ test('强调色锁能抓到不达标的取值，而不是恒真', () => {
   assert.equal(violations(colorPairs(bad, ['--yeli-accent'], ['--clr-surface']), 3).length, 1)
 })
 
+// ④d 主窗 HUD 浮层（2026-12-08 UI 优化 Step 3）：深色玻璃 + 浅色文字，两个主题同一份。
+//   · 玻璃底是半透明 rgba，真实底色取决于用户壁纸；最坏情形 = 纯白壁纸，所以把 --hud-glass-bg 合成到 #ffffff 上再判
+//   · --hud-text-* 三档在合成底上 ≥ 4.5:1（AA 正文）；--hud-status-* 状态点作图形件 ≥ 3:1
+//   · 亮色主题块不许覆写 --hud-*（否则亮色下 HUD 变回浅玻璃 + 浅字）
+function parseRgba(value) {
+  const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)$/.exec(typeof value === 'string' ? value.trim() : '')
+  if (!m) throw new Error(`无法解析 rgba：${value}`)
+  return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], alpha: Number(m[4]) }
+}
+function compositeOver(rgba, backdropHex) {
+  const { rgb, alpha } = parseRgba(rgba)
+  const back = parseHexColor(backdropHex)
+  const hex = rgb.map((v, i) => Math.round(v * alpha + back[i] * (1 - alpha)).toString(16).padStart(2, '0')).join('')
+  return `#${hex}`
+}
+const HUD_TEXT = ['--hud-text-primary', '--hud-text-secondary', '--hud-text-label']
+const HUD_STATUS = ['--hud-status-success', '--hud-status-warning', '--hud-status-danger', '--hud-status-info', '--hud-status-accent', '--hud-status-idle']
+
+test('HUD 玻璃：文字在最坏壁纸（纯白）合成底上 ≥4.5:1，状态点 ≥3:1，两主题同一份', () => {
+  const src = readFileSync(join(ROOT, TOKENS), 'utf8')
+  const { dark, light } = themeMaps(src)
+  for (const [theme, props] of [['dark', dark], ['light', light]]) {
+    const glass = compositeOver(props.get('--hud-glass-bg'), '#ffffff')
+    const merged = new Map([...props, ['--hud-glass-composited', glass]])
+    const text = violations(colorPairs(merged, HUD_TEXT, ['--hud-glass-composited']))
+    assert.deepEqual(
+      text.map((p) => `${theme} 主题：${p.token}(${p.hex}) 落在纯白壁纸上的 HUD 玻璃(${p.bg}) 上只有 ${p.ratio.toFixed(2)}:1`),
+      [],
+    )
+    const dots = violations(colorPairs(merged, HUD_STATUS, ['--hud-glass-composited']), 3)
+    assert.deepEqual(
+      dots.map((p) => `${theme} 主题：${p.token}(${p.hex}) 落在 HUD 玻璃(${p.bg}) 上只有 ${p.ratio.toFixed(2)}:1`),
+      [],
+    )
+  }
+  for (const k of ['--hud-glass-bg', '--hud-glass-border', ...HUD_TEXT, ...HUD_STATUS]) {
+    assert.equal(light.get(k), dark.get(k), `亮色主题块覆写了 ${k} ⇒ HUD 在亮色下不再是深色玻璃，文字档位的对比度结论作废`)
+  }
+})
+
+test('HUD 玻璃锁能抓到不达标的取值，而不是恒真', () => {
+  // 把玻璃改回主题玻璃（亮色 0.30 白）：合成到白壁纸上几乎仍是白，浅色文字必然不达标
+  const glass = compositeOver('rgba(255, 255, 255, 0.30)', '#ffffff')
+  const bad = new Map([['--hud-text-secondary', '#e6e6ec'], ['--g', glass]])
+  assert.equal(violations(colorPairs(bad, ['--hud-text-secondary'], ['--g'])).length, 1)
+  // 夹具：合成算术（黑 0.5 压在白上 = #808080）
+  assert.equal(compositeOver('rgba(0, 0, 0, 0.5)', '#ffffff'), '#808080')
+  assert.throws(() => parseRgba('#fff'), /无法解析 rgba/)
+})
+
 // ── 机制护栏采集：组件样式里的 `color: var(--text-disabled)` ───────────────
 /** 注释按等长空白抹掉，**不塌缩偏移** —— 这条锚要报真实行号。 */
 function blankComments(src) {

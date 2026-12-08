@@ -6,7 +6,6 @@ import type { ModelLoadState } from '@/live2d'
 const props = defineProps<{
   /** Live2D 五态：空模型/加载中/失败各自有文案，不能都折叠成「未启动」 */
   modelState: ModelLoadState
-  mood: string
   // L3 agent 状态感知（agent://state 消费，Rust 侧 stream/tool_loop 广播）
   agentState: string
   agentToolName: string
@@ -112,14 +111,7 @@ onUnmounted(() => {
     </div>
     <div v-if="screenWatch" class="divider"></div>
 
-    <!-- 心情 -->
-    <div class="status-item">
-      <span class="label mood-label">{{ mood || '—' }}</span>
-    </div>
-
-    <div class="divider"></div>
-
-    <!-- 时间 -->
+    <!-- 时间（心情已与左侧 StatusPanel 去重：顶栏只留模型 / agent 状态 / 语境 / 时间） -->
     <div class="status-item time-item">
       <span class="label time-label" title="当前时间" :aria-label="`当前时间 ${currentTime}`">{{ currentTime }}</span>
     </div>
@@ -137,15 +129,12 @@ onUnmounted(() => {
   gap: var(--spacing-sm);
   padding: 0 var(--spacing-md);
   height: 32px;
-  background: var(--glass-bg);
-  border: 0.5px solid var(--panel-border);
+  background: var(--hud-glass-bg);
+  border: 1px solid var(--hud-glass-border);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   border-radius: var(--radius-full);
-  box-shadow:
-    var(--panel-shadow-in),
-    0 0 10px rgba(255,255,255,0.03),
-    var(--panel-shadow-out);
+  box-shadow: var(--hud-glass-shadow);
 }
 
 .status-item {
@@ -157,7 +146,7 @@ onUnmounted(() => {
 .divider {
   width: 0.5px;
   height: 10px;
-  background: var(--border-sep);
+  background: var(--hud-glass-border);
   flex-shrink: 0;
 }
 
@@ -168,25 +157,25 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .dot.green {
-  background: var(--status-success);
+  background: var(--hud-status-success);
 }
 .dot.gray {
-  background: var(--text-disabled);
+  background: var(--hud-status-idle);
 }
 .dot.red {
-  background: var(--status-danger);
+  background: var(--hud-status-danger);
 }
 .dot.yellow {
-  background: var(--status-warning);
+  background: var(--hud-status-warning);
   animation: agent-pulse 1.2s ease-in-out infinite;
 }
 .dot.blue {
-  background: var(--accent);
+  background: var(--hud-status-accent);
   animation: agent-pulse 0.8s ease-in-out infinite;
 }
-/* 屏幕观察指示（具身阶段 2 · PR3）：紫色常亮——常显不闪烁（状态指示非活动态） */
+/* 屏幕观察指示（具身阶段 2 · PR3）：常亮不闪烁（状态指示非活动态） */
 .dot.purple {
-  background: var(--status-info);
+  background: var(--hud-status-info);
 }
 
 @keyframes agent-pulse {
@@ -197,24 +186,19 @@ onUnmounted(() => {
 .label {
   font-size: 10px;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: var(--hud-text-secondary);
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
 
 .agent-label {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.mood-label {
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   font-weight: 600;
 }
 
 .time-label {
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
 }

@@ -5,6 +5,7 @@ import { useRustConfig } from '@/composables/useRustConfig'
 import { useConfirm } from '@/composables/useConfirm'
 import { animaOpenEmbeddingDir } from '@/api/anima'
 import { getErrorMessage } from '@/core/errors'
+import SettingsLineIcon from '@/components/SettingsLineIcon.vue'
 
 // 复用父组件的 Anima 状态与事件订阅；这里只维护嵌入设置的表单状态。
 const { anima } = defineProps<{ anima: ReturnType<typeof useAnima> }>()
@@ -103,7 +104,7 @@ async function doSetEmbedder() {
     <h4 class="section-title">语义引擎</h4>
     <div class="settings-section">
       <div class="section-divider" />
-      <div class="section-label">🧠 语义嵌入</div>
+      <div class="section-label"><SettingsLineIcon name="nodes" :size="13" /> 语义嵌入</div>
       <div class="embed-card">
         <div class="embed-head">
           <span class="embed-pill" :class="`pill-${embedPillTone}`">{{ embedPillLabel }}</span>
@@ -145,9 +146,9 @@ async function doSetEmbedder() {
           <button class="embed-btn outline" :disabled="embeddingDirOpening" @click="doOpenEmbeddingDir()">{{ embeddingDirOpening ? '打开中...' : '打开目录' }}</button>
           <button class="embed-btn outline" :disabled="anima.embeddingStatusLoading.value || anima.embedderLoading.value" @click="anima.refreshEmbeddingStatus()">{{ anima.embeddingStatusLoading.value ? '刷新中...' : '刷新状态' }}</button>
           <button class="embed-btn outline" :disabled="reembedDisabled" @click="doStartReembed()">
-            {{ reembedding ? '重嵌入中...' : '🔄 重嵌入记忆' }}
+            {{ reembedding ? '重嵌入中...' : '重嵌入记忆' }}
           </button>
-          <button class="embed-btn outline" :disabled="!reembedding" @click="doStopReembed()">⏹ 停止</button>
+          <button class="embed-btn outline" :disabled="!reembedding" @click="doStopReembed()">停止</button>
           <button class="embed-btn outline" :disabled="embedderSwitchDisabled" @click="openEmbedderModal()">切换模型</button>
         </div>
       </div>

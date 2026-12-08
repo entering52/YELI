@@ -18,6 +18,11 @@ const emit = defineEmits<{
 const UI_PLUS = '<svg viewBox="0 0 256 256"><line x1="40" y1="128" x2="216" y2="128" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="24"></line><line x1="128" y1="40" x2="128" y2="216" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="24"></line></svg>'
 const UI_MESSAGE = '<svg viewBox="0 0 256 256"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" d="M216,48H40A16,16,0,0,0,24,64V224a8.1,8.1,0,0,0,13.4,6l43-34H216a16,16,0,0,0,16-16V64A16,16,0,0,0,216,48Z"></path></svg>'
 const UI_FORK = '<svg viewBox="0 0 256 256"><circle cx="80" cy="56" r="24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><circle cx="176" cy="104" r="24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><circle cx="80" cy="200" r="24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><line x1="80" y1="80" x2="80" y2="176" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><path d="M104,168a24,24,0,0,0,24-24V112a24,24,0,0,1,24-24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/></svg>'
+// IM 会话图标：与 UI_MESSAGE 同一规范（256×256、stroke=currentColor、stroke-width=16、圆头），取代原来的 💬 💚 ✉️ 彩色 Emoji
+// （Emoji 在不同系统字体下色彩/尺寸不一，且不跟随 active 态的图标着色）
+const UI_IM_QQ = '<svg viewBox="0 0 256 256"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" d="M128,32A96,96,0,0,0,44.1,175.2L32,224l48.8-12.1A96,96,0,1,0,128,32Z"/><line x1="88" y1="128" x2="88.01" y2="128" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="16"/><line x1="128" y1="128" x2="128.01" y2="128" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="16"/><line x1="168" y1="128" x2="168.01" y2="128" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="16"/></svg>'
+const UI_IM_WECHAT = '<svg viewBox="0 0 256 256"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" d="M136,112c0-34-28-60-64-60S8,78,8,112c0,18,9,34,24,45l-6,27,30-14c5,1,10,2,16,2"/><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" d="M248,160c0-28-26-48-56-48s-56,20-56,48,26,48,56,48c6,0,12-1,17-2l25,12-6-23c13-8,20-20,20-35Z"/></svg>'
+const UI_IM_MAIL = '<svg viewBox="0 0 256 256"><rect x="32" y="56" width="192" height="144" rx="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/><polyline points="32,88 128,152 224,88" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/></svg>'
 
 
 const query = ref('')
@@ -57,11 +62,17 @@ const sessionGroups = computed(() => {
   return groups.filter(g => g.items.length > 0)
 })
 
-/** 时间列（2026-08-28 整改）：仅「更早」分组显示具体日期，
- *  「今天/昨天」由分组标签承载，不再在条目内重复渲染同义文案 */
+/** 时间行（2026-08-28 整改 → 2026-12-08 下沉到副标题行）：仅「更早」分组显示具体日期，
+ *  「今天/昨天」由分组标签承载。日期不再与标题挤在同一行（那样标题只剩 3–4 个字），
+ *  而是与 IM 渠道信息共用同一个副标题槽位：「QQ 消息 · 12月3日」。 */
 const formatSessionDate = (timestamp: number) => {
   return new Date(timestamp).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
 }
+
+const sessionSubline = (session: SessionMeta, groupLabel: string): string =>
+  [sessionSubtitle(session), groupLabel === '更早' ? formatSessionDate(session.updatedAt) : '']
+    .filter(Boolean)
+    .join(' · ')
 
 const onItemKeydown = (e: KeyboardEvent, id: string) => {
   if (e.key === 'Enter' || e.key === ' ') {
@@ -98,16 +109,15 @@ const onItemKeydown = (e: KeyboardEvent, id: string) => {
           <!-- 激活指示条（原型：左侧 accent 竖条） -->
           <span v-if="activeSessionId === session.id" class="s-active-bar"></span>
           <span class="s-icon-wrap">
-            <span v-if="session.type !== 'local'" class="session-im-icon">{{
-              session.type === 'im-qq' ? '💬' : session.type === 'im-wechat' ? '💚' : '✉️'
-            }}</span>
+            <span v-if="session.type === 'im-qq'" class="icon-wrap" v-html="UI_IM_QQ"></span>
+            <span v-else-if="session.type === 'im-wechat'" class="icon-wrap" v-html="UI_IM_WECHAT"></span>
+            <span v-else-if="session.type !== 'local'" class="icon-wrap" v-html="UI_IM_MAIL"></span>
             <span v-else class="icon-wrap" v-html="UI_MESSAGE"></span>
           </span>
           <span class="s-body">
             <span class="s-title" :title="session.title">{{ session.title }}</span>
-            <span v-if="sessionSubtitle(session)" class="s-sub">{{ sessionSubtitle(session) }}</span>
+            <span v-if="sessionSubline(session, group.label)" class="s-sub">{{ sessionSubline(session, group.label) }}</span>
           </span>
-          <span v-if="group.label === '更早'" class="s-time">{{ formatSessionDate(session.updatedAt) }}</span>
           <!-- 操作列独占宽度（不再绝对定位覆盖时间列），hover/聚焦才显形，宽度常驻不抖动 -->
           <span v-if="session.type === 'local'" class="s-actions">
             <button class="s-action-btn s-fork-btn" @click.stop="emit('forkSession', session.id)" title="分叉对话" aria-label="分叉对话">
@@ -198,7 +208,6 @@ const onItemKeydown = (e: KeyboardEvent, id: string) => {
 .s-icon-wrap { flex-shrink: 0; margin-top: 2px; }
 .s-icon-wrap .icon-wrap { width: 14px; height: 14px; display: flex; color: var(--text-tertiary); opacity: 0.5; }
 .session-item.active .s-icon-wrap .icon-wrap { color: var(--chat-avatar-color); opacity: 1; }
-.session-im-icon { font-size: 14px; line-height: 1; }
 
 .s-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .s-title {
@@ -209,10 +218,6 @@ const onItemKeydown = (e: KeyboardEvent, id: string) => {
 .s-sub {
   font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--text-tertiary); opacity: 0.7;
-}
-.s-time {
-  flex-shrink: 0; margin-top: 2px;
-  font-size: 10px; color: var(--text-tertiary); opacity: 0.5;
 }
 /* 操作列：常驻占位（宽度不随 hover 变化 → 标题/时间不位移），仅可见性变化 */
 .s-actions {
@@ -237,7 +242,7 @@ const onItemKeydown = (e: KeyboardEvent, id: string) => {
 .sidebar { background: var(--clr-surface-container-low); border-right-color: var(--border-default); }
 .new-chat-btn { background: var(--clr-surface-container-lowest); border-color: var(--border-default); color: var(--text-primary); }
 .group-label { opacity: 1; color: var(--text-secondary); }
-.s-sub, .s-time { opacity: 1; }
+.s-sub { opacity: 1; }
 .s-active-bar { background: var(--text-primary); }
 .session-item.active { background: var(--interactive-hover); }
 .s-icon-wrap .icon-wrap { opacity: 1; }

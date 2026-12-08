@@ -1,7 +1,7 @@
 // 批次 251 之二：设置页两个最不可逆的按钮 —— 失败必须说得出，且不许"半清"当成"清完"。
 //
-// 现症（改前 `src/views/SettingsView.vue:231-262`，批 250 的账本把它排在下一刀；改后这两个动作搬到
-// `src/views/settings/clearAllActions.ts` —— 视图顶在行数棘轮的个人上限上，加的行只能换地方放）：
+// 现症（改前这两个动作写在 SettingsView.vue 里；批 251 把它们搬到 `src/views/settings/clearAllActions.ts`，
+// 2026-12-08 UI 优化 Step 2 起记忆管理页整体抽成 `src/views/settings/MemorySettings.vue`，本文件改为直接挂它）：
 // - `doClearAllMemories`：确认框过了、按钮点了，`anima_clear_all` 失败时**只有 console.error**，
 //   屏幕上什么都不变 ⇒ 用户只能重复点，或误以为已经清了。
 // - `doClearAllData`：更糟。`clearAllFrontendTables()` 把逐表失败咽进 console.warn 后返回 void，
@@ -31,7 +31,7 @@
 //    `finish()` 读动作自己写的落地标记。
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import SettingsView from '@/views/SettingsView.vue'
+import MemorySettings from '@/views/settings/MemorySettings.vue'
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { getErrorMessage } from '@/core/errors'
@@ -45,16 +45,23 @@ const payload = (message: string, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-/** `shallow` 需要的子组件桩 + 宿主 onMounted 会点名的加载方法（同批 127 的夹具） */
-const LOADER_METHODS = ['loadTheme', 'loadAiProviders', 'loadMediaGen', 'loadMediaConfig', 'loadPersona', 'loadModels',
-  'loadTtsConfig', 'loadEnhancedScheduler', 'loadEmotionPrefix', 'loadEmotionBindings', 'fetchMotionsFromMain']
-const loaderStub = {
-  name: 'LoaderStub',
-  template: '<div />',
-  methods: Object.fromEntries(LOADER_METHODS.map((m) => [m, () => Promise.resolve()])),
+/** 默认应答：记忆管理页挂载即读心境 / 统计 / 记忆册 / 嵌入状态，页内的卡片会渲染它们，其余命令回 `[]`
+ *  （按键读配置与 .map 两面都不炸，同批 127 的理由）。**形状必须对**：shallow 的桩只在首次挂载时生效，
+ *  页面之后重渲染（比如清除成功后追加一行操作记录）会把记忆册 / 嵌入引擎换成真组件，形状错了模板直接抛 TypeError。 */
+const emptyAnswer = (cmd: string) => {
+  if (cmd === 'anima_get_mood') return Promise.resolve({ valence: 0, arousal: 0, description: '宁静' })
+  if (cmd === 'anima_stats') return Promise.resolve(null)
+  if (cmd === 'anima_memory_book_list') {
+    return Promise.resolve({ items: [], total: 0, pinnedCount: 0, profileChars: 0, profileMaxChars: 1200, itemMaxChars: 200 })
+  }
+  if (cmd === 'anima_get_embedding_status') {
+    return Promise.resolve({
+      kind: 'hash', dim: 512, status: 'degraded', degraded: true, reason: null,
+      pending: 0, processed: 0, model_dir: '', missing_files: [],
+    })
+  }
+  return Promise.resolve([])
 }
-const STUBS = Object.fromEntries(['ThemeSettings', 'AiProviderSettings', 'MediaGenSettings', 'PersonaSettings',
-  'ModelSettings', 'TtsSettings', 'EmotionLinkSettings'].map((n) => [n, loaderStub]))
 
 let reload: ReturnType<typeof vi.fn>
 let realLocation: Location
@@ -149,7 +156,7 @@ const answerTables = (
 ) => mockInvoke.mockImplementation((cmd: string, args?: unknown) => {
   const type = cmd === 'rpc_handler' ? (args as { cmd: { type: string } }).cmd.type : cmd
   if (type === 'clearFrontendTables') return Promise.resolve(failed)
-  return over?.(type) ?? Promise.resolve([])
+  return over?.(type) ?? emptyAnswer(cmd)
 })
 
 describe('清除全部 / 清除全部数据：失败说得出、半清不许当清完', () => {
@@ -167,12 +174,12 @@ describe('清除全部 / 清除全部数据：失败说得出、半清不许当�
     })
 
     mockInvoke.mockReset()
-    // 默认应答用 `[]`（按键读配置与 .map 两面都不炸，同批 127 的理由）
-    mockInvoke.mockImplementation(() => Promise.resolve([]))
+    // 默认应答见 emptyAnswer
+    mockInvoke.mockImplementation((cmd: string) => emptyAnswer(cmd))
 
-    view = mount(SettingsView, { shallow: true, global: { stubs: STUBS } })
+    view = mount(MemorySettings, { shallow: true })
     await flushPromises()
-    // SettingsView 用 shallow 挂 ⇒ 它模板里那枚 AppConfirmDialog 被桩掉。useConfirm 是模块级单例
+    // 确认弹窗由窗口外壳 App.vue 挂载，本页自己不挂；useConfirm 是模块级单例
     // ⇒ 另挂一枚真的，断言 body 上真渲染出来的那句话。
     dialog = mount(AppConfirmDialog, { attachTo: document.body })
     await flushPromises()
@@ -192,7 +199,7 @@ describe('清除全部 / 清除全部数据：失败说得出、半清不许当�
   // ── 清除全部记忆 ──
   it('① anima_clear_all 失败 ⇒ 弹窗念出后端那句中文，并说明记忆没删', async () => {
     mockInvoke.mockImplementation((cmd: string) =>
-      cmd === 'anima_clear_all' ? Promise.reject(payload('记忆库正被另一处写入占用')) : Promise.resolve([]))
+      cmd === 'anima_clear_all' ? Promise.reject(payload('记忆库正被另一处写入占用')) : emptyAnswer(cmd))
     const { action } = await start('doClearAllMemories')
     const el = await waitDialog('清除全部记忆失败')
     expect(readDialog(el)).toEqual(notice('清除全部记忆失败',
@@ -203,7 +210,7 @@ describe('清除全部 / 清除全部数据：失败说得出、半清不许当�
 
   it('② 失败时不许写「所有记忆已清除」那行假成功（此前只 console.error，屏幕上静默）', async () => {
     mockInvoke.mockImplementation((cmd: string) =>
-      cmd === 'anima_clear_all' ? Promise.reject(payload('磁盘只读')) : Promise.resolve([]))
+      cmd === 'anima_clear_all' ? Promise.reject(payload('磁盘只读')) : emptyAnswer(cmd))
     const { action } = await start('doClearAllMemories')
     const clearedLine = (s: string) => s.includes('所有记忆已清除')
     expect((view.vm as any).animaDreams.filter(clearedLine)).toEqual([])
@@ -223,7 +230,7 @@ describe('清除全部 / 清除全部数据：失败说得出、半清不许当�
     const { action } = await start('doClearAllMemories')
     await finish(action, '④ 清除全部记忆')
     expect(pending()).toBeNull()
-    expect((view.vm as any).animaDreams[0]).toBe('💤 所有记忆已清除')
+    expect((view.vm as any).animaDreams[0]).toBe('所有记忆已清除')
   })
 
   // ── 清除全部数据 ──
@@ -232,7 +239,7 @@ describe('清除全部 / 清除全部数据：失败说得出、半清不许当�
       if (cmd === 'rpc_handler' && (args as { cmd: { type: string } }).cmd.type === 'clearAllData') {
         return Promise.reject(payload('配置存储写入被拒绝'))
       }
-      return Promise.resolve([])
+      return emptyAnswer(cmd)
     })
     const { action } = await start('doClearAllData')
     const el = await waitDialog('清除全部数据失败')
@@ -345,7 +352,7 @@ describe('清除全部 / 清除全部数据：失败说得出、半清不许当�
       if (cmd === 'rpc_handler' && (args as { cmd: { type: string } }).cmd.type === 'clearAllData') {
         return Promise.reject(payload('配置存储写入被拒绝'))   // commit 失败 ⇒ Rust 不 emit
       }
-      return Promise.resolve([])
+      return emptyAnswer(cmd)
     })
     const { action } = await start('doClearAllData')
     await clickIn(await waitDialog('清除全部数据失败'), 'ok')
@@ -366,7 +373,7 @@ describe('清除全部 / 清除全部数据：失败说得出、半清不许当�
           return Promise.reject(payload('app_data_dir 解析失败: 拒绝访问'))
         })
       }
-      return Promise.resolve([])
+      return emptyAnswer(cmd)
     })
     const { action } = await start('doClearAllData')
     const el = await waitDialog('清除全部数据失败')

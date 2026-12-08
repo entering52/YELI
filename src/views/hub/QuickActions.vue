@@ -72,14 +72,11 @@ onUnmounted(() => {
   justify-content: center;
   gap: 6px;
   padding: 5px 8px;
-  background: var(--glass-bg);
+  background: var(--hud-glass-bg);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 0.5px solid var(--panel-border);
-  box-shadow:
-    var(--panel-shadow-in),
-    0 0 10px rgba(255,255,255,0.02),
-    var(--panel-shadow-out);
+  border: 1px solid var(--hud-glass-border);
+  box-shadow: var(--hud-glass-shadow);
   border-radius: var(--radius-lg);
 }
 
@@ -95,57 +92,54 @@ onUnmounted(() => {
   border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth),
+    transform var(--duration-instant) var(--ease-out);
 }
 
 .action-btn svg {
   width: 16px;
   height: 16px;
-  color: var(--text-label);
-  transition: color 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  color: var(--hud-text-secondary);
+  transition: color var(--duration-fast) var(--ease-smooth);
 }
 
 .action-btn .action-label {
   font-size: 10px;
   font-weight: 500;
-  color: var(--text-label);
+  color: var(--hud-text-secondary);
   letter-spacing: 0.02em;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: color var(--duration-fast) var(--ease-smooth);
 }
 
 /* Active state */
 .action-btn.active {
-  background: var(--panel-bg);
-  border-color: var(--panel-border);
-  box-shadow:
-    var(--panel-shadow-in),
-    0 0 8px rgba(255,255,255,0.02);
+  background: var(--hud-hover-bg);
+  border-color: var(--hud-glass-border);
 }
 
-.action-btn.active svg {
-  color: var(--text-primary);
-}
-
+.action-btn.active svg,
 .action-btn.active .action-label {
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
+}
+.action-btn.active .action-label {
   font-weight: 600;
 }
 
 /* Hover */
 .action-btn:not(.active):hover {
-  background: var(--btn-glass-hover);
-  border-color: var(--panel-border);
+  background: var(--hud-hover-bg);
+  border-color: var(--hud-glass-border);
 }
 
-.action-btn:not(.active):hover svg {
-  color: var(--text-secondary);
+.action-btn:not(.active):hover svg,
+.action-btn:not(.active):hover .action-label {
+  color: var(--hud-text-primary);
 }
 
 .action-btn:active {
-  transform: scale(0.96);
-  transition-duration: 0.1s;
+  transform: scale(var(--press-scale));
 }
-.action-btn:not(.active) .action-label,
-.action-btn:not(.active) svg { color: var(--text-secondary); }
 .action-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 </style>

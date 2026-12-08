@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import SettingsView from '@/views/SettingsView.vue'
+import MemorySettings from '@/views/settings/MemorySettings.vue'
 import type { EmbeddingStatusResponse } from '@/api/anima'
 import { mockInvoke } from '../../mocks/tauri-core'
 
@@ -9,15 +9,7 @@ vi.mock('@/composables/useConfirm', () => ({
   useConfirm: () => ({ confirm: vi.fn(), notify }),
 }))
 
-// 仅桩掉无关子页面；嵌入区经过真实 useAnima / api/anima 到 invoke。
-const loaderStub = {
-  template: '<div />',
-  methods: Object.fromEntries(['loadTheme', 'loadAiProviders', 'loadMediaConfig', 'loadPersona', 'loadModels',
-    'loadTtsConfig', 'loadEnhancedScheduler', 'loadEmotionPrefix', 'loadEmotionBindings', 'fetchMotionsFromMain']
-    .map((method) => [method, () => Promise.resolve()])),
-}
-const stubs = Object.fromEntries(['ThemeSettings', 'AiProviderSettings', 'MediaGenSettings', 'PersonaSettings',
-  'ModelSettings', 'TtsSettings', 'EmotionLinkSettings'].map((name) => [name, loaderStub]))
+// 直接挂记忆管理页（2026-12-08 起从 SettingsView 抽出）；shallow 只桩掉记忆册等无关子组件，嵌入区经过真实 useAnima / api/anima 到 invoke。
 const modelDir = 'D:/Yeli data/models/bge-small-zh'
 const savedSha = 'a'.repeat(64)
 const status = (overrides: Partial<EmbeddingStatusResponse> = {}): EmbeddingStatusResponse => ({
@@ -34,7 +26,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-describe('SettingsView embedding guidance', () => {
+describe('MemorySettings embedding guidance', () => {
   let view: ReturnType<typeof mount>
   let config: Record<string, unknown>
   const readConfig = vi.fn()
@@ -77,9 +69,9 @@ describe('SettingsView embedding guidance', () => {
       if (command === 'rpc_handler' && args?.cmd?.type === 'configGet') return readConfig(args.cmd.key)
       return Promise.resolve([])
     })
-    view = mount(SettingsView, { shallow: true, global: { stubs: { ...stubs, EmbeddingSettings: false } } })
+    view = mount(MemorySettings, { shallow: true, global: { stubs: { EmbeddingSettings: false } } })
     await flushPromises()
-    await button('记忆管理').trigger('click')
+    await button('引擎与数据').trigger('click')
   })
 
   afterEach(() => {

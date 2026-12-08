@@ -50,7 +50,7 @@ const PROVENANCE = {
   'part.html': 'MessageBubble 的 Markdown 段：renderMd() = marked + **DOMPurify**（未就绪时 escapeHtml 兜底）',
   'part.content': 'MessageBubble 的代码块：highlightCode() = hljs 的 .value（未就绪/超限/抛错退回 escapeHtml）。⚠️ 它**不过 DOMPurify**，靠的是"hljs 会转义输入"——V4 把这条假设跑成实测',
   'tab.icon': 'SettingsView 的页签表：字面数组里的 UI_* 常量（同文件 75-81 行）⇒ 静态',
-  "agentMeta(d.adapterName).icon === 'terminal' ? UI_TERMINAL : UI_BOT": 'AgentSpaceView 委托卡片的 Agent 图标：三元两端都是同文件的 UI_* SVG 常量，远端的 adapterName 只经 agentMeta() 查表决定**选哪一个**，不进 HTML',
+  "agentMeta(d.adapterName).icon === 'terminal' ? UI_TERMINAL : UI_BOT": 'AgentDelegationList 委托卡片的 Agent 图标（从 AgentSpaceView 拆出，表达式原样没动）：三元两端都是 agent-space/icons.ts 的 UI_* SVG 常量，远端的 adapterName 只经 agentMeta() 查表决定**选哪一个**，不进 HTML',
   'statusIcon': 'TaskTreeNode：STATUS_ICONS[task.status] ?? 字面 SVG，而 STATUS_ICONS 是对象字面量 ⇒ 远端只控制**键**',
 }
 const SINKS = ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function(']
