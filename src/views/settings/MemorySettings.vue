@@ -387,18 +387,21 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 页头 + 子 Tab 的固定区。滚动容器是 SettingsView 的 .settings-content（整个设置窗只有这一处滚动，所以用 sticky 而不是在本页再开一个嵌套滚动区）。
-   · 静止时不动布局（没有负 margin / 额外 padding，也不会压住上方的降级 banner），与其他设置页顶部留白一致。
-   · top:12px 贴顶时留 12px 呼吸空隙；那 12px 条带用向上的 box-shadow（纯色、不模糊）盖住，滚过的正文不会从空隙里透出来。
-   · 必须有不透明底色（与 .settings-container 同色）。
-   · display:flow-root：把 .memory-tabs 的 margin-bottom 关在头部盒子里，否则它会穿透头部底边、贴顶时漏出一条透明缝。 */
+/* 布局：页头固定在上，只有当前子面板滚动。
+   ① SettingsView 在「记忆管理」页给 .settings-content 加 .is-locked（纵向 flex、overflow:hidden，不再整页滚动）；
+   ② 本页 .memory-page 撑满剩余高度（flex:1 + min-height:0，缺一不可，否则子面板会把页面撑穿）；
+   ③ .memory-head 是普通块（flex-shrink:0），永远在滚动区外面的上方，不用 sticky、不压任何内容；
+   ④ .memory-panel 是唯一的滚动容器（设置窗右侧仍只有一条滚动条）。 */
+.memory-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .memory-head {
-  position: sticky;
-  top: 12px;
-  z-index: var(--z-raised);
-  display: flow-root;
-  background: var(--clr-surface-container-lowest);
-  box-shadow: 0 -12px 0 0 var(--clr-surface-container-lowest);
+  flex-shrink: 0;
+  max-width: 720px; /* 列宽与其他设置页一致（.settings-page-inner 在锁高模式下不再限宽） */
 }
 
 /* 子 Tab 条：沿用共享的 .seg-group / .seg-btn（settings-shared.css），这里只管和页头、内容的间距 */
@@ -411,7 +414,27 @@ onUnmounted(() => {
    ⚠️ 不要加 fill-mode: both/forwards —— 见 yeli-tokens.css 里 @keyframes yeli-fade-rise 的说明。
    prefers-reduced-motion 由 yeli-tokens.css 的全局兜底规则降级为瞬时。 */
 .memory-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* 滚动条位置与其他页面一致：滚动容器向右撑过 .settings-content 的 32px 右内边距、贴到窗口右缘，
+     文字列再用 padding-right 收回到 720px（窄窗口时 max() 为 0，只剩那 32px）；
+     左侧留 4px 再用负 margin 抵消，焦点环 / 阴影不会被 overflow 裁掉；底部 24px 留白放在这里，滚动条走到窗口底边。 */
+  margin: 0 -32px 0 -4px;
+  padding: 0 calc(32px + max(0px, 100% - 720px)) 24px 4px;
   animation: yeli-fade-rise var(--duration-fast) var(--ease-out);
+}
+
+/* 与 .settings-content 同款 2px 细滚动条 */
+.memory-panel::-webkit-scrollbar {
+  width: 2px;
+}
+.memory-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+.memory-panel::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 2px;
 }
 
 .recall-row {

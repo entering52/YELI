@@ -59,6 +59,18 @@ describe('SettingsView 只剩外壳', () => {
     expect(tpl).not.toMatch(/>\s*退出\s*<\/button>/)
   })
 
+  it('侧栏 .sidebar-nav 隐藏滚动条但保留滚动：overflow-y:auto / flex:1 / min-height:0 不变，不加 scrollbar-gutter，两套隐藏写法都在', () => {
+    const css = stripCssComments(src.slice(src.indexOf('<style scoped>')))
+    const body = ruleBody(css, '.sidebar-nav')
+    expect(body).toMatch(/overflow-y:\s*auto/)
+    expect(body).toMatch(/flex:\s*1;/)
+    expect(body).toMatch(/min-height:\s*0/)
+    expect(body).toMatch(/scrollbar-width:\s*none/)
+    expect(body).not.toMatch(/scrollbar-gutter/)
+    expect(body).not.toMatch(/overflow-y:\s*hidden/) // 隐藏滚动条不等于禁止滚动
+    expect(ruleBody(css, '.sidebar-nav::-webkit-scrollbar')).toMatch(/display:\s*none/)
+  })
+
   it('退出键的边框弱化到分割线同档，悬停才用危险色 Token（不写字面量 rgba）', () => {
     const css = stripCssComments(src.slice(src.indexOf('<style scoped>')))
     expect(ruleBody(css, '.exit-btn')).toMatch(/border:\s*0\.5px solid var\(--border-subtle\)/)
@@ -172,16 +184,54 @@ describe('子 Tab 切换动效', () => {
     expect(body).not.toMatch(/\b(both|forwards)\b/)
   })
 
-  it('记忆管理页头 + 子 Tab 用 sticky 固定：不透明底色、往上盖住 12px 空隙、flow-root 关住子 Tab 的外边距、没有负 margin（不压降级 banner）', () => {
-    const src = read('src/views/settings/MemorySettings.vue')
-    const body = ruleBody(stripCssComments(src.slice(src.indexOf('<style scoped>'))), '.memory-head')
-    expect(body).toMatch(/position:\s*sticky/)
-    expect(body).toMatch(/top:\s*12px/)
-    expect(body).toMatch(/z-index:\s*var\(--z-raised\)/)
-    expect(body).toMatch(/display:\s*flow-root/)
-    expect(body).toMatch(/background:\s*var\(--clr-surface-container-lowest\)/)
-    expect(body).toMatch(/box-shadow:\s*0 -12px 0 0 var\(--clr-surface-container-lowest\)/)
-    expect(body).not.toMatch(/margin-top:\s*-/)
-    expect(body).not.toMatch(/transition|animation/)
+  describe('记忆管理：固定页头 + 单一子面板滚动区（不再用 sticky）', () => {
+    const mem = () => {
+      const src = read('src/views/settings/MemorySettings.vue')
+      return stripCssComments(src.slice(src.indexOf('<style scoped>')))
+    }
+
+    it('.memory-head 是永远在滚动区外的普通头部块：只有 flex-shrink:0，没有 sticky / top / z-index / flow-root / box-shadow / 负 margin', () => {
+      const body = ruleBody(mem(), '.memory-head')
+      expect(body).toMatch(/flex-shrink:\s*0/)
+      expect(body).not.toMatch(/sticky|\btop:|z-index|flow-root|box-shadow|margin-top:\s*-/)
+    })
+
+    it('.memory-page 撑满剩余高度（flex:1 + min-height:0 + 纵向 flex）；.memory-panel 是唯一滚动容器（flex:1 + min-height:0 + overflow-y:auto）', () => {
+      const page = ruleBody(mem(), '.memory-page')
+      expect(page).toMatch(/flex:\s*1/)
+      expect(page).toMatch(/min-height:\s*0/)
+      expect(page).toMatch(/display:\s*flex/)
+      expect(page).toMatch(/flex-direction:\s*column/)
+      expect(page).not.toMatch(/overflow/)
+      const panel = ruleBody(mem(), '.memory-panel')
+      expect(panel).toMatch(/flex:\s*1/)
+      expect(panel).toMatch(/min-height:\s*0/)
+      expect(panel).toMatch(/overflow-y:\s*auto/)
+      // 滚动条位置与其他页面一致：面板向右撑过 32px 右内边距贴到窗口右缘，文字列用 padding-right 收回 720px
+      expect(panel).toMatch(/margin:\s*0 -32px 0 -4px/)
+      expect(panel).toMatch(/padding:\s*0 calc\(32px \+ max\(0px, 100% - 720px\)\) 24px 4px/)
+      expect(ruleBody(mem(), '.memory-head')).toMatch(/max-width:\s*720px/)
+      // 与 .settings-content 同款 2px 细滚动条
+      expect(ruleBody(mem(), '.memory-panel::-webkit-scrollbar')).toMatch(/width:\s*2px/)
+    })
+
+    it('SettingsView：仅在「记忆管理」页给 .settings-content 加 is-locked（纵向 flex + overflow-y:hidden），内层页面容器撑满剩余高度，其余子节点（降级 banner）不被压缩', () => {
+      const src = read('src/views/SettingsView.vue')
+      expect(src).toMatch(/class="settings-content" :class="\{ 'is-locked': activeSettingsTab === 'memory' \}"/)
+      const css = stripCssComments(src.slice(src.indexOf('<style scoped>')))
+      const locked = ruleBody(css, '.settings-content.is-locked')
+      expect(locked).toMatch(/display:\s*flex/)
+      expect(locked).toMatch(/flex-direction:\s*column/)
+      expect(locked).toMatch(/overflow-y:\s*hidden/)
+      expect(ruleBody(css, '.settings-content.is-locked > :not(.settings-page-inner)')).toMatch(/flex-shrink:\s*0/)
+      const inner = ruleBody(css, '.settings-content.is-locked > .settings-page-inner')
+      expect(inner).toMatch(/max-width:\s*none/)
+      expect(locked).toMatch(/padding-bottom:\s*0/)
+      expect(inner).toMatch(/flex:\s*1 1 0/)
+      expect(inner).toMatch(/min-height:\s*0/)
+      expect(inner).toMatch(/flex-direction:\s*column/)
+      // 默认模式不变：其他页面仍由 .settings-content 整页滚动
+      expect(ruleBody(css, '.settings-content')).toMatch(/overflow-y:\s*auto/)
+    })
   })
 })

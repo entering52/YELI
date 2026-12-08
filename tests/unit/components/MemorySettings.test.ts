@@ -59,7 +59,7 @@ describe('记忆管理页 · 3 个子 Tab', () => {
     expect(hidden('data')).toBe(true)
   })
 
-  it('页头与子 Tab 栏一起放进固定区 .memory-head（sticky），三个子视图在它之外：长子视图滚动时头部不被顶边裁切', () => {
+  it('页头与子 Tab 栏在固定顶部区 .memory-head（非 sticky，在滚动区外），三个子视图是它的兄弟滚动面板：长子视图滚动时头部不动、不遮挡', () => {
     const page = w.get('.memory-page').element
     const head = w.get('.memory-head')
     expect(head.find('[role="tablist"]').exists()).toBe(true)
@@ -69,6 +69,9 @@ describe('记忆管理页 · 3 个子 Tab', () => {
       expect(panel(id).element.parentElement).toBe(page)
     }
     expect(page.firstElementChild).toBe(head.element) // 头部在所有子视图之前
+    // 三个面板都保活（v-show，不销毁）且都是 .memory-panel（滚动容器类），头部自己不滚动
+    for (const id of ['book', 'mood', 'data'] as const) expect(panel(id).classes()).toContain('memory-panel')
+    expect(head.classes()).not.toContain('memory-panel')
   })
 
   it('每个 Tab 都对应一个带 aria 关联的 tabpanel', () => {

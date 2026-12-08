@@ -130,7 +130,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="settings-content">
+    <div class="settings-content" :class="{ 'is-locked': activeSettingsTab === 'memory' }">
       <!-- ConfigManager 降级 banner（R2.x：静态块置顶，随内容滚动） -->
       <ConfigDegradedBanner :fixed="false" />
       <div class="settings-page-inner">
@@ -234,6 +234,15 @@ onMounted(async () => {
      从内容盒里扣掉，使 .sidebar-item 的 width:100% 到不了侧栏右边缘；若再用
      calc(100% + 槽宽) 去补，槽宽经设备像素取整后可能小于名义值，反而溢出成横向滚动条。 */
   flex: 1;
+  /* 隐藏滚动条但保留滚轮 / 键盘滚动：覆盖 yeli-tokens.css 的全局 6px 滚动条。
+     scrollbar-width:none 同时去掉轨道，不占宽，所以 .sidebar-item.active 右侧 2px 指示条仍贴齐侧栏右缘。 */
+  scrollbar-width: none;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .sidebar-title {
@@ -381,6 +390,28 @@ onMounted(async () => {
 
 .settings-page-inner {
   max-width: 720px;
+}
+
+/* 锁高模式（目前只有「记忆管理」）：.settings-content 不再滚动，改成纵向 flex 把剩余高度交给页面，
+   页面自己把页头固定在上、只让子面板滚动（整个右侧仍然只有一条滚动条）。
+   其他子节点（降级 banner）不许被压缩，按自身高度占位。 */
+.settings-content.is-locked {
+  display: flex;
+  flex-direction: column;
+  overflow-y: hidden;
+  /* 底部 24px 留白改放进子面板里，让滚动条一直走到窗口底边（与整页滚动的其他页面一致） */
+  padding-bottom: 0;
+}
+.settings-content.is-locked > :not(.settings-page-inner) {
+  flex-shrink: 0;
+}
+.settings-content.is-locked > .settings-page-inner {
+  /* 不在这里限宽：滚动容器要和其他页面一样贴到窗口右缘，720px 列宽由页面自己在内部控制 */
+  max-width: none;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Tab 切换的渐入微位移（opacity 0→1 + translateY 4px→0，150ms ease-out）。
