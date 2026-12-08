@@ -7,6 +7,7 @@ import { getErrorMessage } from '@/core/errors'
 import { isConfigDegradedError } from '@/api/rpc'
 import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 import { useSuccessFlash } from '@/composables/useSuccessFlash'
+import { useSettingsHydration } from '@/composables/useSettingsHydration'
 import {
   mediaGetConfig, mediaSetApiKey, mediaSetConfig, mediaTestImage,
   type MediaBudget, type MediaGroup, type MediaGroupPatch, type MediaGroupView,
@@ -250,20 +251,26 @@ function fillGroup(g: GroupState, v: MediaGroupView) {
   g.testAssets = []
 }
 
-async function loadMediaConfig() {
-  // 读类降级：mediaGetConfig 内部已给空配置兜底，这里再兜一次网络级异常
-  const cfg = await mediaGetConfig().catch(() => null)
-  if (!cfg) return
-  presets.value = cfg.presets ?? []
-  fillGroup(imageGroup, cfg.image)
-  fillGroup(videoGroup, cfg.video)
+// 水合期：配置读回前两组「启用」开关不播过渡动画（g.form.enabled 初值 false，已启用时不会从关滑向开）。
+// 读取由外壳（SettingsView）首次访问该 Tab 时经 loadMediaConfig 触发；读不到配置（早退）也算读完。
+const { hydrating, hydrate } = useSettingsHydration()
+
+function loadMediaConfig() {
+  return hydrate(async () => {
+    // 读类降级：mediaGetConfig 内部已给空配置兜底，这里再兜一次网络级异常
+    const cfg = await mediaGetConfig().catch(() => null)
+    if (!cfg) return
+    presets.value = cfg.presets ?? []
+    fillGroup(imageGroup, cfg.image)
+    fillGroup(videoGroup, cfg.video)
+  })
 }
 
 defineExpose({ loadMediaConfig })
 </script>
 
 <template>
-  <div class="settings-page media-gen-settings">
+  <div class="settings-page media-gen-settings" :class="{ 'settings-hydrating': hydrating }">
     <SettingsPageHeader title="媒体生成" desc="为夜璃接上文生图 / 图生图 / 多图合成与视频生成的供应商。" />
 
     <div v-for="g in groups" :key="g.key" class="edit-form-card media-card">

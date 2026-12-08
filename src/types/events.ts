@@ -228,7 +228,8 @@ export interface FloatShowPayload {
   /** 当前全局主题（仅 dark/light；旧值由主题归一化为 dark）：浮窗窗口未走 initTheme，
    *  前端据此把主题类补挂到 documentElement，颜色跟随全局 token 联动 */
   theme: string
-  /** 表情包静态路径（仅 send_sticker，如 /stickers/s17.png；其余样式缺省） */
+  /** 表情图路径：内置 = /stickers/s17.png；notice / conversation 默认必带，workspace / presence 仅显式指定时带；
+   *  style=sticker 为 send_sticker 的纯大图；用户表情为 app_data 绝对路径（经 asset 协议渲染） */
   image?: string
 }
 

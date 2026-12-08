@@ -841,6 +841,21 @@ select.setting-input {
   background: var(--text-on-accent); /* 同 .switch：暗色主题下保证开态圆点可辨 */
 }
 
+/* ── 水合期禁动画（useSettingsHydration）──
+   页面在异步读配置返回前用默认值渲染首帧，配置与默认值相反时，开关会从默认态「滑向」真实态。
+   页面根节点在读完前带 .settings-hydrating，期间两套开关（.switch 与 .toggle-track）的所有过渡关闭，
+   真实值直接落位；读完后类名摘除，用户手点仍是阻尼动画。
+   ⚠️ 过渡由「变化后的样式」决定，所以必须在这里把子元素与伪元素逐个列全（含 ::before / ::after）；
+   漏掉任何一个，那一块就会单独滑一下。 */
+.settings-hydrating .switch .slider,
+.settings-hydrating .switch .slider::before,
+.settings-hydrating .switch .slider::after,
+.settings-hydrating .toggle-track,
+.settings-hydrating .toggle-track::after,
+.settings-hydrating .toggle-knob {
+  transition: none;
+}
+
 /* ── 上传区 ── */
 .upload-dropzone {
   border: 2px dashed var(--border-default);

@@ -131,8 +131,13 @@ fn tts_payload(content: &str) -> BodyActPayload {
     body_act("speak", None, Some(text))
 }
 
+/// 关怀浮窗的猫娘表情（`CANONICAL_EMOTIONS` 合法值）：主动关怀统一温柔开心，不走 show_float 的
+/// neutral/happy 轮换默认值——轮换会让同一类关怀时而面无表情。
+pub(crate) const CARE_FLOAT_EMOTION: &str = "happy";
+
 fn float_args(content: &str, style: &str) -> String {
-    serde_json::json!({ "content": content, "style": style }).to_string()
+    serde_json::json!({ "content": content, "style": style, "emotion": CARE_FLOAT_EMOTION })
+        .to_string()
 }
 
 /// 扇出：先 `route_channels`，再逐个放行通道投递。返回**实际投递**的通道
@@ -505,5 +510,19 @@ mod tests {
         let got = deliver(&handle, &open_input(), "hi").await;
         assert_eq!(got, vec![CareChannel::Act, CareChannel::Tts]);
         assert_eq!(DEFAULT_CHANNELS, &[CareChannel::Bubble]);
+    }
+
+    /// 关怀浮窗（conversation / notice）都带规范情绪值：非法值会被 show_float 拒绝，整条关怀就丢了。
+    #[test]
+    fn float_args_carry_a_canonical_emotion() {
+        use crate::ai_chat::tools::live2d_act::CANONICAL_EMOTIONS;
+        assert!(CANONICAL_EMOTIONS.contains(&CARE_FLOAT_EMOTION));
+        for style in ["conversation", "notice"] {
+            let v: serde_json::Value =
+                serde_json::from_str(&float_args("记得喝水", style)).unwrap();
+            assert_eq!(v["style"], style);
+            assert_eq!(v["content"], "记得喝水");
+            assert_eq!(v["emotion"], CARE_FLOAT_EMOTION);
+        }
     }
 }

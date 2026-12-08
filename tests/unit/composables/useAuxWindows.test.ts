@@ -1,6 +1,12 @@
 // L5: 启动期预创建三个常规窗口——只 mock 原生窗口边界，跑真实 composable。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const floatApi = vi.hoisted(() => ({ prewarmFloatOverlay: vi.fn() }))
+vi.mock('@/api/window', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/window')>()),
+  prewarmFloatOverlay: floatApi.prewarmFloatOverlay,
+}))
+
 const native = vi.hoisted(() => ({
   getByLabel: vi.fn(),
   spawned: [] as Array<{ label: string; options: Record<string, unknown> }>,
@@ -38,6 +44,7 @@ describe('auxiliary window prewarm', () => {
     native.spawned.length = 0
     native.failLabels.clear()
     native.getByLabel.mockReset().mockResolvedValue(null)
+    floatApi.prewarmFloatOverlay.mockReset().mockResolvedValue(true)
     _resetWindowCacheForTests()
     vi.spyOn(console, 'info').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -77,5 +84,28 @@ describe('auxiliary window prewarm', () => {
     native.getByLabel.mockResolvedValue({})
     await prewarmAuxWindows()
     expect(native.spawned).toHaveLength(0)
+  })
+
+  it('prewarms the float overlay last, after all three regular windows are done', async () => {
+    const order: string[] = []
+    floatApi.prewarmFloatOverlay.mockImplementation(async () => { order.push('float'); return true })
+    native.getByLabel.mockImplementation(async (label: string) => { order.push(`probe:${label}`); return null })
+    await prewarmAuxWindows()
+    expect(floatApi.prewarmFloatOverlay).toHaveBeenCalledTimes(1)
+    expect(native.spawned).toHaveLength(3)
+    expect(order.at(-1)).toBe('float')
+  })
+
+  it('a float overlay prewarm failure only warns and never throws', async () => {
+    floatApi.prewarmFloatOverlay.mockRejectedValue(new Error('acl denied'))
+    await expect(prewarmAuxWindows()).resolves.toBeUndefined()
+    expect(console.warn).toHaveBeenCalledWith(`[window:${WINDOW_LABELS.floatOverlay}] prewarm failed:`, expect.any(Error))
+    expect(native.spawned).toHaveLength(3)
+  })
+
+  it('still prewarms the float overlay when a regular window failed', async () => {
+    native.failLabels.add(WINDOW_LABELS.settings)
+    await prewarmAuxWindows()
+    expect(floatApi.prewarmFloatOverlay).toHaveBeenCalledTimes(1)
   })
 })

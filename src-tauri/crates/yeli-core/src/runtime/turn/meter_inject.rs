@@ -6,7 +6,7 @@ use crate::ai_chat::types::{AgentMode, ChatMessage, TurnKind};
 use crate::runtime::session::Session;
 
 /// `[meter]` 是否对该回合注入。只给**模型真有 `context_fold` 可调**的回合——看得见却折叠不了只是白占 token：
-/// - `Normal` 用户回合仅 `AgentMode::Full`（工作模式全量内置工具）；日常 Minimal 6 件套不含 context_fold；
+/// - `Normal` 用户回合仅 `AgentMode::Full`（工作模式全量内置工具）；日常 Minimal 7 件套不含 context_fold；
 /// - `GoalStep`（长任务、会快速填满窗口）按 Full 工具集；
 /// - `HiddenReport` / `GoalCompletionReport`（只读汇报，保持极简）与 `Perception`（空工具单轮采样）一律不注入。
 pub(super) fn meter_applies(kind: &TurnKind, mode: &AgentMode) -> bool {

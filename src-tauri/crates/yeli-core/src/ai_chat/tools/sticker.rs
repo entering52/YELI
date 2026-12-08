@@ -25,12 +25,14 @@ use crate::ai_chat::types::{DangerLevel, ToolDefinition};
 /// TOOL_CATALOG 登记项（定义放本文件而非 mod.rs：mod.rs 受文件行数棘轮约束只许变小）。
 /// danger=Safe：只在用户自己的屏幕/聊天里展示一张预置图片，无副作用；float 通道的
 /// 全屏/会议否决与防洪限流由 show_float 的同一条裁决链承担。
+/// minimal=true（2026-12-08）：表情是陪伴对话的表达手段，日常档（含 IM 远程回合）必须可用；
+/// 它不是命令行工具，`remote_minimal_tool_definitions` 只剔除 bash/shell，不会误伤。
 pub const META: ToolMeta = ToolMeta {
     name: "send_sticker",
     danger: DangerLevel::Safe,
     concurrent: false,
     report_safe: false,
-    minimal: false,
+    minimal: true,
     builtin: true,
     timeout_secs: TOOL_TIMEOUT_FAST_SECS,
     retry_on_timeout: false,
@@ -41,12 +43,12 @@ pub const META: ToolMeta = ToolMeta {
 pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "send_sticker".into(),
-        description: "发送一张表情包来表达情绪（内置 66 张猫娘表情 + 用户目录自定义表情）。先不确定有哪些时传 list:true 获取紧凑目录（id:标签）；之后用 id 精确指定，或用 emotion（neutral/happy/sad/angry/surprised/shy/thinking/sleepy）/query（如「晚安」「加油」）让系统匹配。channel: float 屏幕浮窗（默认，受全屏/会议否决与频率限制，可能返回 blocked）/ chat 直接插入聊天气泡（无需在正文贴图）/ im 通过 QQ 发给主人（免确认）。channel=chat 时表情已在聊天气泡里，不要在正文重复贴图；返回 blocked 就作罢，不要重试。克制使用：情绪到位时偶尔一张，不要每句都发。".into(),
+        description: "发送一张表情包来表达情绪（内置 66 张猫娘表情 + 用户目录自定义表情）。先不确定有哪些时传 list:true 获取紧凑目录（id:标签）；之后用 id 精确指定，或用 emotion（neutral/happy/sad/angry/surprised/shy/thinking/sleepy）/query（如「晚安」「加油」）让系统匹配。channel 可以省略：系统会按当前场景自动选通道——在 QQ 等 IM 会话里发给主人（im，免确认）；聊天室窗口开着时直接插入聊天气泡（chat，无需在正文贴图）；其余（桌面、后台）走屏幕浮窗（float，受全屏/会议否决与频率限制，可能返回 blocked）。只有需要跨端指定时才显式填写 float/chat/im。表情已进聊天气泡时不要在正文重复贴图；返回 blocked 就作罢，不要重试。克制使用：情绪到位时偶尔一张，不要每句都发。".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "id":{"type":"string","description":"表情 id，如 s17（list 可得）"},
             "emotion":{"type":"string","enum":CANONICAL_EMOTIONS,"description":"按情绪挑选"},
             "query":{"type":"string","description":"关键词（标签/用途，如 晚安、加油、害羞）"},
-            "channel":{"type":"string","enum":["float","chat","im"],"description":"默认 float；chat 插入聊天气泡；im 经 QQ 发给主人"},
+            "channel":{"type":"string","enum":["float","chat","im"],"description":"通常省略（自动：IM 会话→im，聊天室可见→chat，否则 float）；跨端指定时才填：float 屏幕浮窗 / chat 聊天气泡 / im 经 QQ 发给主人"},
             "list":{"type":"boolean","description":"true 时只返回目录（可配合 emotion 过滤），不发送"}
         }}),
         output_schema: None,
@@ -90,6 +92,12 @@ pub fn catalog() -> &'static [Sticker] {
 
 /// 同分候选轮换计数（同一情绪反复发不会永远是同一张）
 static PICK: AtomicUsize = AtomicUsize::new(0);
+
+/// 取下一个轮换序号（show_float 自动配图与 send_sticker 共用同一份计数，
+/// 两条路径交替出现时也不会连续撞同一张）
+pub(crate) fn next_pick() -> usize {
+    PICK.fetch_add(1, Ordering::Relaxed)
+}
 
 /// 紧凑目录：`id:标签` 以空格分隔；可按情绪过滤。供 LLM 自选。
 pub fn list_compact(emotion: Option<&str>) -> String {
@@ -328,7 +336,26 @@ pub fn resolve_in<'a>(
     Ok(ties[pick % ties.len()])
 }
 
-/// send_sticker 入口：`{id?, emotion?, query?, channel?: float|chat|im, list?: bool}`
+/// 缺省通道（`channel` 未传时）：IM 会话（`im-owner` 及任何 `im-*`）→ im；
+/// 聊天室窗口可见且未最小化 → chat；其余（主控台快捷输入、桌宠、后台自发）→ float。
+fn default_channel(session_id: &str, chat_room_visible: bool) -> &'static str {
+    if session_id.starts_with("im-") {
+        "im"
+    } else if chat_room_visible {
+        "chat"
+    } else {
+        "float"
+    }
+}
+
+fn chat_room_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    use tauri::Manager;
+    app.get_webview_window("chat-room")
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+}
+
+/// send_sticker 入口：`{id?, emotion?, query?, channel?: float|chat|im, list?: bool}`；
+/// `channel` 缺省时按 [`default_channel`] 自动推导，显式传入则严格照办。
 pub(crate) async fn execute_send_sticker_tool<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     args: &str,
@@ -355,7 +382,8 @@ pub(crate) async fn execute_send_sticker_tool<R: tauri::Runtime>(
         ));
     }
 
-    let channel = s("channel").unwrap_or("float");
+    let channel =
+        s("channel").unwrap_or_else(|| default_channel(session_id, chat_room_visible(app)));
     if !matches!(channel, "float" | "chat" | "im") {
         return Err("channel 仅支持 float/chat/im".into());
     }
@@ -457,321 +485,5 @@ async fn execute_im_sticker<R: tauri::Runtime>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
-    use std::path::PathBuf;
-    use tauri::Manager;
-
-    fn stickers_dir() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/stickers")
-    }
-
-    #[test]
-    fn manifest_loads_and_every_file_exists() {
-        let cat = catalog();
-        assert_eq!(cat.len(), 66, "清单应含 66 张表情");
-        let mut ids = HashSet::new();
-        for s in cat {
-            assert!(ids.insert(&s.id), "id 重复: {}", s.id);
-            assert!(
-                CANONICAL_EMOTIONS.contains(&s.emotion.as_str()),
-                "{} 的 emotion 非规范值: {}",
-                s.id,
-                s.emotion
-            );
-            assert!(
-                !s.label.is_empty() && !s.tags.is_empty(),
-                "{} 缺 label/tags",
-                s.id
-            );
-            assert!(
-                s.file.is_ascii() && !s.file.contains(['/', '\\']),
-                "{} 文件名须 ASCII 且无路径分隔符",
-                s.id
-            );
-            assert!(
-                stickers_dir().join(&s.file).is_file(),
-                "{} 的文件缺失: {}",
-                s.id,
-                s.file
-            );
-        }
-        // 8 个情绪都至少有一张，否则 emotion 检索会落空
-        for e in CANONICAL_EMOTIONS {
-            assert!(cat.iter().any(|s| s.emotion == e), "情绪 {e} 无表情");
-        }
-    }
-
-    #[test]
-    fn resolve_by_id_accepts_bare_number_and_case() {
-        assert_eq!(
-            resolve(Some("s17"), None, None, 0).unwrap().label,
-            "让我想想"
-        );
-        assert_eq!(resolve(Some("17"), None, None, 0).unwrap().id, "s17");
-        assert_eq!(resolve(Some(" S17 "), None, None, 0).unwrap().id, "s17");
-    }
-
-    #[test]
-    fn unknown_id_is_clear_error_not_fallback() {
-        let e = resolve(Some("s999"), Some("happy"), None, 0).unwrap_err();
-        assert!(
-            e.contains("未知表情 id") && e.contains("s999") && e.contains("list"),
-            "{e}"
-        );
-    }
-
-    #[test]
-    fn resolve_by_emotion_returns_that_emotion_and_rotates() {
-        let a = resolve(None, Some("sad"), None, 0).unwrap();
-        assert_eq!(a.emotion, "sad");
-        let sads: HashSet<_> = (0..10)
-            .map(|p| resolve(None, Some("sad"), None, p).unwrap().id.clone())
-            .collect();
-        assert!(sads.len() > 1, "同情绪应能轮换");
-    }
-
-    #[test]
-    fn resolve_by_query_prefers_label_then_tag() {
-        assert_eq!(resolve(None, None, Some("晚安"), 0).unwrap().label, "晚安");
-        // 标签命中
-        assert_eq!(resolve(None, None, Some("奶茶"), 0).unwrap().id, "s62");
-        // 重复标签（两张晚安）pick 轮换覆盖两张
-        let ids: HashSet<_> = (0..2)
-            .map(|p| resolve(None, None, Some("晚安"), p).unwrap().id.clone())
-            .collect();
-        assert_eq!(ids.len(), 2);
-        // query 强于 emotion
-        assert_eq!(
-            resolve(None, Some("happy"), Some("晚安"), 0).unwrap().label,
-            "晚安"
-        );
-    }
-
-    #[test]
-    fn bad_inputs_are_errors() {
-        assert!(resolve(None, None, None, 0).is_err());
-        assert!(resolve(None, Some("furious"), None, 0)
-            .unwrap_err()
-            .contains("emotion"));
-        assert!(resolve(None, None, Some("zzzz不存在"), 0)
-            .unwrap_err()
-            .contains("没有匹配"));
-    }
-
-    #[test]
-    fn list_is_compact_and_filterable() {
-        let all = list_compact(None);
-        assert!(all.contains("s17:让我想想"));
-        assert_eq!(all.split(' ').count(), 66);
-        let sleepy = list_compact(Some("sleepy"));
-        assert!(sleepy.contains("s45:晚安") && !sleepy.contains("s17:"));
-    }
-
-    fn mock_app() -> (
-        tauri::App<tauri::test::MockRuntime>,
-        tauri::AppHandle<tauri::test::MockRuntime>,
-        crate::config::TestStoreGuard,
-    ) {
-        let _store_lock = crate::config::test_store_lock();
-        let app = tauri::test::mock_builder()
-            .plugin(tauri_plugin_store::Builder::new().build())
-            .build(crate::test_support::isolated_mock_context())
-            .expect("mock app build failed");
-        let handle = app.handle().clone();
-        // 与 chat_history 测试同理：Connection::open 不建父目录，缺 data/ 时表情落库静默失败
-        let data_dir = tauri::Manager::path(&handle)
-            .app_data_dir()
-            .expect("app_data_dir");
-        std::fs::create_dir_all(data_dir.join("data")).expect("create data dir");
-        handle.manage(
-            crate::config::ConfigManager::from_app(&handle)
-                .expect("ConfigManager::from_app under mock runtime"),
-        );
-        use tauri_plugin_store::StoreExt;
-        let store = handle.store("yeli_rust.json").expect("open store");
-        store.clear();
-        store.save().expect("save cleared store");
-        handle.manage(crate::im::manager::ImManager::new(handle.clone()));
-        (app, handle, _store_lock)
-    }
-
-    #[tokio::test]
-    async fn tool_entry_list_chat_im_and_arg_errors() {
-        let (_app, handle, _lock) = mock_app();
-        let l = execute_send_sticker_tool(&handle, r#"{"list":true}"#, "sess1", None)
-            .await
-            .unwrap();
-        assert!(l.contains("s17:让我想想"));
-        // chat：结构化注入（事件 + 落库），不再返回让模型照抄的 markdown
-        let c =
-            execute_send_sticker_tool(&handle, r#"{"id":"s17","channel":"chat"}"#, "sess1", None)
-                .await
-                .unwrap();
-        assert!(c.contains("s17") && !c.contains("!["), "{c}");
-        // im：未绑定 owner 时明确拒绝
-        let im =
-            execute_send_sticker_tool(&handle, r#"{"id":"s17","channel":"im"}"#, "sess1", None)
-                .await
-                .unwrap_err();
-        assert!(im.contains("owner"), "{im}");
-        assert!(execute_send_sticker_tool(
-            &handle,
-            r#"{"id":"nope","channel":"chat"}"#,
-            "sess1",
-            None
-        )
-        .await
-        .unwrap_err()
-        .contains("未知表情"));
-        assert!(execute_send_sticker_tool(
-            &handle,
-            r#"{"channel":"tv","id":"s17"}"#,
-            "sess1",
-            None
-        )
-        .await
-        .is_err());
-    }
-
-    #[tokio::test]
-    async fn chat_channel_emits_event_scoped_to_session() {
-        use tauri::{Listener, Manager};
-        let (app, handle, _lock) = mock_app();
-        let (tx, rx) = std::sync::mpsc::channel::<serde_json::Value>();
-        let _l = app.listen(crate::events::EVENT_STICKER_CHAT, move |ev| {
-            let p: serde_json::Value = serde_json::from_str(ev.payload()).expect("payload JSON");
-            let _ = tx.send(p);
-        });
-        execute_send_sticker_tool(
-            &handle,
-            r#"{"id":"s17","channel":"chat"}"#,
-            "sess-A",
-            Some(("turn-A", "call-17")),
-        )
-        .await
-        .unwrap();
-        let p = rx
-            .recv_timeout(std::time::Duration::from_secs(2))
-            .expect("应收到 sticker://chat");
-        assert_eq!(p["sessionId"].as_str(), Some("sess-A"));
-        assert_eq!(p["label"].as_str(), Some("让我想想"));
-        assert_eq!(p["url"].as_str(), Some("/stickers/s17.png"));
-        assert_eq!(p["userAdded"].as_bool(), Some(false));
-        assert_eq!(
-            p["placement"],
-            serde_json::json!({ "turnId": "turn-A", "afterToolId": "call-17" })
-        );
-        let db_path = handle
-            .path()
-            .app_data_dir()
-            .unwrap()
-            .join("data")
-            .join("yeli.db");
-        let conn = rusqlite::Connection::open(db_path).unwrap();
-        let (parts, turn_id, meta): (String, String, String) = conn
-            .query_row(
-                "SELECT parts, turn_id, meta FROM chat_history WHERE session_id = 'sess-A'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .unwrap();
-        let parts: serde_json::Value = serde_json::from_str(&parts).unwrap();
-        assert_eq!(parts[0]["sticker"]["placement"], p["placement"]);
-        assert_eq!(turn_id, "turn-A");
-        let meta: serde_json::Value = serde_json::from_str(&meta).unwrap();
-        assert_eq!(meta["placement"], p["placement"]);
-    }
-
-    #[tokio::test]
-    async fn im_channel_sends_base64_media_via_qq() {
-        let (_app, handle, _lock) = mock_app();
-        handle
-            .state::<crate::config::ConfigManager<tauri::test::MockRuntime>>()
-            .set("im.qq.ownerOpenId", "owner_1".to_string())
-            .unwrap();
-        let stub = std::sync::Arc::new(crate::im::test_doubles::StubAdapter::new("qq", "QQ"));
-        handle
-            .state::<crate::im::manager::ImManager<tauri::test::MockRuntime>>()
-            .registry()
-            .register_adapter(stub.clone());
-        let ok =
-            execute_send_sticker_tool(&handle, r#"{"id":"s17","channel":"im"}"#, "sess1", None)
-                .await
-                .expect("发送应成功");
-        assert!(ok.contains("QQ"), "{ok}");
-        let sent = stub.sent.lock().clone();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].channel, "qq");
-        assert_eq!(sent[0].external_user_id, "owner_1");
-        assert!(sent[0].text.is_none(), "表情消息不应带文本");
-        let media = sent[0].media.as_ref().expect("应带媒体载荷");
-        assert_eq!(media.file_name, "s17.png");
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
-        let bytes = STANDARD.decode(&media.data_base64).expect("合法 base64");
-        assert!(!bytes.is_empty());
-    }
-
-    #[tokio::test]
-    async fn im_channel_without_ready_qq_reports_failure() {
-        let (_app, handle, _lock) = mock_app();
-        handle
-            .state::<crate::config::ConfigManager<tauri::test::MockRuntime>>()
-            .set("im.qq.ownerOpenId", "owner_1".to_string())
-            .unwrap();
-        let err =
-            execute_send_sticker_tool(&handle, r#"{"id":"s17","channel":"im"}"#, "sess1", None)
-                .await
-                .unwrap_err();
-        assert!(err.contains("未启动"), "{err}");
-    }
-
-    #[test]
-    fn builtin_bytes_embedded() {
-        let (name, bytes) = BUILTIN_STICKER_BYTES
-            .iter()
-            .find(|(f, _)| *f == "s17.png")
-            .expect("s17.png 应在嵌入表");
-        assert_eq!(*name, "s17.png");
-        assert!(bytes.len() > 100, "嵌入字节应非空");
-    }
-
-    #[test]
-    fn user_catalog_scans_dir_and_overrides_builtin() {
-        let dir = tempfile::tempdir().unwrap();
-        // 无元数据的新表情：自动入录，缺省 label=文件名、emotion=neutral
-        std::fs::write(dir.path().join("custom.png"), b"png").unwrap();
-        // 与内置同 id：用户覆盖内置
-        std::fs::write(dir.path().join("s17.png"), b"png").unwrap();
-        // 带元数据的表情 + 非图片文件（应忽略）
-        std::fs::write(dir.path().join("cheer.gif"), b"gif").unwrap();
-        std::fs::write(dir.path().join("notes.txt"), b"x").unwrap();
-        std::fs::write(
-            dir.path().join("stickers.json"),
-            r#"[{"id":"whatever","file":"cheer.gif","label":"加油鸭","tags":["加油"],"emotion":"happy"}]"#,
-        )
-        .unwrap();
-
-        let user = load_user_catalog(dir.path());
-        assert_eq!(user.len(), 3, "txt 文件不应入录: {user:?}");
-        let custom = user.iter().find(|s| s.id == "custom").unwrap();
-        assert!(custom.user_added && custom.emotion == "neutral" && custom.label == "custom");
-        let cheer = user.iter().find(|s| s.id == "cheer").unwrap();
-        assert_eq!(cheer.label, "加油鸭");
-        assert_eq!(cheer.emotion, "happy");
-        assert!(cheer.user_added);
-
-        let mut cat = catalog().to_vec();
-        merge_user(&mut cat, user);
-        assert_eq!(cat.len(), 66 + 2, "custom/cheer 新增、s17 覆盖不增数");
-        let s17 = resolve_in(&cat, Some("s17"), None, None, 0).unwrap();
-        assert!(s17.user_added, "同 id 用户表情应覆盖内置");
-        assert!(resolve_in(&cat, Some("custom"), None, None, 0).is_ok());
-        // 用户表情的 query 检索（元数据标签命中）
-        assert_eq!(
-            resolve_in(&cat, None, None, Some("加油鸭"), 0).unwrap().id,
-            "cheer"
-        );
-    }
-}
+#[path = "sticker_tests.rs"]
+mod tests;

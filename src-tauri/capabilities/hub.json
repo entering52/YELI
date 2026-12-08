@@ -45,6 +45,7 @@
     "allow-anima-stats",
     "allow-anima-relation-interact",
     "allow-window-restore-position",
+    "allow-prewarm-float-window",
     "allow-toggle-mouse-tracking",
     "allow-claim-turn",
     "allow-turn-poll",

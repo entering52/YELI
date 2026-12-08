@@ -12,10 +12,12 @@
 //   - position 仅是偏好：Rust 依据鼠标位置/屏幕边缘计算最终坐标（避开鼠标 ±80px）
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use tauri::Manager;
 
+use super::live2d_act::CANONICAL_EMOTIONS;
+use super::sticker::{self, Sticker};
 use crate::ai_chat::types::{DangerLevel, ToolDefinition};
 use crate::events::EVENT_FLOAT_SHOW;
 use crate::session_loop::perception::blockers;
@@ -37,8 +39,8 @@ pub(super) const META: super::ToolMeta = super::ToolMeta {
 
 /// 模型看见的 schema（builtin_tool_definitions 引用）
 pub fn tool_definition() -> ToolDefinition {
-    ToolDefinition { name: "show_float".into(), description: "在屏幕安全位置显示一个不抢焦点的临时浮窗，用于需要用户注意、确认或展示任务状态时。不可滥用：仅在用户确实需要立即注意时调用（如长任务进度、待确认事项、任务完成），用户正在专注时不因不重要的信息打断；全屏应用运行中会被拒绝、频繁调用会被抑制，返回 blocked 时不要重试或换方式再弹。style: notice 微型提醒 / conversation 对话气泡 / workspace 任务面板 / presence 极简存在；position 是偏好而非强制，系统按鼠标位置自动避让；返回 shown 或 blocked 及原因".into(),
-        input_schema: serde_json::json!({"type":"object","properties":{"content":{"type":"string","description":"显示内容（简洁，notice 建议 50 字内）"},"style":{"type":"string","enum":["notice","conversation","workspace","presence"]},"position":{"type":"string","enum":["top_right","bottom_right","near_cursor","left","right","center","auto"]},"duration":{"type":"number","description":"显示秒数（默认按样式：notice 6 / conversation 25 / workspace 40 / presence 5）"}},"required":["content"]}),
+    ToolDefinition { name: "show_float".into(), description: "在屏幕安全位置显示一个不抢焦点的临时浮窗，用于需要用户注意、确认或展示任务状态时。不可滥用：仅在用户确实需要立即注意时调用（如长任务进度、待确认事项、任务完成），用户正在专注时不因不重要的信息打断；全屏应用运行中会被拒绝、频繁调用会被抑制，返回 blocked 时不要重试或换方式再弹。style: notice 微型提醒 / conversation 对话气泡 / workspace 任务面板 / presence 极简存在；notice 与 conversation 默认自带一张猫娘表情（左图右文），可用 emotion / sticker 指定表情，不传则温和日常向轮换；position 是偏好而非强制，系统按鼠标位置自动避让；返回 shown 或 blocked 及原因".into(),
+        input_schema: serde_json::json!({"type":"object","properties":{"content":{"type":"string","description":"显示内容（简洁，notice 建议 50 字内）"},"style":{"type":"string","enum":["notice","conversation","workspace","presence"]},"position":{"type":"string","enum":["top_right","bottom_right","near_cursor","left","right","center","auto"]},"duration":{"type":"number","description":"显示秒数（默认按样式：notice 6 / conversation 25 / workspace 40 / presence 5）"},"emotion":{"type":"string","enum":CANONICAL_EMOTIONS,"description":"按情绪选配图表情（可选；notice/conversation 不传时自动配一张温和日常表情）"},"sticker":{"type":"string","description":"指定表情 id 或关键词（可选，如 s17、晚安；找不到则回退到 emotion/默认表情）"}},"required":["content"]}),
         output_schema: None, danger_level: DangerLevel::Safe }
 }
 
@@ -65,22 +67,30 @@ pub struct FloatShowPayload {
     /// （capability 无 rpc 权限），主题类由前端依据本字段补挂到 documentElement，
     /// 使黏土卡片颜色经全局 token（--clr-*/--yeli-*）跟随主题联动
     pub theme: String,
-    /// 表情包图片的前端静态路径（仅 send_sticker 工具设置，如 `/stickers/s17.png`；
-    /// 其余样式恒为 None 且不序列化，保持旧载荷线格式不变）。路径由 sticker 清单解析得出，
-    /// LLM 无权直接传入（show_float 的参数解析不读此字段）。
+    /// 表情图片的前端路径：内置 = `/stickers/s17.png`（webview 同源），用户表情 = app_data 绝对路径。
+    /// 来源只有两处，均经 sticker 清单解析得出（LLM 无权直接传入路径，show_float 参数解析不读 `image`）：
+    ///   ① send_sticker 传入（style=sticker 纯大图）；
+    ///   ② show_float 按 `emotion` / `sticker` 参数解析，或 notice / conversation 的默认配图。
+    /// workspace / presence 未显式指定时恒为 None；None 不序列化，保持旧载荷线格式不变。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 }
 
+/// notice / conversation 未指定表情时的默认配图情绪（温和、日常向，按序号轮换）
+const DEFAULT_FLOAT_EMOTIONS: [&str; 2] = ["neutral", "happy"];
+
 /// 各样式默认窗口尺寸（逻辑 px）与显示时长（秒）。
 /// 2026-08-24 Claymorphism 改版加大尺寸：前端卡片四周留 20px 阴影呼吸区，
 /// 外阴影（≈28px 外扩）不再被透明窗口边缘裁出硬边。
-fn style_geometry(style: &str) -> ((f64, f64), u64) {
+/// `with_image`：带表情的 notice 放宽到 420×124（左图 56 + 右文，阴影呼吸区不裁切）；
+/// 其它样式的尺寸已能容纳左图右文，不随配图变化。
+fn style_geometry(style: &str, with_image: bool) -> ((f64, f64), u64) {
     match style {
         "conversation" => ((500.0, 300.0), 25),
         "workspace" => ((620.0, 420.0), 40),
         "presence" => ((72.0, 72.0), 5),
         "sticker" => ((240.0, 240.0), 6), // 仅 send_sticker 内部使用
+        _ if with_image => ((420.0, 124.0), 6), // notice + 表情
         _ => ((380.0, 112.0), 6),         // notice
     }
 }
@@ -103,13 +113,19 @@ const PENDING_FRESH_MS: u64 = 120_000;
 /// （拉取路径会重新武装，避免 webview 加载耗时吃掉显示时长）。
 static HIDE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
+/// 兜底隐藏宽限（秒）：前端从「真正显示」起算 duration 再淡出，兜底在 duration + 宽限 后才隐藏，不切断淡出。
+const FALLBACK_HIDE_GRACE_SECS: u64 = 2;
+
 /// 兜底自动隐藏：duration 秒后仍无人接管（Vue 侧到点隐藏 + 拉取时重排）
 /// 才隐藏窗口，防止 webview 加载失败时透明窗口永久滞留。
 fn arm_fallback_hide<R: tauri::Runtime>(app: &tauri::AppHandle<R>, duration_secs: u64) {
     let epoch = HIDE_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(duration_secs.max(1))).await;
+        tokio::time::sleep(std::time::Duration::from_secs(
+            duration_secs.max(1) + FALLBACK_HIDE_GRACE_SECS,
+        ))
+        .await;
         if HIDE_EPOCH.load(Ordering::SeqCst) == epoch {
             if let Some(w) = app.get_webview_window(FLOAT_WINDOW_LABEL) {
                 let _ = w.hide();
@@ -118,13 +134,41 @@ fn arm_fallback_hide<R: tauri::Runtime>(app: &tauri::AppHandle<R>, duration_secs
     });
 }
 
+/// 浮窗前端已完成挂载握手（已订阅 `float://show` 后调过 `get_pending_float`）。
+/// true = 窗口常驻且监听已就绪：后续弹窗直接发事件，由前端提交新卡片后自己 `show()`（不再先露出旧内容）；
+/// false = 窗口刚创建/预热中，webview 尚未就绪，走 PENDING_FLOAT + get_pending_float 兜底。
+/// 窗口每次重建都会把它置回 false（见 `ensure_float_window`）。
+static FLOAT_READY: AtomicBool = AtomicBool::new(false);
+
+/// 上次设置的浮窗逻辑尺寸。目标尺寸不变时不再 `set_size`：每次 resize 都会触发 WebView2 重排。
+static LAST_FLOAT_SIZE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+/// 建窗互斥：预热与首次弹窗可能同时创建同 label 窗口，后到者会因 label 已存在报错。
+static FLOAT_CREATE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Rust 侧 show() 的唯一入口。测试构建下计数：mock 窗口的 is_visible 恒为 true，只能靠计数钉「就绪路径不由 Rust 显示」。
+#[cfg(test)]
+static RUST_SHOWS: AtomicU64 = AtomicU64::new(0);
+fn rust_show<R: tauri::Runtime>(w: &tauri::WebviewWindow<R>) {
+    #[cfg(test)]
+    RUST_SHOWS.fetch_add(1, Ordering::SeqCst);
+    let _ = w.show();
+}
+
+/// 目标尺寸与上次不同（或从未记录）才需要 `set_size`。纯函数，便于测试。
+fn needs_resize(last: Option<(f64, f64)>, target: (f64, f64)) -> bool {
+    last != Some(target)
+}
+
 /// 浮窗挂载后拉取暂存载荷（前端 `get_pending_float` 命令）。
+/// 前端只在「已订阅 float://show」之后调用它，所以调用本身即握手：置 FLOAT_READY。
 /// 取走载荷并重新武装兜底隐藏 + 重新显示窗口（webview 加载慢于兜底计时的
 /// 场景：窗口已被兜底隐藏，此处拉起并从实际显示时刻重排时长）。
 #[tauri::command]
 pub async fn get_pending_float<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Option<FloatShowPayload> {
+    FLOAT_READY.store(true, Ordering::SeqCst);
     let pending = PENDING_FLOAT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -135,7 +179,7 @@ pub async fn get_pending_float<R: tauri::Runtime>(
     if let Some((p, _)) = &pending {
         arm_fallback_hide(&app, p.duration_secs);
         if let Some(w) = app.get_webview_window(FLOAT_WINDOW_LABEL) {
-            let _ = w.show();
+            rust_show(&w);
         }
     }
     pending.map(|(p, _)| p)
@@ -149,6 +193,8 @@ pub(crate) fn reset_rate_limit_for_test() {
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     *PENDING_FLOAT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    FLOAT_READY.store(false, Ordering::SeqCst);
+    *LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// 频率检查：通过则记录本次时间并返回 Ok，否则返回 Err(原因)
@@ -344,14 +390,17 @@ fn resolve_position(
     clamp((geo.w - win_w) / 2.0, (geo.h - win_h) / 2.0)
 }
 
-/// 确保 float-overlay 窗口存在（首次惰性创建，常驻复用；不抢焦 + 点击穿透）
+/// 确保 float-overlay 窗口存在（首次惰性创建，常驻复用；不抢焦 + 点击穿透）。
+/// 返回 `(窗口, 是否本次新建)`。新建时：尺寸已由 `inner_size` 定下（记入 LAST_FLOAT_SIZE），
+/// 握手标记置回 false（新 webview 尚未挂载）。建窗全程持 FLOAT_CREATE_LOCK。
 fn ensure_float_window<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     w: f64,
     h: f64,
-) -> Result<tauri::WebviewWindow<R>, String> {
+) -> Result<(tauri::WebviewWindow<R>, bool), String> {
+    let _guard = FLOAT_CREATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(win) = app.get_webview_window(FLOAT_WINDOW_LABEL) {
-        return Ok(win);
+        return Ok((win, false));
     }
     let win = tauri::WebviewWindowBuilder::new(
         app,
@@ -376,7 +425,25 @@ fn ensure_float_window<R: tauri::Runtime>(
     .map_err(|e| format!("创建浮窗失败: {}", e))?;
     // 永不拦截鼠标（不挡用户当前交互）
     let _ = win.set_ignore_cursor_events(true);
-    Ok(win)
+    *LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = Some((w, h));
+    FLOAT_READY.store(false, Ordering::SeqCst);
+    Ok((win, true))
+}
+
+/// 空闲预热：后台把 float-overlay 的 WebView2 与 Vue 挂载提前跑完，首次弹窗不再承担冷启动卡顿。
+/// 只在窗口尚不存在时以 `visible(false)` 创建（返回 true），已存在则什么都不做（返回 false）。
+/// 绝不 `show()`、不写 PENDING_FLOAT、不走安全门、不占 `rate_limit_check` 额度（它不显示任何东西）。
+/// 前端入口：`prewarmAuxWindows()` 末尾（hub 窗口，ACL 见 capabilities/hub.json）。
+#[tauri::command]
+pub async fn prewarm_float_window<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<bool, String> {
+    if app.get_webview_window(FLOAT_WINDOW_LABEL).is_some() {
+        return Ok(false);
+    }
+    let (w, h) = style_geometry("notice", true).0;
+    let (_win, created) = ensure_float_window(&app, w, h)?;
+    Ok(created)
 }
 
 /// show_float 的**尽力而为**入口（第一百八十七批，闭 #22 里那两处静默丢弃）。
@@ -403,8 +470,44 @@ pub(crate) async fn show_float_tool_best_effort<R: tauri::Runtime>(
     }
 }
 
+/// 浮窗配图裁决（纯函数：目录与轮换序号由调用方注入）。notice / conversation 默认必配一张：
+/// 显式 `sticker`（先 id 后关键词）> 显式 `emotion` > 默认情绪（neutral / happy 轮换），找不到就回退下一级（浮窗
+/// 文字是主体，不存在的表情 id 不该让不会重试的提醒整条丢掉）。workspace / presence 仅显式指定且解析得到时才配图，
+/// 否则 None。目录里没有匹配时也返回 None（纯文字卡片），绝不因配图失败而拒绝弹窗。
+fn pick_float_sticker<'a>(
+    cat: &'a [Sticker],
+    style: &str,
+    emotion: Option<&str>,
+    sticker_arg: Option<&str>,
+    rot: usize,
+) -> Option<&'a Sticker> {
+    let emotion = emotion
+        .map(|e| e.trim().to_lowercase())
+        .filter(|e| CANONICAL_EMOTIONS.contains(&e.as_str()));
+    let gentle_default = matches!(style, "notice" | "conversation");
+    if emotion.is_none() && sticker_arg.is_none() && !gentle_default {
+        return None;
+    }
+    if let Some(s) = sticker_arg {
+        let hit = sticker::resolve_in(cat, Some(s), None, None, rot)
+            .or_else(|_| sticker::resolve_in(cat, None, emotion.as_deref(), Some(s), rot));
+        if let Ok(st) = hit {
+            return Some(st);
+        }
+    }
+    if let Some(e) = emotion.as_deref() {
+        return sticker::resolve_in(cat, None, Some(e), None, rot).ok();
+    }
+    if !gentle_default {
+        return None;
+    }
+    let default = DEFAULT_FLOAT_EMOTIONS[rot % DEFAULT_FLOAT_EMOTIONS.len()];
+    let tie = rot / DEFAULT_FLOAT_EMOTIONS.len();
+    sticker::resolve_in(cat, None, Some(default), None, tie).ok()
+}
+
 /// show_float 工具入口：
-/// `{content, style?, position?, duration?}` → shown / blocked + 简短原因与环境摘要
+/// `{content, style?, position?, duration?, emotion?, sticker?}` → shown / blocked + 简短原因与环境摘要
 pub(crate) async fn execute_show_float_tool<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     args: &str,
@@ -414,7 +517,8 @@ pub(crate) async fn execute_show_float_tool<R: tauri::Runtime>(
 
 /// 与 show_float 共用同一条裁决链（门 + 防洪限流 + 位置裁决）的内部入口；
 /// `image` 仅由 send_sticker 传入（style 此时可为 "sticker"）。LLM 经 show_float 直传的
-/// style=sticker 一律拒绝（image 为 None 时不放行）。
+/// style=sticker 一律拒绝（image 为 None 时不放行）。image 为 None 时由本函数按 `emotion` / `sticker`
+/// 参数或样式默认值解析配图（见 `pick_float_sticker`）；image 为 Some 时原样沿用。
 pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     args: &str,
@@ -445,11 +549,25 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
             "position 仅支持 auto/top_right/bottom_right/near_cursor/left/right/center".into(),
         );
     }
-    let ((win_w, win_h), default_dur) = style_geometry(style);
+    let (_, default_dur) = style_geometry(style, false);
     let duration = v["duration"]
         .as_f64()
         .map(|d| d.clamp(1.0, 300.0) as u64)
         .unwrap_or(default_dur);
+    // 配图参数：emotion 非法 fail-closed（与 send_sticker 同规则）；sticker 只是「尽力匹配」，不报错
+    let emotion_arg = v["emotion"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(e) = emotion_arg {
+        if !CANONICAL_EMOTIONS.contains(&e.to_lowercase().as_str()) {
+            return Err(format!("emotion 仅支持 {}", CANONICAL_EMOTIONS.join("/")));
+        }
+    }
+    let sticker_arg = v["sticker"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
     // ── 安全裁决：**唯一出口** `perception::gate::evaluate` ──
     //
@@ -510,6 +628,22 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
         ));
     }
 
+    // ── 配图 + 几何（裁决已过再扫表情目录：被拦下的调用不产生磁盘扫描）──
+    let mut picked_id: Option<String> = None;
+    let image = match image {
+        Some(img) => Some(img), // send_sticker 传入：原样沿用
+        None => {
+            let cat = sticker::merged_catalog(app);
+            pick_float_sticker(&cat, style, emotion_arg, sticker_arg, sticker::next_pick()).map(
+                |st| {
+                    picked_id = Some(st.id.clone());
+                    sticker::display_ref(app, st)
+                },
+            )
+        }
+    };
+    let ((win_w, win_h), _) = style_geometry(style, image.is_some());
+
     // ── 环境采集（裁决已过，仅用于位置计算 + 结果摘要）──
     let (cx, cy) = {
         let dev = device_query::DeviceState::new();
@@ -523,11 +657,23 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
     let (x, y) = resolve_position(position, &geo, win_w, win_h, (cx, cy));
 
     // ── 显示 ──
-    let win = ensure_float_window(app, win_w, win_h)?;
-    let _ = win.set_size(tauri::LogicalSize::new(win_w, win_h));
+    // 时序（消除「先露出旧内容/空白，再换新内容」的闪烁）：
+    //   就绪（前端已握手）：窗口保持隐藏时先改尺寸/位置，只发 float://show，由前端把新卡片提交到 DOM 后自己 show()；
+    //   未就绪（刚建/预热中）：载荷先暂存并发事件，webview 还没有任何旧内容可露（卡片初始透明），所以照旧先 show()；
+    //   挂载后 get_pending_float 取走载荷并重排兜底隐藏（冷启动边缘竞态也不丢弹窗）。
+    //   两条路径都不调用 set_focus，且窗口 focusable(false) → 不抢焦点。
+    let (win, created) = ensure_float_window(app, win_w, win_h)?;
+    let ready = !created && FLOAT_READY.load(Ordering::SeqCst);
+    {
+        // 尺寸不变就不 resize：每次 set_size 都会触发 WebView2 重排
+        let mut last = LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner());
+        if needs_resize(*last, (win_w, win_h)) {
+            let _ = win.set_size(tauri::LogicalSize::new(win_w, win_h));
+            *last = Some((win_w, win_h));
+        }
+    }
     let _ = win.set_position(tauri::LogicalPosition::new(x, y));
-    let _ = win.show(); // focusable(false) + 不调用 set_focus → 不抢焦点
-                        // 当前主题随载荷下发（try_state：mock 测试未管理 ConfigManager 时回退 dark）
+    // 当前主题随载荷下发（try_state：mock 测试未管理 ConfigManager 时回退 dark）
     let theme = app
         .try_state::<crate::config::ConfigManager<R>>()
         .and_then(|cm| cm.get::<String>("theme"))
@@ -539,17 +685,22 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
         theme,
         image,
     };
-    // 先暂存再广播：webview 未就绪时事件丢失，挂载后经 get_pending_float 拉取
-    *PENDING_FLOAT.lock().unwrap_or_else(|e| e.into_inner()) = Some((payload.clone(), now_ms));
+    if !ready {
+        // 先暂存再广播：webview 未就绪时事件丢失，挂载后经 get_pending_float 拉取
+        *PENDING_FLOAT.lock().unwrap_or_else(|e| e.into_inner()) = Some((payload.clone(), now_ms));
+        rust_show(&win);
+    }
     use tauri::Emitter;
     let _ = app.emit(EVENT_FLOAT_SHOW, payload);
     // 兜底自动隐藏（Vue 侧 duration 到点也隐藏 + 拉取时重排，多保险）
     arm_fallback_hide(app, duration);
 
     let _ = scale; // scale 已并入 geo（逻辑坐标）
+    let sticker_note = picked_id.map_or(String::new(), |id| format!("配图 {id}，"));
     Ok(format!(
-        "shown: 浮窗已显示（style={}, 位置 x={:.0} y={:.0}，{}s 后自动消失）。环境：全屏应用={}，鼠标=({:.0},{:.0})，本程序{}。",
+        "shown: 浮窗已显示（style={}，{}位置 x={:.0} y={:.0}，{}s 后自动消失）。环境：全屏应用={}，鼠标=({:.0},{:.0})，本程序{}。",
         style,
+        sticker_note,
         x,
         y,
         duration,
@@ -633,10 +784,15 @@ mod tests {
 
     #[test]
     fn test_style_geometry_defaults() {
-        assert_eq!(style_geometry("notice").1, 6);
-        assert_eq!(style_geometry("conversation").1, 25);
-        assert_eq!(style_geometry("workspace").1, 40);
-        assert_eq!(style_geometry("presence").1, 5);
-        assert_eq!(style_geometry("unknown").1, 6);
+        assert_eq!(style_geometry("notice", false).1, 6);
+        assert_eq!(style_geometry("conversation", false).1, 25);
+        assert_eq!(style_geometry("workspace", false).1, 40);
+        assert_eq!(style_geometry("presence", false).1, 5);
+        assert_eq!(style_geometry("unknown", false).1, 6);
     }
 }
+
+// 配图 / 预热 / 就绪时序的测试（独立文件：file-size 棘轮不允许本文件破 800 行）
+#[cfg(test)]
+#[path = "float_window_tests.rs"]
+mod sticker_and_prewarm_tests;

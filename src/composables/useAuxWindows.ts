@@ -6,6 +6,7 @@ import { useWindowManager, prewarmWindow } from '@/composables/useWindowManager'
 import type { UseWindowManagerOptions } from '@/composables/useWindowManager'
 import { WINDOW_LABELS } from '@/core/windowLabels'
 import { WINDOW_SIZES } from '@/core/windowSizes'
+import { prewarmFloatOverlay } from '@/api/window'
 
 interface AuxWindowSpec extends UseWindowManagerOptions {
   label: string
@@ -51,6 +52,9 @@ export function useAuxWindows() {
  * 启动期预创建三个常规窗口（隐藏 + 入缓存）。串行执行：同时拉起 3 个 WebView2
  * 会与 Live2D 首帧抢 CPU，逐个建窗把尖峰摊平。单个失败只记日志——预创建是
  * 提速措施，失败时首次点击退回原来的建窗路径，功能不受影响。
+ *
+ * 末尾再预热 float-overlay（show_float 浮窗）：它由 Rust 建窗（不在上面的 spec 里），隐藏创建、
+ * 不 show、不占频率额度；放最后是因为它最不常用，且 WebView2 冷启动同样要摊开。失败只 warn。
  */
 export async function prewarmAuxWindows(): Promise<void> {
   for (const spec of AUX_WINDOW_SPECS) {
@@ -60,5 +64,10 @@ export async function prewarmAuxWindows(): Promise<void> {
     } catch (error) {
       console.warn(`[window:${spec.label}] prewarm failed:`, error)
     }
+  }
+  try {
+    if (await prewarmFloatOverlay()) console.info(`[window:${WINDOW_LABELS.floatOverlay}] prewarmed`)
+  } catch (error) {
+    console.warn(`[window:${WINDOW_LABELS.floatOverlay}] prewarm failed:`, error)
   }
 }

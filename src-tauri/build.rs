@@ -58,6 +58,9 @@ fn main() {
             // show_float 浮窗挂载后拉取暂存载荷（float-overlay 窗口唯一消费；
             // 首建窗口 webview 未就绪时事件丢失的补偿路径）
             "get_pending_float",
+            // float-overlay 空闲预热（hub 在 prewarmAuxWindows 末尾调用：隐藏建窗，
+            // 不 show、不写暂存、不占频率额度；ACL 仅 hub 窗口放行）
+            "prewarm_float_window",
             // SessionLoop 渲染交接 + L2 GoalEngine（prewire 接口 stub；IM 消息已由 Rust ImRouter 直投，无前端命令）
             // ACL 放行窗：hub / chat-room / agent-space
             "claim_turn",

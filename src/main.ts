@@ -37,8 +37,8 @@ async function initTheme() {
 // (settings window lazily loads the SDK via ModelSettings.vue on upload)
 async function bootstrap() {
   let win: Window | null = null
-  // float-overlay 纯展示窗（show_float 工具）：capability 只授事件/隐藏/拉取载荷，
-  // 无 rpc/sql/window:show 权限——主题/FTS5/自显示全部跳过，避免 ACL 拒绝中断 mount
+  // float-overlay 纯展示窗（show_float 工具）：capability 只授事件/显示与隐藏/拉取载荷（window:show 仅用于「新卡片提交后再显示」），
+  // 无 rpc/sql 权限——主题/FTS5/自显示全部跳过，避免 ACL 拒绝中断 mount
   // （2026-08-24 修复：此前 initTheme 的 rpc_handler 被拒 → 抛错 → mount 永不执行 → 浮窗永远不显示）
   let isFloatOverlay = false
   let app: ReturnType<typeof createApp> | null = null

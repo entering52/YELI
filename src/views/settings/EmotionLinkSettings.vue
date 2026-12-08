@@ -3,12 +3,17 @@ import { ref } from 'vue'
 import { emit, listen } from '@tauri-apps/api/event'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { useConsole } from '@/composables/useConsole'
+import { useSettingsHydration } from '@/composables/useSettingsHydration'
 import { isConfigDegradedError } from '@/api/rpc'
 import { EVENT } from '@/types/events'
 import type { ModelSetting } from '@/types/config'
 import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 const { addLog } = useConsole()
+
+// 水合期：外壳（SettingsView）分别调用 loadEnhancedScheduler / loadEmotionPrefix 读取真实值，两个都读完才放开开关动画，
+// 否则默认值与真实值相反时开关会滑一下（详见 useSettingsHydration）。
+const { hydrating, hydrate } = useSettingsHydration(['enhancedScheduler', 'emotionPrefix'])
 
 const localDisplayMotions = ref<Record<string, string[]>>({})
 const localDisplayAliases = ref<Record<string, string>>({})
@@ -23,9 +28,9 @@ const expressionBindings = ref<Record<string, string>>({})
 // 全部触发源为本地事件（鼠标/点击/情绪联动），不要求 LLM 输出任何额外参数。
 const enhancedScheduler = ref(false)
 
-const loadEnhancedScheduler = async () => {
+const loadEnhancedScheduler = () => hydrate(async () => {
   enhancedScheduler.value = ((await useRustConfig().get<boolean>('live2d.enhanced_scheduler')) ?? false) === true
-}
+}, 'enhancedScheduler')
 const toggleEnhancedScheduler = async () => {
   const next = !enhancedScheduler.value
   try {
@@ -47,9 +52,9 @@ const toggleEnhancedScheduler = async () => {
 //      开启/关闭只让前缀缓存作废一次。
 const emotionPrefix = ref(true)
 
-const loadEmotionPrefix = async () => {
+const loadEmotionPrefix = () => hydrate(async () => {
   emotionPrefix.value = ((await useRustConfig().get<boolean>('emotion.output_prefix')) ?? true) === true
-}
+}, 'emotionPrefix')
 const toggleEmotionPrefix = async () => {
   const next = !emotionPrefix.value
   try {
@@ -131,7 +136,7 @@ defineExpose({ loadEmotionBindings, fetchMotionsFromMain, loadEnhancedScheduler,
 </script>
 
 <template>
-  <div class="settings-page">
+  <div class="settings-page" :class="{ 'settings-hydrating': hydrating }">
     <SettingsPageHeader title="情绪动作联动" desc="设置 AI 在不同情绪下触发的 Live2D 动作。" />
 
     <!-- 增强调度开关：关闭时与历史行为一致（固定 30fps + 直接播放） -->

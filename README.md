@@ -44,7 +44,7 @@
 
 ### 工具系统（Agent Harness）
 - **29 个内置原子工具**（另有 `memory` 回忆工具，`TOOL_CATALOG` 共 30 条），单一真相源为 `ai_chat/tools/mod.rs` 的 `TOOL_CATALOG`：文件（read/write/edit/grep/glob）、命令行（bash/shell 按 `exec.backend` 互斥只注入一个 + `exec_job` 后台命令任务）、联网（websearch/webfetch）、任务（todo/task/goal_control）、提问（ask，无条件确认门）、上下文（context_fold）、技能（skill）、配置（config/mcp）、记忆（memory_write/memory）、媒体（media_image/media_generate_video）、视觉（vision：read/screenshot）、桌面任务（desktop_task）、表现（show_float/live2d_act/speak/send_sticker）、IM（im_send）、技能进化裁决（evolution_decide）。多数多能力工具为单一 `action` 入口，危险等级按 action 分级（只读 action Safe、写类 Confirm）。
-- **两档模式**：聊天顶栏「日常 / 工作」。日常档（Minimal，默认）固定 6 件套（bash 或 shell + memory + memory_write + todo + ask + evolution_decide，本地回合另叠加 `delegate_to_<agent>`）；工作档（Full）开放全部内置工具。
+- **两档模式**：聊天顶栏「日常 / 工作」。日常档（Minimal，默认）固定 7 件套（bash 或 shell + memory + memory_write + todo + ask + evolution_decide + send_sticker，本地回合另叠加 `delegate_to_<agent>`）；工作档（Full）开放全部内置工具。
 - **三级危险分级**：Safe / Confirm / Forbidden；确认弹窗支持"允许一次 / 会话始终允许 / 始终允许此命令（落盘白名单）"，30s 超时 **fail-closed**。
 - **bash 命令白名单**：`{appData}/command_allowlist.txt` 逐条管理，每次执行现读盘，支持 `*` 通配。
 - **MCP 插件**：按 server 配置 danger 等级与工具白名单过滤。

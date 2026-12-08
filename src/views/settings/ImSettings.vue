@@ -8,6 +8,7 @@ import { createUnlistenRegistry } from '@/composables/useTauriEvents'
 import { EVENT } from '@/types/events'
 import QRCode from 'qrcode'
 import { getErrorMessage } from '@/core/errors'
+import { useSettingsHydration } from '@/composables/useSettingsHydration'
 import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 /**
@@ -41,6 +42,8 @@ const qqAppSecretExists = ref(false)
 const qqBotTokenExists = ref(false)
 const plainTextReply = ref(true)
 const listeners = createUnlistenRegistry()
+// 水合期：配置读完前开关不播过渡动画（enabled / plainTextReply 的默认值与真实值相反时不会滑一下）
+const { hydrating, hydrate } = useSettingsHydration()
 const scanning = ref(false)
 const qrcodeUrl = ref('')
 const qrError = ref('')
@@ -234,27 +237,29 @@ onMounted(async () => {
     })
   )
 
-  // 2. Load persisted state
-  const rc = useRustConfig()
-  const cfg: ImConfig = await rc.getImConfig()
-  const plainTextReplyFromConfig = (await rc.get<boolean>('im.plainTextReply')) ?? true
+  // 2. Load persisted state（包进水合期：读完、值落到 DOM 之后才放开开关动画）
+  await hydrate(async () => {
+    const rc = useRustConfig()
+    const cfg: ImConfig = await rc.getImConfig()
+    const plainTextReplyFromConfig = (await rc.get<boolean>('im.plainTextReply')) ?? true
 
-  qqEnabled.value = cfg.qq.enabled
-  qqAppId.value = cfg.qq.appId
-  qqAppSecretExists.value = cfg.qq.appSecretExists
-  qqBotTokenExists.value = cfg.qq.botTokenExists
-  qqSandbox.value = cfg.qq.sandbox
-  qqOwnerOpenId.value = cfg.qq.ownerOpenId ?? ''
-  wechatEnabled.value = cfg.wechat.enabled
-  wechatOwnerIlinkUserId.value = cfg.wechat.ownerIlinkUserId ?? ''
-  plainTextReply.value = plainTextReplyFromConfig
+    qqEnabled.value = cfg.qq.enabled
+    qqAppId.value = cfg.qq.appId
+    qqAppSecretExists.value = cfg.qq.appSecretExists
+    qqBotTokenExists.value = cfg.qq.botTokenExists
+    qqSandbox.value = cfg.qq.sandbox
+    qqOwnerOpenId.value = cfg.qq.ownerOpenId ?? ''
+    wechatEnabled.value = cfg.wechat.enabled
+    wechatOwnerIlinkUserId.value = cfg.wechat.ownerIlinkUserId ?? ''
+    plainTextReply.value = plainTextReplyFromConfig
 
-  // 3. Check persisted credentials
-  wechatLoggedIn.value = cfg.wechat.botTokenExists && cfg.wechat.loginTime > 0
-  if (wechatLoggedIn.value) {
-    wechatLoginTime.value = cfg.wechat.loginTime
-    startSessionTicker()
-  }
+    // 3. Check persisted credentials
+    wechatLoggedIn.value = cfg.wechat.botTokenExists && cfg.wechat.loginTime > 0
+    if (wechatLoggedIn.value) {
+      wechatLoginTime.value = cfg.wechat.loginTime
+      startSessionTicker()
+    }
+  })
 
   // 4. 向 Rust ImManager 请求当前状态（经 im://status-changed 回传）
   fireIm(imRequestStatus('qq'), 'request_status')
@@ -478,7 +483,7 @@ async function saveWechatOwner() {
 </script>
 
 <template>
-  <div class="settings-page">
+  <div class="settings-page" :class="{ 'settings-hydrating': hydrating }">
     <SettingsPageHeader title="IM 接入" desc="把夜璃接入 QQ 与微信，在聊天客户端里与她对话。" />
 
     <!-- ═══ QQ 渠道 ═══ -->

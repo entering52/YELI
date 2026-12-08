@@ -809,14 +809,20 @@ pub(crate) async fn reminder_tick<R: tauri::Runtime>(
             continue;
         }
         attempts.insert(id.clone(), now);
-        // 迟到提醒（跨重启/长时间被门控拦下后补弹）标注原定时间
-        let content = if now - at > 300 {
-            format!("迟到的待办提醒：{title}（原定 {}）", fmt_remind_time(at))
+        // 迟到提醒（跨重启/长时间被门控拦下后补弹）标注原定时间，猫娘表情用 shy（不好意思晚了）；
+        // 正常到点用 happy。两者都是 CANONICAL_EMOTIONS 合法值（非法值会被 show_float 拒绝）。
+        let (content, emotion) = if now - at > 300 {
+            (
+                format!("迟到的待办提醒：{title}（原定 {}）", fmt_remind_time(at)),
+                "shy",
+            )
         } else {
-            format!("待办到点：{title}")
+            (format!("待办到点：{title}"), "happy")
         };
-        let args =
-            serde_json::json!({ "content": content, "style": "notice", "duration": 8 }).to_string();
+        let args = serde_json::json!({
+            "content": content, "style": "notice", "duration": 8, "emotion": emotion
+        })
+        .to_string();
         if crate::ai_chat::tools::float_window::show_float_tool_best_effort(app, &args).await {
             let mut hit = false;
             store

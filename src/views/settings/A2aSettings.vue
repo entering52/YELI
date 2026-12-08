@@ -13,6 +13,7 @@ import {
   a2aSetMaxCalls,
 } from '@/api/a2a'
 import type { A2aConfig } from '@bindings/A2aConfig'
+import { useSettingsHydration } from '@/composables/useSettingsHydration'
 import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 
 const enabled = ref(false)
@@ -37,6 +38,8 @@ const savingToken = ref(false)
 const savedFlash = ref(false)
 let savedTimer: ReturnType<typeof setTimeout> | null = null
 const listeners = createUnlistenRegistry()
+// 水合期：初始快照读回前开关不播过渡动画（enabled 初值 false，服务已启用时不会从关滑向开）
+const { hydrating, hydrate } = useSettingsHydration()
 
 /** 未设置令牌时禁止启用：判据在后端 `preflight`，这里只负责让按钮别误导人 */
 const canEnable = computed(() => enabled.value || tokenSet.value)
@@ -86,8 +89,8 @@ onMounted(async () => {
     })
   )
 
-  // 2. 拉取初始快照
-  await refresh()
+  // 2. 拉取初始快照（refresh 自带 try/catch，失败也算读完）
+  await hydrate(refresh)
 })
 
 onUnmounted(() => {
@@ -220,7 +223,7 @@ async function copyCardUrl() {
 </script>
 
 <template>
-  <div class="settings-page">
+  <div class="settings-page" :class="{ 'settings-hydrating': hydrating }">
     <SettingsPageHeader title="A2A 服务" desc="让其它 Agent 通过 Agent2Agent 协议调用夜璃。" />
 
     <div class="settings-card a2a-card" :class="{ 'is-off': !enabled }">

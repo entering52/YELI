@@ -539,8 +539,9 @@ pub fn run() {
             // 设置页技能管理：文件源技能列表（与 skill 工具同一聚合结果，
             // 2026-09-11 取代前端 fs 插件扫描——ACL 仅 settings 窗口放行）
             crate::ai_chat::tools::skill_tool::list_skill_files,
-            // show_float 浮窗挂载后拉取暂存载荷（float-overlay 窗口补偿路径）
+            // show_float 浮窗：挂载后拉取暂存载荷（补偿路径）+ hub 空闲预热（隐藏建窗，消除首次弹窗的 WebView2 冷启动卡顿）
             crate::ai_chat::tools::float_window::get_pending_float,
+            crate::ai_chat::tools::float_window::prewarm_float_window,
             // SessionLoop 渲染交接 + IM 迁移 + L2 GoalEngine（prewire 接口 stub，行为并行 agent 填充）
             crate::session_loop::commands::claim_turn,
             crate::session_loop::commands::turn_poll,

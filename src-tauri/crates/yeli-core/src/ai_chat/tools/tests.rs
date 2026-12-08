@@ -144,10 +144,11 @@ fn test_catalog_matches_builtin_definitions() {
     }
 }
 
-/// 日常集定型：固定 6 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
-/// + todo + ask + evolution_decide。websearch / task / vision 等不属于日常集。
+/// 日常集定型：固定 7 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
+/// + todo + ask + evolution_decide + send_sticker（2026-12-08 表情包接入日常）。
+/// websearch / task / vision 等不属于日常集。
 #[test]
-fn test_minimal_tool_set_is_the_fixed_six() {
+fn test_minimal_tool_set_is_the_fixed_seven() {
     use crate::exec_runtime::ExecBackendKind;
     for (kind, exec, other) in [
         (ExecBackendKind::GitBash, "bash", "shell"),
@@ -163,9 +164,10 @@ fn test_minimal_tool_set_is_the_fixed_six() {
             "todo",
             "ask",
             "evolution_decide",
+            "send_sticker",
         ];
         expected.sort_unstable();
-        assert_eq!(names, expected, "{kind:?} 日常集应恰为固定 6 件套");
+        assert_eq!(names, expected, "{kind:?} 日常集应恰为固定 7 件套");
         assert!(!names.contains(&other), "{kind:?} 下 {other} 不得出现");
         for dropped in ["websearch", "task", "vision", "config", "skill", "mcp"] {
             assert!(
@@ -217,7 +219,7 @@ fn test_exec_tool_injection_is_mutually_exclusive() {
     );
 }
 
-/// 本地日常回合 = 固定 6 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
+/// 本地日常回合 = 固定 7 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
 #[test]
 fn test_local_minimal_tools_adds_delegates_only() {
     use crate::ai_chat::types::{DangerLevel, ToolDefinition};
@@ -239,7 +241,7 @@ fn test_local_minimal_tools_adds_delegates_only() {
     ];
     let tools = local_minimal_tools(&front, ExecBackendKind::GitBash);
     let names: Vec<&str> = tools.iter().map(|d| d.name.as_str()).collect();
-    assert_eq!(names.len(), 6 + 2, "6 件套 + 2 个委派: {names:?}");
+    assert_eq!(names.len(), 7 + 2, "7 件套 + 2 个委派: {names:?}");
     assert!(names.contains(&"delegate_to_opencode") && names.contains(&"delegate_to_codex"));
     assert!(
         !names.contains(&"read") && !names.contains(&"shell"),
@@ -250,14 +252,14 @@ fn test_local_minimal_tools_adds_delegates_only() {
         1,
         "memory 不重复"
     );
-    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 6 件套
+    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 7 件套
     assert_eq!(
         local_minimal_tools(&[], ExecBackendKind::PowerShell).len(),
-        6
+        7
     );
 }
 
-/// IM（QQ/微信）远程回合：仍是 Minimal 日常集，但不含任何命令行工具（也不带委派）。
+/// IM（QQ/微信）远程回合：仍是 Minimal 日常集（含 send_sticker），但不含任何命令行工具（也不带委派）。
 #[test]
 fn test_remote_minimal_tools_exclude_command_line() {
     let defs = remote_minimal_tool_definitions();
@@ -265,8 +267,15 @@ fn test_remote_minimal_tools_exclude_command_line() {
     names.sort_unstable();
     assert_eq!(
         names,
-        vec!["ask", "evolution_decide", "memory", "memory_write", "todo"],
-        "IM 日常集 = 固定套 − 命令行"
+        vec![
+            "ask",
+            "evolution_decide",
+            "memory",
+            "memory_write",
+            "send_sticker",
+            "todo"
+        ],
+        "IM 日常集 = 固定套 − 命令行（共 6 个）"
     );
     assert!(!names.iter().any(|n| n.starts_with("delegate_to_")));
 }

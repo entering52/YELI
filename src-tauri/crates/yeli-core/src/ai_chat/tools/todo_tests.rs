@@ -778,3 +778,58 @@ async fn test_reminder_tick_deliver_or_defer() {
     assert!(attempts2.is_empty());
     cleanup(&app);
 }
+
+/// 提醒浮窗带猫娘表情：正常到点 happy，迟到补弹 shy。
+/// 经 float://show 的配图反查表情情绪（配图由 show_float 按 emotion 挑选）。
+#[tokio::test]
+async fn test_reminder_float_emotion_follows_lateness() {
+    use crate::ai_chat::tools::tool_sweep::{cleanup, sweep_app};
+    use std::sync::{Arc, Mutex};
+    use tauri::Listener;
+    let _store_lock = crate::config::test_store_lock();
+    let _live = crate::session_loop::perception::blockers::pin_detect_live(
+        crate::session_loop::perception::blockers::HardState::default,
+    );
+    let (owner, app) = sweep_app("com.yeli.reminder.emotion");
+    let got: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let g = got.clone();
+    owner.listen(crate::events::EVENT_FLOAT_SHOW, move |e| {
+        if let Ok(v) = serde_json::from_str(e.payload()) {
+            g.lock().unwrap().push(v);
+        }
+    });
+    let store = app.state::<TodoStore>();
+    let now = chrono::Utc::now().timestamp();
+    for (title, at, want) in [("准点提醒", now - 10, "happy"), ("迟到提醒", now - 3600, "shy")] {
+        apply_action(
+            &store,
+            "todo",
+            &format!(r#"{{"action":"add","items":[{{"title":"{title}","remind_at":{at}}}]}}"#),
+        )
+        .await
+        .unwrap();
+        crate::ai_chat::tools::float_window::reset_rate_limit_for_test();
+        got.lock().unwrap().clear();
+        let marked = reminder_tick(&app, &mut std::collections::HashMap::new()).await;
+        assert_eq!(marked, 1, "{title}: 应投递成功");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let evs = got.lock().unwrap().clone();
+        assert_eq!(evs.len(), 1, "{title}: {evs:?}");
+        let image = evs[0]["image"].as_str().expect("提醒浮窗应带猫娘表情配图");
+        let file = image.strip_prefix("/stickers/").expect("内置表情路径");
+        let st = crate::ai_chat::tools::sticker::catalog()
+            .iter()
+            .find(|s| s.file == file)
+            .expect("配图应在内置目录里");
+        assert_eq!(st.emotion, want, "{title}: 配图 {} 的情绪", st.id);
+        // 完成即撤销，避免下一轮重复扫到
+        apply_action(
+            &store,
+            "todo",
+            &format!(r#"{{"action":"complete","items":[{{"title":"{title}"}}]}}"#),
+        )
+        .await
+        .unwrap();
+    }
+    cleanup(&app);
+}

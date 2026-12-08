@@ -13,6 +13,7 @@ import { voiceGetStatus } from '@/api/voice'
 import { ttsTestVoice, ttsHotSwitchModel } from '@/api/tts'
 import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 import { useSuccessFlash } from '@/composables/useSuccessFlash'
+import { useSettingsHydration } from '@/composables/useSettingsHydration'
 
 const emit = defineEmits<{
   saved: []
@@ -26,11 +27,15 @@ const { flash, isFlashing } = useSuccessFlash()
 const { confirm, notify } = useConfirm()
 const { silenceThreshold, silenceDuration, loadVadConfig, saveVadConfig } = useRecorder()
 
+// 水合期：TTS / VAD 配置读回前，总开关与 DynamicForm 里的布尔项不播过渡动画（isTtsEnabled 的默认值与真实值相反时不会滑一下）
+const { hydrating, hydrate } = useSettingsHydration()
+/** 外壳首次访问该 Tab 时也会经 defineExpose 调它：同样走水合期，两条路径共用一个读取入口 */
+const loadTtsConfigHydrated = () => hydrate(() => loadTtsConfig())
+
 onMounted(() => {
   // 多窗口模块态：useTTS 的初始化只在 hub 窗口调用过，settings 是独立 JS 上下文，
   // 必须在此显式加载 sherpa 配置，否则 DynamicForm modelValue 全为 undefined（NaN warn）
-  void loadTtsConfig()
-  void loadVadConfig()
+  void hydrate(() => Promise.all([loadTtsConfig(), loadVadConfig()]))
 })
 
 const onUpdate = (key: string, value: unknown) => {
@@ -181,11 +186,11 @@ const engineTypeLabel = (t: string) =>
   t === 'mimo-tts' ? 'MiMo TTS (小米)' :
   'OpenAI TTS'
 
-defineExpose({ loadTtsConfig, loadSherpaConfig, editingTtsId })
+defineExpose({ loadTtsConfig: loadTtsConfigHydrated, loadSherpaConfig, editingTtsId })
 </script>
 
 <template>
-  <div class="settings-page">
+  <div class="settings-page" :class="{ 'settings-hydrating': hydrating }">
     <SettingsPageHeader title="语音与合成" desc="管理多个 TTS 语音配置，随时自由切换不同声线。">
       <template #actions>
         <!-- 总开关必须带可见标签：原来右上角只有一颗无文字的开关，只靠 title 悬停才知道它管什么 -->

@@ -547,7 +547,7 @@ async fn build_request<R: tauri::Runtime>(
                 messages.push(user_msg);
             }
             req.messages = messages;
-            // 模式收窄：日常（Minimal）档 = 固定 6 件套（bash|shell 按 exec.backend 互斥选 1）+ 本机可用的
+            // 模式收窄：日常（Minimal）档 = 固定 7 件套（bash|shell 按 exec.backend 互斥选 1）+ 本机可用的
             // delegate_to_*（前端按可用性过滤后随 ChatRequest 传入，其余前端工具丢弃）。
             if req.turn_kind == TurnKind::Normal {
                 match req.agent_mode {

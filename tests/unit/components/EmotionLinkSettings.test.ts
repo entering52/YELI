@@ -8,6 +8,7 @@
 //      ⑤ 卡片文案必须说明"关闭时仍会剥离偶发标签"（用户能理解关态语义）。
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { mockAddLog } from '../../mocks/tauri-core'
 
 const mocks = vi.hoisted(() => ({
@@ -115,5 +116,91 @@ describe('情绪前缀输出开关', () => {
   it('文案必须说明"关闭时仍会剥离偶发标签"（关态语义对用户可见）', async () => {
     const w = await mountSettings()
     expect(w.text()).toContain('仍会剥离')
+  })
+})
+
+// 开关水合期：真实配置读回前不播过渡动画（根节点 settings-hydrating，样式见 styles/settings-shared.css）。
+// 外壳 SettingsView 通过 defineExpose 分别调用 loadEnhancedScheduler / loadEmotionPrefix；两个都读完才解除。
+describe('开关水合期（settings-hydrating）', () => {
+  type Exposed = { loadEmotionPrefix: () => Promise<void>; loadEnhancedScheduler: () => Promise<void> }
+  const exposed = (w: VueWrapper) => w.vm.$.exposed as unknown as Exposed
+  const hydrating = (w: VueWrapper) => w.classes().includes('settings-hydrating')
+
+  it('初始挂载处于水合期：开关还在默认值上，读取从未开始时不能提前放开', async () => {
+    const w = await mountSettings()
+    expect(hydrating(w)).toBe(true)
+    expect(w.classes()).toContain('settings-page')
+  })
+
+  it('只读完一个不解除；loadEmotionPrefix 与 loadEnhancedScheduler 都读完才解除', async () => {
+    const w = await mountSettings({ [KEY]: false })
+
+    await exposed(w).loadEmotionPrefix()
+    await flushPromises()
+    expect(hydrating(w)).toBe(true)
+
+    await exposed(w).loadEnhancedScheduler()
+    await flushPromises()
+    expect(hydrating(w)).toBe(false)
+  })
+
+  it('两个 load 同时在途（外壳的真实调用方式）：读回期间保持水合期，真实值读完并落到 DOM 后才解除', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((res) => { release = res })
+    configWith({ [KEY]: false })
+    mocks.get.mockImplementation(async (key: string) => {
+      await gate
+      return key === KEY ? false : null
+    })
+    mocks.set.mockResolvedValue(undefined)
+    const w = mount(EmotionLinkSettings)
+    await flushPromises()
+
+    const loading = Promise.all([exposed(w).loadEnhancedScheduler(), exposed(w).loadEmotionPrefix()])
+    await flushPromises()
+    expect(hydrating(w)).toBe(true)
+    expect(card(w).classes()).toContain('enabled') // 还在默认值（默认开）上
+
+    release()
+    await loading
+    await flushPromises()
+    expect(card(w).classes()).not.toContain('enabled') // 真实值（关）已提交
+    expect(hydrating(w)).toBe(false) // 读完、真实值已在 DOM 之后才解除
+  })
+
+  it('读取抛错：错误照旧向上抛（不吞），且仍计入读完，不会永久禁动画', async () => {
+    const w = await mountSettings()
+    mocks.get.mockRejectedValue(new Error('rpc down'))
+    await expect(exposed(w).loadEmotionPrefix()).rejects.toThrow('rpc down')
+    await expect(exposed(w).loadEnhancedScheduler()).rejects.toThrow('rpc down')
+    await flushPromises()
+    expect(hydrating(w)).toBe(false)
+  })
+
+  it('解除后用户手点不再禁动画；再次刷新（切回 Tab）会重新进入水合期、读完再放开', async () => {
+    const w = await mountSettings()
+    await Promise.all([exposed(w).loadEnhancedScheduler(), exposed(w).loadEmotionPrefix()])
+    await flushPromises()
+    expect(hydrating(w)).toBe(false)
+
+    await card(w).trigger('click')
+    await flushPromises()
+    expect(hydrating(w)).toBe(false) // 点击切换不应触发水合期
+
+    // 再次刷新：用闸门把读取挂住，确保能观察到中间态
+    let release!: () => void
+    const gate = new Promise<void>((res) => { release = res })
+    mocks.get.mockImplementation(async () => {
+      await gate
+      return null
+    })
+    const refreshing = exposed(w).loadEmotionPrefix()
+    await nextTick()
+    await nextTick()
+    expect(hydrating(w)).toBe(true)
+    release()
+    await refreshing
+    await flushPromises()
+    expect(hydrating(w)).toBe(false)
   })
 })
