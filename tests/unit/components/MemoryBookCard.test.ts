@@ -9,6 +9,7 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
 import MemoryBookCard from '@/views/settings/MemoryBookCard.vue'
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue'
+import CollapseReveal from '@/components/CollapseReveal.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { mockInvoke } from '../../mocks/tauri-core'
 
@@ -442,44 +443,165 @@ describe('记忆册 · 容量条 / 统计口径 / 超长折叠', () => {
         return (this.textContent ?? '').length > 100 ? 200 : 80
       })
     }
+    /** 让 getBoundingClientRect / getComputedStyle 像真布局：有内联 height 就用它，否则折叠态 80、展开态 200 */
+    function fakeBox() {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const el = this as HTMLElement
+        const inline = parseFloat(el.style.height)
+        const h = Number.isFinite(inline) ? inline : el.classList.contains('book-clamp') ? 80 : 200
+        return { height: h, width: 300, top: 0, left: 0, right: 300, bottom: h, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+      })
+      vi.spyOn(window, 'getComputedStyle').mockReturnValue({ lineHeight: '20px', transitionDuration: '0.3s' } as CSSStyleDeclaration)
+    }
+    const setReducedMotion = (on: boolean) =>
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: on }) })
     const settle = async () => { await flushPromises(); await nextTick(); await flushPromises() }
+    const transitionEnd = (el: Element) =>
+      el.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'height' }))
+    const firstItem = (w: VueWrapper) => w.findAll('.book-item')[0]
+    const para = (w: VueWrapper) => firstItem(w).get('#book-full-long')
+    const toggleBtn = (w: VueWrapper) => firstItem(w).get('button[aria-expanded]')
 
-    it('只有实测被截断的条目才有「展开全文」，点击在折叠段落与全文之间切换，再点收起', async () => {
-      fakeLayout()
+    afterEach(() => {
+      Reflect.deleteProperty(window, 'matchMedia')
+      vi.useRealTimers()
+    })
+
+    async function mountLong() {
       route({ anima_memory_book_list: page([entry({ id: 'long', content: LONG }), entry({ id: 'short', content: '短' })]) })
       const w = mountBook()
       await settle()
+      return w
+    }
+
+    it('只有实测被截断的条目才有「展开全文」；点击切换 aria-expanded / 文案，再点收起（段落始终是同一个节点）', async () => {
+      fakeLayout()
+      const w = await mountLong()
       const items = w.findAll('.book-item')
       expect(items[1].text()).not.toContain('展开全文')
       expect(items[1].find('.book-clamp').exists()).toBe(true)
 
-      const toggle = items[0].get('button[aria-expanded]')
+      const toggle = toggleBtn(w)
       expect(toggle.text()).toBe('展开全文')
       expect(toggle.attributes('aria-expanded')).toBe('false')
-      expect(items[0].find('.book-clamp').exists()).toBe(true)
-      expect(items[0].find('#book-full-long').exists()).toBe(false)
+      expect(toggle.attributes('aria-controls')).toBe('book-full-long')
+      expect(para(w).classes()).toContain('book-clamp')
+      const node = para(w).element
 
-      await toggle.trigger('click')
+      await toggle.trigger('click') // jsdom 无布局 → 直接跳到终态
       await settle()
-      const opened = w.findAll('.book-item')[0]
-      expect(opened.get('button[aria-expanded]').text()).toBe('收起')
-      expect(opened.get('button[aria-expanded]').attributes('aria-expanded')).toBe('true')
-      expect(opened.get('#book-full-long').text()).toBe(LONG)
-      expect(opened.find('.book-clamp').exists()).toBe(false)
+      expect(toggleBtn(w).text()).toBe('收起')
+      expect(toggleBtn(w).attributes('aria-expanded')).toBe('true')
+      expect(para(w).text()).toBe(LONG)
+      expect(para(w).classes()).not.toContain('book-clamp')
+      expect(para(w).element).toBe(node)
 
-      await opened.get('button[aria-expanded]').trigger('click')
+      await toggleBtn(w).trigger('click')
       await settle()
-      const closed = w.findAll('.book-item')[0]
-      expect(closed.get('button[aria-expanded]').text()).toBe('展开全文')
-      expect(closed.find('.book-clamp').exists()).toBe(true)
+      expect(toggleBtn(w).text()).toBe('展开全文')
+      expect(toggleBtn(w).attributes('aria-expanded')).toBe('false')
+      expect(para(w).classes()).toContain('book-clamp')
+      expect(para(w).element).toBe(node)
       w.unmount()
     })
 
-    it('折叠行数写在样式里且为 4 行；展开/收起走 CollapseReveal（不自己动高度）', () => {
+    it('不再同时挂载两个互斥的 CollapseReveal：一条记忆只有一个正文段落，切换前后都不出现折叠容器', async () => {
+      fakeLayout()
+      const w = await mountLong()
+      expect(firstItem(w).findAllComponents(CollapseReveal)).toHaveLength(0)
+      expect(firstItem(w).findAll('.book-content')).toHaveLength(1)
+      await toggleBtn(w).trigger('click')
+      await settle()
+      expect(firstItem(w).findAllComponents(CollapseReveal)).toHaveLength(0)
+      expect(firstItem(w).findAll('.book-content')).toHaveLength(1)
+      expect(firstItem(w).findAll('.cr-clip, .collapse-reveal')).toHaveLength(0)
+      w.unmount()
+    })
+
+    it('展开：高度先钉在 4 行 → 摘 .book-clamp → 单向过渡到完整高度；transitionend 后清掉内联高度与动画类', async () => {
+      fakeLayout(); fakeBox()
+      const w = await mountLong()
+      const p = para(w).element as HTMLElement
+
+      await toggleBtn(w).trigger('click')
+      await settle()
+      expect(p.classList.contains('book-clamp')).toBe(false)
+      expect(p.classList.contains('is-animating')).toBe(true)
+      expect(p.style.height).toBe('200px') // 终值；起始 80px 已在同一帧里钉过
+      expect(toggleBtn(w).attributes('aria-expanded')).toBe('true')
+
+      transitionEnd(p)
+      await settle()
+      expect(p.style.height).toBe('')
+      expect(p.classList.contains('is-animating')).toBe(false)
+      expect(p.classList.contains('book-clamp')).toBe(false)
+      w.unmount()
+    })
+
+    it('收起：先从完整高度过渡到 4 行高度，过渡期间 .book-clamp 不挂（不闪烁）；结束后才挂回，同样有计时器兜底', async () => {
+      fakeLayout(); fakeBox()
+      const w = await mountLong()
+      const p = para(w).element as HTMLElement
+      await toggleBtn(w).trigger('click')
+      await settle()
+      transitionEnd(p)
+      await settle()
+
+      vi.useFakeTimers()
+      await toggleBtn(w).trigger('click')
+      await nextTick(); await nextTick()
+      expect(toggleBtn(w).attributes('aria-expanded')).toBe('false')
+      expect(p.style.height).toBe('80px') // lineHeight 20 × 4 行
+      expect(p.classList.contains('book-clamp')).toBe(false) // 过渡中不提前挂回，避免文本被硬裁切
+      expect(p.classList.contains('is-animating')).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(380 + 10) // transitionend 没来时由计时器收尾
+      expect(p.classList.contains('book-clamp')).toBe(true)
+      expect(p.style.height).toBe('')
+      expect(p.classList.contains('is-animating')).toBe(false)
+      w.unmount()
+    })
+
+    it('展开过渡中途再点「收起」：从当前高度原地换向，段落节点不重建', async () => {
+      fakeLayout(); fakeBox()
+      const w = await mountLong()
+      const p = para(w).element as HTMLElement
+      await toggleBtn(w).trigger('click')
+      await settle()
+      expect(p.style.height).toBe('200px')
+
+      await toggleBtn(w).trigger('click') // 还没 transitionend 就反向
+      await settle()
+      expect(toggleBtn(w).attributes('aria-expanded')).toBe('false')
+      expect(p.style.height).toBe('80px')
+      expect(para(w).element).toBe(p)
+      w.unmount()
+    })
+
+    it('prefers-reduced-motion：直接跳到终态，不钉高度、不挂动画类', async () => {
+      fakeLayout(); fakeBox(); setReducedMotion(true)
+      const w = await mountLong()
+      const p = para(w).element as HTMLElement
+      await toggleBtn(w).trigger('click')
+      await settle()
+      expect(p.style.height).toBe('')
+      expect(p.classList.contains('is-animating')).toBe(false)
+      expect(p.classList.contains('book-clamp')).toBe(false)
+      expect(toggleBtn(w).attributes('aria-expanded')).toBe('true')
+      w.unmount()
+    })
+
+    it('折叠行数写在样式里且为 4 行；过渡只在 .is-animating 上、用 Token 时长，且不再依赖 CollapseReveal', () => {
       const src = readFileSync(resolve(process.cwd(), 'src/views/settings/MemoryBookCard.vue'), 'utf8')
       expect(src).toMatch(/\.book-clamp\s*\{[^}]*-webkit-line-clamp:\s*4;/)
-      expect(src).toContain("import CollapseReveal from '@/components/CollapseReveal.vue'")
-      expect(src).not.toMatch(/transition:[^;]*\b(max-height|height)\b/)
+      expect(src).toMatch(/const CLAMP_LINES = 4\b/)
+      expect(src).not.toMatch(/import CollapseReveal/)
+      expect(src).not.toMatch(/<CollapseReveal/)
+      const anim = /\.book-content\.is-animating\s*\{([^}]*)\}/.exec(src)![1]
+      expect(anim).toMatch(/transition:\s*height var\(--duration-normal\) var\(--ease-out\)/)
+      expect(anim).toMatch(/overflow:\s*hidden/)
+      expect(src.match(/transition:[^;]*\b(max-height|height)\b/g)).toHaveLength(1) // 全组件只有这一处布局类过渡
+      expect(src).not.toMatch(/transition:\s*all/)
     })
   })
 })

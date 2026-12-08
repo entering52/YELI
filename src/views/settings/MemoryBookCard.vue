@@ -1,8 +1,9 @@
 <!-- L7 用户可见层 — 记忆册（PRD §7.2） -->
 <!-- 职责: 列表 / 筛选 / 置顶（进出核心画像）/ 更正（保留版本轨迹）/ 删除（软撤销，立即从召回摘除）；内嵌被遗忘权与已撤销恢复 -->
 <!-- 规则: R8.6.4, T0-T6 字号 / 语义 Token（禁硬编码色值） -->
-<!-- 2026-12-08 UI 优化 Step 2：超长记忆默认折叠到 4 行（点「展开全文」用 CollapseReveal 平滑展开）；核心画像容量条；
-     「活跃记忆总数」与「记忆册可见条数」的统计口径说明；原生 Emoji 换成 SettingsLineIcon。 -->
+<!-- 2026-12-08 UI 优化 Step 2：超长记忆默认折叠到 4 行；核心画像容量条；
+     「活跃记忆总数」与「记忆册可见条数」的统计口径说明；原生 Emoji 换成 SettingsLineIcon。
+     2026-12-08 修复：展开/收起改为单段落容器的 height 过渡（原两个互斥 CollapseReveal 会先塌陷再回弹）。 -->
 <script setup lang="ts">
 import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import {
@@ -20,7 +21,6 @@ import { useTauriEvents } from '@/composables/useTauriEvents'
 import { useConfirm } from '@/composables/useConfirm'
 import { getErrorMessage } from '@/core/errors'
 import MemoryEraseCard from './MemoryEraseCard.vue'
-import CollapseReveal from '@/components/CollapseReveal.vue'
 import SettingsLineIcon from '@/components/SettingsLineIcon.vue'
 
 /** 库内「活跃记忆」总数（anima_stats.active_count）。由宿主传入，用来把两种统计口径并排说清；不传则不显示口径说明。 */
@@ -61,34 +61,110 @@ const historyOpen = ref<Record<string, boolean>>({})
 const histories = ref<Record<string, MemoryVersion[]>>({})
 const showErase = ref(false)
 
-// ── 超长记忆折叠（默认 4 行，点「展开全文」平滑展开）──
+// ── 超长记忆折叠（默认 4 行，点「展开全文」单容器高度过渡）──
 // 是否「超长」靠实测而不是按字数猜：折叠态下比较 scrollHeight / clientHeight。
 // 宽度变化（窗口缩放、子 Tab 从隐藏切回来）靠 ResizeObserver 重测；元素没有布局高度（display:none）时跳过，
 // 避免把已知的「超长」误测成「不超长」。
-const expanded = ref<Record<string, boolean>>({})
+//
+// 展开/收起动画：**只有一个段落容器**，对它自己的 height 做单向过渡。
+// （原实现是两个互斥的 CollapseReveal 上下叠放：离场走 --duration-fast、进场走 --duration-normal，
+//  旧块先快速归零、新块慢速撑开 → 卡片总高度先反向塌陷再回弹，并伴随两段文本交叉闪烁。）
+//   展开：先把高度钉死在当前 4 行高度 → 去掉 .book-clamp（高度被钉住，视觉无跳变）→ 过渡到 scrollHeight → 结束后清掉内联高度；
+//   收起：先钉在当前完整高度 → 过渡到 4 行高度 → 结束后才挂回 .book-clamp 并清掉内联高度（两者同高，无跳变）。
+//   中途再点一次：从「当前实际高度」原地换向，高度始终单向连续变化。
+//   结束靠 transitionend，并用计时器兜底（元素被隐藏 / 打断时 transitionend 不保证触发）。
+//   prefers-reduced-motion：直接跳到终态，不起过渡。
+const CLAMP_LINES = 4 // 与样式里 .book-clamp 的 -webkit-line-clamp 配套：改行数要两处一起改
+const expanded = ref<Record<string, boolean>>({}) // 逻辑状态（aria-expanded / 按钮文案），点击立刻翻转
+const unclamped = ref<Record<string, boolean>>({}) // 视觉状态：.book-clamp 是否已摘掉（展开开始时摘、收起结束时挂）
+const animating = ref<Record<string, boolean>>({}) // 正在过渡：加 .is-animating（overflow:hidden + height 过渡）
 const overflowing = ref<Record<string, boolean>>({})
 const clampEls = new Map<string, HTMLElement>()
+const cancelAnim = new Map<string, () => void>()
 const rootEl = ref<HTMLElement | null>(null)
 let resizeObs: ResizeObserver | null = null
 
 function setClampEl(id: string, el: unknown): void {
+  // 函数式 ref 每次重渲染都会先以 null 再以新 el 重新调用（过渡期间 animating 状态变化也会触发），
+  // 所以这里只维护元素表，绝不能在 null 时打断动画；整体清理在 onBeforeUnmount。
   if (el instanceof HTMLElement) clampEls.set(id, el)
   else clampEls.delete(id)
 }
 
 function measureClamp(): void {
   for (const [id, el] of clampEls) {
-    if (expanded.value[id] || el.clientHeight === 0) continue
+    // 展开态 / 过渡中的元素没有 4 行截断，测了也是假的
+    if (unclamped.value[id] || el.clientHeight === 0) continue
     const over = el.scrollHeight > el.clientHeight + 1
     if (over !== !!overflowing.value[id]) overflowing.value[id] = over
   }
 }
 
+const prefersReducedMotion = (): boolean =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** 等高度过渡结束：transitionend 为准，计时器兜底；返回的函数用来打断（不执行 done）。 */
+function onHeightSettled(el: HTMLElement, done: () => void): () => void {
+  const raw = getComputedStyle(el).transitionDuration // 形如 "0.3s" / "300ms"；jsdom 里是空串 → 用 300ms 兜底
+  const parsed = parseFloat(raw) * (/ms\s*$/.test(raw) ? 1 : 1000)
+  const ms = Number.isFinite(parsed) && parsed > 0 ? parsed : 300
+  let finished = false
+  const finish = () => {
+    if (finished) return
+    finished = true
+    cancel()
+    done()
+  }
+  const onEnd = (ev: TransitionEvent) => { if (ev.target === el && ev.propertyName === 'height') finish() }
+  const timer = setTimeout(finish, ms + 80)
+  const cancel = () => { clearTimeout(timer); el.removeEventListener('transitionend', onEnd) }
+  el.addEventListener('transitionend', onEnd)
+  return () => { finished = true; cancel() }
+}
+
+const animToken = new Map<string, number>() // 连点时作废上一次点击在 await nextTick 之后的续执行
+
 async function toggleExpand(id: string): Promise<void> {
-  expanded.value[id] = !expanded.value[id]
-  // 收起后折叠段落重新挂载，等它落地再测一次
-  await nextTick()
-  measureClamp()
+  const el = clampEls.get(id)
+  const willExpand = !expanded.value[id]
+  expanded.value[id] = willExpand
+  const token = (animToken.get(id) ?? 0) + 1
+  animToken.set(id, token)
+  // 打断上一段未结束的过渡，从它当前的实际高度原地换向（没有过渡时就是当前渲染高度）
+  cancelAnim.get(id)?.()
+  cancelAnim.delete(id)
+  const from = el ? el.getBoundingClientRect().height : 0
+
+  // 没有布局（元素被隐藏）、用户要求减少动态：直接跳到终态
+  if (!el || from <= 0 || prefersReducedMotion()) {
+    if (el) el.style.height = ''
+    unclamped.value[id] = willExpand
+    animating.value[id] = false
+    await nextTick()
+    measureClamp()
+    return
+  }
+
+  el.style.height = `${from}px` // 钉住起始高度（此刻还没有 transition 声明，不会触发动画）
+  animating.value[id] = true
+  if (willExpand) unclamped.value[id] = true // 展开：先摘 .book-clamp，高度已被钉住
+  await nextTick() // 等 .is-animating / .book-clamp 的变化落到 DOM
+  if (animToken.get(id) !== token) return // 期间又点了一次：由那一次接管
+
+  const lineHeight = parseFloat(getComputedStyle(el).lineHeight)
+  const to = willExpand ? el.scrollHeight : lineHeight * CLAMP_LINES
+  const settle = () => {
+    el.style.height = ''
+    if (!willExpand) unclamped.value[id] = false // 收起：过渡结束才挂回 .book-clamp（与 4 行高度一致，无跳变）
+    animating.value[id] = false
+    cancelAnim.delete(id)
+    void nextTick(measureClamp)
+  }
+  if (!Number.isFinite(to) || Math.abs(to - from) < 1) { settle(); return }
+
+  void el.offsetHeight // 强制回流，确保起始高度已生效
+  el.style.height = `${to}px`
+  cancelAnim.set(id, onHeightSettled(el, settle))
 }
 
 let seq = 0 // 丢弃乱序返回的旧请求
@@ -283,6 +359,8 @@ onBeforeUnmount(() => {
   if (reloadTimer) clearTimeout(reloadTimer)
   if (keywordTimer) clearTimeout(keywordTimer)
   resizeObs?.disconnect()
+  for (const cancel of cancelAnim.values()) cancel()
+  cancelAnim.clear()
 })
 
 // 对话里说「忘掉 / 更正」、他窗口擦除、记忆写入都会改列表 —— 一律失效重取（不在本地猜哪一行该改）
@@ -360,17 +438,14 @@ defineExpose({ reload })
           </div>
         </div>
         <template v-else>
-          <!-- 超长条目：折叠段落与全文各包一层 CollapseReveal，同时一收一展，高度从 4 行平滑过渡到全文（opacity + grid-rows）。
-               尚未实测为超长的条目用普通折叠段落，供测量。 -->
-          <template v-if="overflowing[e.id]">
-            <CollapseReveal :open="!expanded[e.id]">
-              <p :ref="(el) => setClampEl(e.id, el)" class="book-content book-clamp">{{ e.content }}</p>
-            </CollapseReveal>
-            <CollapseReveal :open="!!expanded[e.id]">
-              <p :id="`book-full-${e.id}`" class="book-content">{{ e.content }}</p>
-            </CollapseReveal>
-          </template>
-          <p v-else :ref="(el) => setClampEl(e.id, el)" class="book-content book-clamp">{{ e.content }}</p>
+          <!-- 正文始终是同一个 <p>：折叠态带 .book-clamp（4 行截断），展开/收起时只对它自己的 height 做过渡（见 toggleExpand）。
+               超长实测也用它，所以没有「折叠段 / 全文」两份 DOM、也没有挂载/卸载切换。 -->
+          <p
+            :id="`book-full-${e.id}`"
+            :ref="(el) => setClampEl(e.id, el)"
+            class="book-content"
+            :class="{ 'book-clamp': !unclamped[e.id], 'is-animating': !!animating[e.id] }"
+          >{{ e.content }}</p>
           <div class="book-actions">
             <button
               v-if="overflowing[e.id]"
@@ -589,6 +664,14 @@ defineExpose({ reload })
   -webkit-line-clamp: 4;
   line-clamp: 4;
   overflow: hidden;
+}
+
+/* 展开/收起过渡中：高度由 JS 钉在起始值后再改到终值，这里只负责裁剪 + 过渡声明。
+   文字重排高度必须动 height（transform/opacity 做不到让下方内容跟着上下移动），这是这个组件唯一一处布局类过渡；
+   时长/缓动走 Token，展开和收起同一个时长（不再一快一慢）；reduced-motion 由 JS 直接跳终态，全局兑底再把时长压到 0.01ms。 */
+.book-content.is-animating {
+  overflow: hidden;
+  transition: height var(--duration-normal) var(--ease-out);
 }
 
 .book-warn {

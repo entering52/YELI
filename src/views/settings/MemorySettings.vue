@@ -215,23 +215,26 @@ onUnmounted(() => {
 
 <template>
   <div class="settings-page memory-page">
-    <SettingsPageHeader title="记忆管理" desc="管理夜璃的 Anima 记忆系统——查看、搜索与反思。" />
+    <!-- 页头 + 子 Tab 一起固定在滚动区顶部：向下滚动长子视图（如「引擎与数据」）时它们不再被上边缘裁掉一半 -->
+    <div class="memory-head">
+      <SettingsPageHeader title="记忆管理" desc="管理夜璃的 Anima 记忆系统——查看、搜索与反思。" />
 
-    <!-- 子 Tab：沿用设置窗的分段控件，选中态走品牌强调色；切换渐入见 .memory-panel -->
-    <div class="seg-group memory-tabs" role="tablist" aria-label="记忆管理分区" @keydown="onTabKeydown">
-      <button
-        v-for="t in MEMORY_TABS"
-        :id="`mem-tab-${t.id}`"
-        :key="t.id"
-        type="button"
-        role="tab"
-        class="seg-btn"
-        :class="{ active: activeTab === t.id }"
-        :aria-selected="activeTab === t.id"
-        :aria-controls="`mem-panel-${t.id}`"
-        :tabindex="activeTab === t.id ? 0 : -1"
-        @click="activeTab = t.id"
-      >{{ t.label }}</button>
+      <!-- 子 Tab：沿用设置窗的分段控件，选中态走品牌强调色；切换渐入见 .memory-panel -->
+      <div class="seg-group memory-tabs" role="tablist" aria-label="记忆管理分区" @keydown="onTabKeydown">
+        <button
+          v-for="t in MEMORY_TABS"
+          :id="`mem-tab-${t.id}`"
+          :key="t.id"
+          type="button"
+          role="tab"
+          class="seg-btn"
+          :class="{ active: activeTab === t.id }"
+          :aria-selected="activeTab === t.id"
+          :aria-controls="`mem-panel-${t.id}`"
+          :tabindex="activeTab === t.id ? 0 : -1"
+          @click="activeTab = t.id"
+        >{{ t.label }}</button>
+      </div>
     </div>
 
     <!-- ── 子视图 1：记忆册 ── -->
@@ -384,6 +387,20 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 页头 + 子 Tab 的固定区。滚动容器是 SettingsView 的 .settings-content（整个设置窗只有这一处滚动，所以用 sticky 而不是在本页再开一个嵌套滚动区）。
+   · 静止时不动布局（没有负 margin / 额外 padding，也不会压住上方的降级 banner），与其他设置页顶部留白一致。
+   · top:12px 贴顶时留 12px 呼吸空隙；那 12px 条带用向上的 box-shadow（纯色、不模糊）盖住，滚过的正文不会从空隙里透出来。
+   · 必须有不透明底色（与 .settings-container 同色）。
+   · display:flow-root：把 .memory-tabs 的 margin-bottom 关在头部盒子里，否则它会穿透头部底边、贴顶时漏出一条透明缝。 */
+.memory-head {
+  position: sticky;
+  top: 12px;
+  z-index: var(--z-raised);
+  display: flow-root;
+  background: var(--clr-surface-container-lowest);
+  box-shadow: 0 -12px 0 0 var(--clr-surface-container-lowest);
+}
+
 /* 子 Tab 条：沿用共享的 .seg-group / .seg-btn（settings-shared.css），这里只管和页头、内容的间距 */
 .memory-tabs {
   margin-bottom: 16px;

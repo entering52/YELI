@@ -171,4 +171,17 @@ describe('子 Tab 切换动效', () => {
     expect(body).toContain('animation: yeli-fade-rise var(--duration-fast) var(--ease-out)')
     expect(body).not.toMatch(/\b(both|forwards)\b/)
   })
+
+  it('记忆管理页头 + 子 Tab 用 sticky 固定：不透明底色、往上盖住 12px 空隙、flow-root 关住子 Tab 的外边距、没有负 margin（不压降级 banner）', () => {
+    const src = read('src/views/settings/MemorySettings.vue')
+    const body = ruleBody(stripCssComments(src.slice(src.indexOf('<style scoped>'))), '.memory-head')
+    expect(body).toMatch(/position:\s*sticky/)
+    expect(body).toMatch(/top:\s*12px/)
+    expect(body).toMatch(/z-index:\s*var\(--z-raised\)/)
+    expect(body).toMatch(/display:\s*flow-root/)
+    expect(body).toMatch(/background:\s*var\(--clr-surface-container-lowest\)/)
+    expect(body).toMatch(/box-shadow:\s*0 -12px 0 0 var\(--clr-surface-container-lowest\)/)
+    expect(body).not.toMatch(/margin-top:\s*-/)
+    expect(body).not.toMatch(/transition|animation/)
+  })
 })

@@ -59,6 +59,18 @@ describe('记忆管理页 · 3 个子 Tab', () => {
     expect(hidden('data')).toBe(true)
   })
 
+  it('页头与子 Tab 栏一起放进固定区 .memory-head（sticky），三个子视图在它之外：长子视图滚动时头部不被顶边裁切', () => {
+    const page = w.get('.memory-page').element
+    const head = w.get('.memory-head')
+    expect(head.find('[role="tablist"]').exists()).toBe(true)
+    expect(head.html()).toContain('记忆管理') // shallow 下页头是桩，标题在 title 属性里
+    for (const id of ['book', 'mood', 'data'] as const) {
+      expect(head.find(`#mem-panel-${id}`).exists()).toBe(false)
+      expect(panel(id).element.parentElement).toBe(page)
+    }
+    expect(page.firstElementChild).toBe(head.element) // 头部在所有子视图之前
+  })
+
   it('每个 Tab 都对应一个带 aria 关联的 tabpanel', () => {
     for (const id of ['book', 'mood', 'data'] as const) {
       expect(w.get(`#mem-tab-${id}`).attributes('aria-controls')).toBe(`mem-panel-${id}`)
