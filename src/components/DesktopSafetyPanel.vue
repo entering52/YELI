@@ -103,7 +103,7 @@ function onHelpFocusOut(e: FocusEvent) {
 /* 中性表面与语义警告，不以登记数量暗示执行状态。 */
 .desktop-safety {
   flex-shrink: 0;
-  padding: var(--spacing-sm) var(--spacing-md);
+  padding: 6px var(--spacing-md);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
   background: var(--surface-0);

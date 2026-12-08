@@ -126,7 +126,7 @@
 /* ═══ 空态 ═══ */
 :where(.agent-space) .empty-state {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 28px 20px;
+  padding: 22px 20px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-xl);
   text-align: center;
@@ -172,10 +172,10 @@
   flex: 1; min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 16px 16px calc(var(--as-nav-h) + var(--as-nav-gap) + 16px);
+  padding: 12px 16px calc(var(--as-nav-h) + var(--as-nav-gap) + 16px);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   overscroll-behavior: contain;
 }
 
@@ -194,5 +194,5 @@
 }
 
 @media (max-width: 380px) {
-  :where(.agent-space) .content { padding: 12px 12px calc(var(--as-nav-h) + var(--as-nav-gap) + 16px); gap: 16px; }
+  :where(.agent-space) .content { padding: 10px 12px calc(var(--as-nav-h) + var(--as-nav-gap) + 16px); gap: 14px; }
 }

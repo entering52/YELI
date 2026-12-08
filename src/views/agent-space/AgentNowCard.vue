@@ -130,7 +130,7 @@ const pips = computed<string[]>(() => {
   background: var(--surface-0);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
-  padding: 20px;
+  padding: 16px;
   overflow: hidden;
   box-shadow: var(--shadow-sm);
   transition: border-color var(--duration-normal);
@@ -161,7 +161,7 @@ const pips = computed<string[]>(() => {
 
 .now-head {
   display: flex; align-items: center; gap: 8px;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
 }
 
 .now-label {
@@ -315,7 +315,7 @@ const pips = computed<string[]>(() => {
 
 .workspace-stats {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 20px 0 0; padding-top: 16px; border-top: 1px solid var(--border-default);
+  margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border-default);
 }
 
 .workspace-stats > div { padding-left: 16px; border-left: 1px solid var(--border-default); }
@@ -344,7 +344,7 @@ const pips = computed<string[]>(() => {
 }
 
 @media (max-width: 380px) {
-  .now-card { padding: 16px; }
+  .now-card { padding: 14px; }
   .standby-mark { width: 48px; height: 48px; }
   .workspace-stats > div { padding-left: 12px; }
 }

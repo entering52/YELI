@@ -41,6 +41,10 @@ const aiProviders = ref<ProviderConfig[]>([
 ])
 const activeAiId = ref('1')
 const currentEditAi = ref<ProviderConfig | null>(null)
+/** 编辑页标题「新增引擎 / 编辑引擎」的依据：显式标记，不能靠 id 前缀猜。
+ *  新建引擎的 id 本身就是 `ai_<timestamp>`，保存后再点「编辑」时 id 前缀不变，
+ *  按前缀判断会让已存在的引擎永远显示成「新增引擎」。 */
+const isNewAi = ref(false)
 // 异步按钮成功态的短暂确认反馈（~1.5s）：key = 'save'（编辑页保存）/ 'test'（测试连通性）
 const { flash, isFlashing } = useSuccessFlash()
 const isTesting = ref(false)
@@ -172,8 +176,9 @@ const saveAiProviders = async () => {
     testResult.value = { status: 'error', message: `配置保存失败: ${getErrorMessage(err)}` }
   }
 }
-const createNewAi = () => { currentEditAi.value = { id: 'ai_' + Date.now(), name: '新建 AI 引擎', provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: '', modelName: '', apiKeyExists: false, temperature: null, thinkingLevel: '', maxTokens: null }; resetModelState() }
+const createNewAi = () => { isNewAi.value = true; currentEditAi.value = { id: 'ai_' + Date.now(), name: '新建 AI 引擎', provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: '', modelName: '', apiKeyExists: false, temperature: null, thinkingLevel: '', maxTokens: null }; resetModelState() }
 const editAi = (ai: ProviderConfig) => {
+  isNewAi.value = false
   _skipProviderWatch = true
   // 已存密钥的引擎：注入掩码哨兵值，输入框显示 48 个圆点（原生 password 掩码效果）
   currentEditAi.value = { ...ai, apiKey: ai.apiKeyExists ? API_KEY_MASK : '' }
@@ -219,6 +224,8 @@ const confirmSaveEditAi = async () => {
   const index = aiProviders.value.findIndex(a => a.id === editId)
   if (index >= 0) aiProviders.value[index] = { ...currentEditAi.value!, apiKey: '' }
   else { aiProviders.value.push({ ...currentEditAi.value!, apiKey: '' }); activeAiId.value = editId }
+  // 已写入列表：保存后留在编辑页时，它就是「已有引擎」了，标题随之变「编辑引擎」
+  isNewAi.value = false
   await saveAiProviders()
   if (typedKey) {
     try {
@@ -318,7 +325,7 @@ defineExpose({ loadAiProviders })
     </div>
 
     <div v-else class="ai-edit-view">
-      <SettingsPageHeader :title="currentEditAi.id.startsWith('ai_') ? '新增引擎' : '编辑引擎'">
+      <SettingsPageHeader :title="isNewAi ? '新增引擎' : '编辑引擎'">
         <template #actions>
           <button class="back-btn" @click="currentEditAi = null"> 返回 </button>
           <button

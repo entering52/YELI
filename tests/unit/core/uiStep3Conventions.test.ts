@@ -173,12 +173,22 @@ describe('任务 3 · AgentSpaceView 拆分', () => {
   it('底栏遮挡修复：.content 底部 padding = 导航高度 + 间距 + 16px 安全间距（两档宽度都留）', () => {
     const css = read('src/styles/agent-space-shared.css')
     const content = rule(css, ':where(.agent-space) .content')
-    expect(content).toMatch(/padding:\s*16px 16px calc\(var\(--as-nav-h\) \+ var\(--as-nav-gap\) \+ 16px\)/)
-    expect(css).toMatch(/max-width: 380px\)\s*\{\s*:where\(\.agent-space\) \.content \{ padding: 12px 12px calc\(var\(--as-nav-h\) \+ var\(--as-nav-gap\) \+ 16px\)/)
+    expect(content).toMatch(/padding:\s*12px 16px calc\(var\(--as-nav-h\) \+ var\(--as-nav-gap\) \+ 16px\)/)
+    expect(css).toMatch(/max-width: 380px\)\s*\{\s*:where\(\.agent-space\) \.content \{ padding: 10px 12px calc\(var\(--as-nav-h\) \+ var\(--as-nav-gap\) \+ 16px\)/)
     // 导航自身高度 / 外边距与 Token 同源：46 = 4×2 + 36 + 2；margin-bottom = 12
     const nav = style(read('src/views/agent-space/AgentBottomNav.vue'))
     expect(rule(nav, '.bottom-nav')).toMatch(/margin:\s*0 16px 12px/)
     expect(rule(nav, '.seg-item')).toMatch(/min-height:\s*36px/)
+  })
+
+  it('默认窗口高度首屏要能完整露出空态里的「+ 手动添加待办」：工作台垂直间距已收紧（分值锁，防止被悄悄放回去）', () => {
+    const shared = read('src/styles/agent-space-shared.css')
+    expect(rule(shared, ':where(.agent-space) .content')).toMatch(/gap:\s*16px/)
+    expect(rule(shared, ':where(.agent-space) .empty-state')).toMatch(/padding:\s*22px 20px/)
+    const now = style(read('src/views/agent-space/AgentNowCard.vue'))
+    expect(rule(now, '.now-card')).toMatch(/padding:\s*16px/)
+    expect(rule(now, '.now-head')).toMatch(/margin-bottom:\s*14px/)
+    expect(style(read('src/components/DesktopSafetyPanel.vue'))).toMatch(/\.desktop-safety \{[^}]*padding:\s*6px var\(--spacing-md\)/)
   })
 
   it('顶栏只留状态点：没有文字状态，状态文案只作 tooltip / 读屏；运行中的光环只动 transform / opacity', () => {
