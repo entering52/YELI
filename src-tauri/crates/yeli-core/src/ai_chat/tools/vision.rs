@@ -155,22 +155,113 @@ async fn read_image_file(
     ))
 }
 
-/// GDI 截屏主屏 → RGBA 像素 + 尺寸
+/// 单次截屏的像素数上限（8K×8K 级，RGBA 约 256MiB）：挡住「脏矩形 / 溢出尺寸」把内存吃光。
+const MAX_CAPTURE_PIXELS: u64 = 64 * 1024 * 1024;
+
+/// 截屏尺寸校验（纯函数，各平台可测）：宽高必须为正，且像素总数不超上限。
+fn validate_capture_size(w: i32, h: i32) -> Result<(), String> {
+    if w <= 0 || h <= 0 {
+        return Err(format!("截屏尺寸无效：{w}x{h}"));
+    }
+    if (w as u64) * (h as u64) > MAX_CAPTURE_PIXELS {
+        return Err(format!("截屏尺寸过大：{w}x{h}"));
+    }
+    Ok(())
+}
+
+/// 显示器矩形 (left, top, right, bottom) → 截屏参数 (left, top, w, h)。
+/// 退化 / 反向 / 溢出的矩形返回 None（调用方回退主屏）。
+fn monitor_capture_rect(l: i32, t: i32, r: i32, b: i32) -> Option<(i32, i32, i32, i32)> {
+    let w = r.checked_sub(l)?;
+    let h = b.checked_sub(t)?;
+    (w > 0 && h > 0).then_some((l, t, w, h))
+}
+
+/// GDI 截屏主屏 → RGBA 像素 + 尺寸（主屏恒在虚拟桌面原点 (0,0)）
 #[cfg(windows)]
 fn capture_primary_screen() -> Result<(Vec<u8>, i32, i32), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics;
+    // SAFETY: 只读系统度量查询。
+    let (w, h) = unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) }; // SM_CXSCREEN / SM_CYSCREEN
+    if w <= 0 || h <= 0 {
+        return Err("获取屏幕尺寸失败".into());
+    }
+    capture_rect_rgba(0, 0, w, h)
+}
+
+/// `hwnd` 所在显示器的完整矩形（虚拟桌面坐标）；句柄为 0 / 查询失败 → None。
+#[cfg(windows)]
+fn monitor_rect_for_hwnd(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    if hwnd == 0 {
+        return None;
+    }
+    // SAFETY: MonitorFromWindow 对失效句柄按 DEFAULTTONEAREST 返回最近显示器（不会崩溃）；
+    // MONITORINFO 为纯数据结构，cbSize 按要求填写后由系统写入。
+    unsafe {
+        let mon = MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST);
+        if mon.is_null() {
+            return None;
+        }
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(mon, &mut mi) == 0 {
+            return None;
+        }
+        let r = mi.rcMonitor;
+        monitor_capture_rect(r.left, r.top, r.right, r.bottom)
+    }
+}
+
+/// 截取 `hwnd` 所在**显示器**的全屏画面 → 内存 RGBA + 尺寸（不编码、不落盘）。
+/// 副屏上的窗口截的是副屏而不是主屏；`hwnd == 0` 或显示器查询失败时安全回退主屏。
+/// 非 Windows 平台返回明确错误。
+pub(crate) fn capture_monitor_rgba_for_hwnd(hwnd: isize) -> Result<(Vec<u8>, i32, i32), String> {
+    #[cfg(windows)]
+    {
+        match monitor_rect_for_hwnd(hwnd) {
+            Some((l, t, w, h)) => capture_rect_rgba(l, t, w, h),
+            None => capture_primary_screen(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+        Err("当前平台不支持截屏（仅 Windows）".into())
+    }
+}
+
+/// GDI 截取虚拟桌面上的一块矩形 → RGBA 像素 + 尺寸。
+/// 坐标是虚拟桌面坐标（副屏可为负值）；宽高必须为正且不超 `MAX_CAPTURE_PIXELS`。
+pub(crate) fn capture_rect_rgba(
+    left: i32,
+    top: i32,
+    w: i32,
+    h: i32,
+) -> Result<(Vec<u8>, i32, i32), String> {
+    validate_capture_size(w, h)?;
+    #[cfg(windows)]
+    {
+        capture_rect_gdi(left, top, w, h)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (left, top);
+        Err("当前平台不支持截屏（仅 Windows）".into())
+    }
+}
+
+#[cfg(windows)]
+fn capture_rect_gdi(left: i32, top: i32, w: i32, h: i32) -> Result<(Vec<u8>, i32, i32), String> {
     use windows_sys::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
         DIB_RGB_COLORS, RGBQUAD, SRCCOPY,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics;
 
     unsafe {
-        let w = GetSystemMetrics(0); // SM_CXSCREEN
-        let h = GetSystemMetrics(1); // SM_CYSCREEN
-        if w <= 0 || h <= 0 {
-            return Err("获取屏幕尺寸失败".into());
-        }
         let screen_dc = GetDC(std::ptr::null_mut());
         if screen_dc.is_null() {
             return Err("GetDC 失败".into());
@@ -180,7 +271,17 @@ fn capture_primary_screen() -> Result<(Vec<u8>, i32, i32), String> {
         let old = SelectObject(mem_dc, bmp);
 
         // SRCCOPY | CAPTUREBLT：含层叠窗口（部分硬件光标不捕获，属正常行为）
-        let blit = BitBlt(mem_dc, 0, 0, w, h, screen_dc, 0, 0, SRCCOPY | CAPTUREBLT);
+        let blit = BitBlt(
+            mem_dc,
+            0,
+            0,
+            w,
+            h,
+            screen_dc,
+            left,
+            top,
+            SRCCOPY | CAPTUREBLT,
+        );
 
         let mut ok = blit != 0;
         let mut rgba: Vec<u8> = Vec::new();
@@ -243,7 +344,7 @@ fn capture_primary_screen() -> Result<(Vec<u8>, i32, i32), String> {
 }
 
 /// RGBA → PNG
-fn encode_png(rgba: &[u8], w: i32, h: i32) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(rgba: &[u8], w: i32, h: i32) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
         let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
@@ -268,7 +369,7 @@ struct Shot {
 }
 
 /// 截屏落盘：`{path?: string}`（默认 {appData}/screenshots/shot_<ts>.png）。
-/// action=screenshot 与环境感知（`session_loop::perception`）共用同一条 GDI+PNG 路径。
+/// 仅 action=screenshot 使用（主屏）；环境感知 L2 直接走 `capture_monitor_rgba_for_hwnd` 的内存路径。
 async fn capture_shot(
     args: &str,
     workspace: &str,
@@ -305,23 +406,6 @@ async fn capture_shot(
         let _ = out_path;
         Err("当前平台不支持截屏（仅 Windows）".into())
     }
-}
-
-/// 仅截屏落盘、不入库（环境感知用：自己 admit 并在摘要后清理）。返回人读回执。
-pub(crate) async fn execute_screenshot_tool(
-    args: &str,
-    workspace: &str,
-    app_data: &Path,
-    grant: &crate::ai_chat::tools::path_gate::PathGrant,
-) -> Result<String, String> {
-    let shot = capture_shot(args, workspace, app_data, grant).await?;
-    Ok(format!(
-        "截屏完成：{}\n尺寸 {}x{}，PNG {} 字节。",
-        shot.path.display(),
-        shot.width,
-        shot.height,
-        shot.png.len()
-    ))
 }
 
 /// `vision` 的 screenshot action：截屏落盘 → 规范化入库 → 返回 `[image:sha256:...]` 引用
@@ -450,9 +534,89 @@ mod tests {
         assert!(err.contains("file_path"), "{err}");
     }
 
+    #[test]
+    fn test_validate_capture_size_rejects_bad_rects() {
+        assert!(validate_capture_size(1920, 1080).is_ok());
+        for (w, h) in [(0, 10), (10, 0), (-1, 10), (10, -5), (0, 0), (i32::MIN, 1)] {
+            let e = validate_capture_size(w, h).unwrap_err();
+            assert!(e.contains("无效"), "{w}x{h}: {e}");
+        }
+        // 像素总数超上限（用 u64 乘法，i32::MAX² 也不溢出）
+        for (w, h) in [(i32::MAX, i32::MAX), (16_385, 16_385)] {
+            let e = validate_capture_size(w, h).unwrap_err();
+            assert!(e.contains("过大"), "{w}x{h}: {e}");
+        }
+        assert!(validate_capture_size(8192, 8192).is_ok(), "恰到上限放行");
+    }
+
+    /// 参数校验先于任何平台调用：脏参数在各平台都是 Err，不会碰 GDI。
+    #[test]
+    fn test_capture_rect_rgba_validates_before_capturing() {
+        assert!(capture_rect_rgba(0, 0, 0, 100)
+            .unwrap_err()
+            .contains("无效"));
+        assert!(capture_rect_rgba(-1920, 0, 100, -1)
+            .unwrap_err()
+            .contains("无效"));
+        assert!(capture_rect_rgba(0, 0, i32::MAX, i32::MAX)
+            .unwrap_err()
+            .contains("过大"));
+    }
+
+    #[test]
+    fn test_monitor_capture_rect_handles_secondary_and_degenerate() {
+        // 主屏 / 右侧副屏 / 左侧副屏（负坐标）
+        assert_eq!(
+            monitor_capture_rect(0, 0, 1920, 1080),
+            Some((0, 0, 1920, 1080))
+        );
+        assert_eq!(
+            monitor_capture_rect(1920, 0, 3840, 1080),
+            Some((1920, 0, 1920, 1080))
+        );
+        assert_eq!(
+            monitor_capture_rect(-1280, -200, 0, 824),
+            Some((-1280, -200, 1280, 1024))
+        );
+        // 退化 / 反向 / 溢出 → None（调用方回退主屏）
+        assert_eq!(monitor_capture_rect(0, 0, 0, 1080), None);
+        assert_eq!(monitor_capture_rect(100, 0, 50, 10), None);
+        assert_eq!(monitor_capture_rect(i32::MIN, 0, i32::MAX, 10), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn test_capture_is_a_clear_error_off_windows() {
+        assert!(capture_monitor_rgba_for_hwnd(0)
+            .unwrap_err()
+            .contains("仅 Windows"));
+        assert!(capture_rect_rgba(0, 0, 10, 10)
+            .unwrap_err()
+            .contains("仅 Windows"));
+    }
+
     #[cfg(windows)]
     mod screenshot_tests {
         use super::super::*;
+
+        /// hwnd=0 / 无效句柄 → 回退主屏（或最近显示器），尺寸与像素长度自洽；
+        /// 无桌面会话环境（纯 CI）跳过而非失败。
+        #[test]
+        fn test_capture_monitor_for_hwnd_falls_back_safely() {
+            for hwnd in [0isize, 0x7fff_ffff] {
+                match capture_monitor_rgba_for_hwnd(hwnd) {
+                    Ok((rgba, w, h)) => {
+                        assert!(w > 0 && h > 0, "hwnd={hwnd:#x}");
+                        assert_eq!(rgba.len(), (w as usize) * (h as usize) * 4);
+                    }
+                    Err(e) => eprintln!("capture skipped: {e}"),
+                }
+            }
+            // 主屏小块真实截取：origin 取 (0,0) 一块 8x8，像素长度严格等于 w*h*4
+            if let Ok((rgba, w, h)) = capture_rect_rgba(0, 0, 8, 8) {
+                assert_eq!((w, h, rgba.len()), (8, 8, 8 * 8 * 4));
+            }
+        }
 
         #[test]
         fn test_encode_png_roundtrip() {

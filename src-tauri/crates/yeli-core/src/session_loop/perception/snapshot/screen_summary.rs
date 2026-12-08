@@ -134,9 +134,70 @@ impl Drop for ScreenSummaryFlightGuard {
     }
 }
 
+/// 切窗 settle 防抖：静候 `settle`（生产为 `SCREEN_SETTLE`）后再复核授权。
+/// 它只能在 `while_screen_authorized` 里跑：等待期间再次切窗 / 撤权 / 停机 / TTL 到点都会立即丢弃这个 future（不等满）；
+/// 等满后返回最新的授权结论——`false` 表示过渡期内上下文已变，调用方不得截屏。
+pub(super) async fn settle_then_recheck(
+    settle: Duration,
+    mut authorized: impl FnMut() -> bool,
+) -> bool {
+    tokio::time::sleep(settle).await;
+    authorized()
+}
+
+/// L2 截屏前半段：settle 防抖 → 内存截屏（前台窗口所在显示器）+ dHash → 静止跳过 → 内存 PNG 编码。
+/// 每一步之后都复核授权；`Ok(None)` = 撤权/过期/切窗/画面静止（调用方不得继续，也不调 VLM）。
+/// 整段在 `while_screen_authorized` 内跑，再次切窗/撤权/停机/TTL 到点会直接丢弃这个 future。
+pub(super) async fn capture_screen_png<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    cache: &EnvSnapshotCache,
+    ticket: &ScreenSummaryTicket,
+) -> Result<Option<(Vec<u8>, ScreenFingerprint)>, String> {
+    use crate::ai_chat::tools::vision::{capture_monitor_rgba_for_hwnd, encode_png};
+
+    if !screen_summary_authorized(app, cache, ticket) {
+        return Ok(None);
+    }
+    // 1) 切窗 settle：刚切窗时过渡动画未稳，截到的可能是半帧；等待可被撤权/再次切窗取消。
+    if !settle_then_recheck(SCREEN_SETTLE, || {
+        screen_summary_authorized(app, cache, ticket)
+    })
+    .await
+    {
+        return Ok(None);
+    }
+    // 2) 内存截屏 + 指纹。GDI 与像素遍历都是同步慢段，放 blocking 线程，不占 async worker；
+    //    future 被取消时线程跑完即丢结果（select 无法抢占同步段）。
+    let hwnd = ticket.context.hwnd;
+    let (rgba, width, height, fp) = tokio::task::spawn_blocking(move || {
+        let (rgba, w, h) = capture_monitor_rgba_for_hwnd(hwnd)?;
+        let fp = ScreenFingerprint::of_rgba(&rgba, w, h).ok_or("画面指纹计算失败")?;
+        Ok::<_, String>((rgba, w, h, fp))
+    })
+    .await
+    .map_err(|e| format!("截屏任务: {e}"))?
+    .map_err(|e| format!("截屏: {e}"))?;
+    if !screen_summary_authorized(app, cache, ticket) {
+        return Ok(None);
+    }
+    // 3) 静止跳过：只读判定，不续期摘要与 TTL；摘要过期后下一轮必然重新调用。
+    if cache.should_skip_static_shot(ticket, &fp, Instant::now()) {
+        return Ok(None);
+    }
+    // 4) 内存 PNG 编码（同样是同步慢段）；编码完成后先撤权检查，再允许 admit 落附件库。
+    let bytes = tokio::task::spawn_blocking(move || encode_png(&rgba, width, height))
+        .await
+        .map_err(|e| format!("PNG 编码任务: {e}"))?
+        .map_err(|e| format!("PNG 编码: {e}"))?;
+    if !screen_summary_authorized(app, cache, ticket) {
+        return Ok(None);
+    }
+    Ok(Some((bytes, fp)))
+}
+
 /// L2 摘要任务（sampler spawn；完成时复位 inflight）。
-/// 截屏经 `execute_screenshot_tool`（复用 GDI + PNG 编码 + 临时落盘），
-/// 再 read 供 admit 规范化。全链路失败均静默（warn 日志一次）。
+/// 截屏走内存路径（`capture_monitor_rgba_for_hwnd`：前台窗口所在显示器），不再落盘；
+/// 编码前先做 dHash 差分，静止画面跳过 PNG/admit/VLM（见 `screen_diff`）。全链路失败均静默（warn 日志一次）。
 pub(super) fn spawn_screen_summary<R: tauri::Runtime>(
     app: &AppHandle<R>,
     cache: EnvSnapshotCache,
@@ -156,10 +217,10 @@ pub(super) fn spawn_screen_summary<R: tauri::Runtime>(
         .await
         .unwrap_or(Ok(None));
         match result {
-            Ok(Some(summary)) => {
-                cache.merge_screen_summary(&app, &ticket, summary);
+            Ok(Some(out)) => {
+                cache.merge_screen_summary(&app, &ticket, out);
             }
-            Ok(None) => {} // 正常撤权/过期/切窗，不新增遥测或失败日志。
+            Ok(None) => {} // 正常撤权/过期/切窗/静止跳过，不新增遥测或失败日志。
             Err(e) => {
                 // 失败不清旧摘要（快照维持上次内容）。日志去重（code review #3）：
                 // 同失败原因只 warn 首次，后续降 debug——VLM 不支持图片等持续性

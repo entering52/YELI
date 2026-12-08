@@ -39,9 +39,11 @@ use crate::session_loop::perception::types::{
 use crate::session_loop::perception::win_events::{self, PumpControl};
 use ts_rs::TS;
 
+mod screen_diff;
 mod screen_state;
 mod screen_summary;
 
+use screen_diff::*;
 use screen_state::*;
 use screen_summary::*;
 
@@ -2091,6 +2093,7 @@ fn sweep_pending_screen_refs() {
 }
 
 /// 清扫崩溃残留的感知临时截图（F5 修复）：%TEMP%/yeli_env_perceive_*.png。
+/// 现在 L2 截屏已全程在内存中、不再写这类文件；保留本清扫只为收拾**旧版本**崩溃留下的明文截图（一次性迁移，之后可删）。
 /// 正常路径 admit 后即删；进程在写入与删除之间崩溃/被强杀会留下明文截图——
 /// 采样线程启动时一次扫描（专属前缀，不触碰其他临时文件）。
 fn sweep_stale_shots() {
@@ -2108,58 +2111,31 @@ fn sweep_stale_shots() {
     }
 }
 
-/// 截屏 → VLM 一句话摘要；撤权/过期返回 None，失败返回 Err，旧摘要也受 TTL 约束。
+/// 截屏 → VLM 一句话摘要；撤权/过期/画面静止返回 None，失败返回 Err，旧摘要也受 TTL 约束。
+///
+/// 流程：`capture_screen_png`（settle 防抖 → 内存截屏 + dHash → 静止跳过 → 内存 PNG 编码，
+/// 每步之后复核授权，见 `screen_summary.rs`）→ admit → VLM。成功时随摘要回传本帧指纹。
 async fn run_screen_summary<R: tauri::Runtime>(
     app: &AppHandle<R>,
     cache: &EnvSnapshotCache,
     ticket: &ScreenSummaryTicket,
-) -> Result<Option<String>, String> {
+) -> Result<Option<L2Summary>, String> {
     use crate::ai_chat::types::{AgentMode, ChatMessage, ChatRequest, TurnKind};
     use crate::runtime::turn::{build_env_block, resolve_provider_and_workspace};
 
-    // 1) 截屏落系统临时目录（复用 vision 工具的 GDI+PNG 截屏路径；
-    //    uuid 命名防并发冲突，任务尾部统一清理——截图不残留）
-    let tmp_dir = std::env::temp_dir();
-    let shot_path = tmp_dir.join(format!("yeli_env_perceive_{}.png", uuid::Uuid::new_v4()));
-    let workspace = tmp_dir.to_string_lossy().to_string();
-    let args = serde_json::json!({ "path": shot_path.to_string_lossy() }).to_string();
-    if !screen_summary_authorized(app, cache, ticket) {
+    let Some((bytes, fp)) = capture_screen_png(app, cache, ticket).await? else {
         return Ok(None);
-    }
-    let shot = crate::ai_chat::tools::vision::execute_screenshot_tool(
-        &args,
-        &workspace,
-        &tmp_dir,
-        // 内部感知截图（非 agent 工具调用）：目标是自建临时目录，无越界授权需求
-        &crate::ai_chat::tools::path_gate::PathGrant::none(),
-    )
-    .await;
-    if let Err(e) = shot {
-        let _ = std::fs::remove_file(&shot_path);
-        return Err(format!("截屏: {e}"));
-    }
-
-    // 2) admit 规范化 + 引用（content-addressed；长边 ≤2048px、≤2MiB 重编码）。
-    //    admit 落库后即删临时截图；附件库副本由 ScreenRefGuard 在请求结束时移除
-    //    （F1 修复：屏幕截图只活在摘要请求体内，不永久留档——Drop 守护覆盖
-    //    本函数全部 `?` 早退路径，panic/取消同样触发）
-    //    M5 修复：read 失败也先删临时文件再传播错误（原 `?` 早退发生在
-    //    remove_file 之前，Windows 上 AV/索引器短暂锁文件会导致 %TEMP% 泄漏）。
-    let bytes = std::fs::read(&shot_path);
-    let _ = std::fs::remove_file(&shot_path);
-    let bytes = bytes.map_err(|e| format!("读取截图: {e}"))?;
-    // 截图/PNG 编码是同步慢段，select 无法在其内部抢占；结束后先撤权检查，
-    // 再允许 admit 落附件库。临时原图已在上面删除，拒绝时不产生新引用。
-    if !screen_summary_authorized(app, cache, ticket) {
-        return Ok(None);
-    }
+    };
+    // admit 规范化 + 引用（content-addressed；长边 ≤2048px、≤2MiB 重编码）。
+    // 屏幕截图只活在摘要请求体内，不永久留档——附件库副本由 ScreenRefGuard 在请求结束时移除
+    //（F1 修复：Drop 守护覆盖本函数全部 `?` 早退路径，panic/取消同样触发）。原图不再落 %TEMP%。
     let img_ref = crate::ai_chat::tools::image_store::admit(&bytes)
         .map_err(|e| format!("图片规范化: {e}"))?;
     // M4 修复：请求发出前登记 journal——进程崩溃时启动清扫按此删除附件库副本
     journal_add(&img_ref.id);
     let _screen_ref = ScreenRefGuard(img_ref.id.clone());
 
-    // 3) 摘要请求（provider 快照 + 图片标记；空工具集）
+    // 摘要请求（provider 快照 + 图片标记；空工具集）
     //    F4 修复：env 块与 workspace 用真实工作区（resolve 返回值），
     //    不再把 %TEMP% 临时目录泄进系统消息
     let (provider, workspace) = resolve_provider_and_workspace(app)
@@ -2191,7 +2167,7 @@ async fn run_screen_summary<R: tauri::Runtime>(
         agent_mode: AgentMode::Minimal,
     };
 
-    // 4) provider 解析含 await，不能沿用截图前的授权；紧贴出站重新核验。
+    // provider 解析含 await，不能沿用截图前的授权；紧贴出站重新核验。
     if !screen_summary_authorized(app, cache, ticket) {
         return Ok(None); // ScreenRefGuard 清除引用；不把截图发给 provider。
     }
@@ -2215,7 +2191,10 @@ async fn run_screen_summary<R: tauri::Runtime>(
     if one_line.is_empty() {
         return Err("VLM 返回空摘要".into());
     }
-    Ok(Some(one_line))
+    Ok(Some(L2Summary {
+        text: one_line,
+        shot: fp,
+    }))
 }
 #[cfg(test)]
 mod care_dedupe_tests;

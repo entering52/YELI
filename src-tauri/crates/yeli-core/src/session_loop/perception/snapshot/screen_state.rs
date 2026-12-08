@@ -35,6 +35,8 @@ pub(super) struct SnapshotState {
     pub(super) context: Option<ScreenContext>,
     pub(super) sampled_at: Option<Instant>,
     pub(super) summary_ticket: Option<ScreenSummaryTicket>,
+    /// 上次摘要成功回写时的（上下文, 画面指纹）；与摘要同生同灭（`clear_summary` 一并清）。
+    pub(super) last_shot: Option<SummarizedShot>,
     pub(super) summary_dirty: bool,
     pub(super) invalidated: Arc<tokio::sync::Notify>,
     // L2 边界也可取泵的原因位，但必须留给 worker 的活动语义消费。
@@ -44,6 +46,7 @@ pub(super) struct SnapshotState {
 impl SnapshotState {
     pub(super) fn clear_summary(&mut self) {
         self.summary_ticket = None;
+        self.last_shot = None;
         if let Some(snap) = &mut self.snapshot {
             self.summary_dirty |= snap.screen_summary.take().is_some();
         }
@@ -282,20 +285,35 @@ impl EnvSnapshotCache {
         &self,
         app: &AppHandle<R>,
         ticket: &ScreenSummaryTicket,
-        summary: String,
+        out: L2Summary,
     ) {
         if !screen_summary_authorized(app, self, ticket) {
             return;
         }
-        if let Some(snap) = self.merge_screen_summary_at(ticket, summary, Instant::now()) {
+        if let Some(snap) =
+            self.merge_screen_summary_fp_at(ticket, out.text, Some(out.shot), Instant::now())
+        {
             let _ = app.emit(EVENT_ENV_CHANGED, snap);
         }
     }
 
+    /// 不带画面指纹的回写（无指纹 = 不参与静止跳过）。生产路径走 `merge_screen_summary_fp_at`，
+    /// 这里仅给不关心指纹的授权/TTL 回归用例用。
+    #[cfg(test)]
     pub(super) fn merge_screen_summary_at(
         &self,
         ticket: &ScreenSummaryTicket,
         summary: String,
+        now: Instant,
+    ) -> Option<EnvSnapshot> {
+        self.merge_screen_summary_fp_at(ticket, summary, None, now)
+    }
+
+    pub(super) fn merge_screen_summary_fp_at(
+        &self,
+        ticket: &ScreenSummaryTicket,
+        summary: String,
+        shot: Option<ScreenFingerprint>,
         now: Instant,
     ) -> Option<EnvSnapshot> {
         let mut state = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -305,6 +323,10 @@ impl EnvSnapshotCache {
             return None;
         }
         state.summary_ticket = Some(*ticket);
+        state.last_shot = shot.map(|fp| SummarizedShot {
+            context: ticket.context,
+            fp,
+        });
         let dirty = std::mem::take(&mut state.summary_dirty);
         let snap = state.snapshot.as_mut()?;
         let changed = dirty || snap.screen_summary.as_ref() != Some(&summary);
