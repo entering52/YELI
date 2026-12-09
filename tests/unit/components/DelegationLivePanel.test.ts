@@ -9,7 +9,7 @@ function makeRecord(overrides: Partial<DelegationSessionRecord> = {}): Delegatio
     task_id: 't1',
     session_id: 's1',
     origin_thread_id: null,
-    adapter_name: 'qoder',
+    adapter_name: 'command_code',
     objective: '测试委托',
     workspace_root: 'D:/w',
     status: 'running',

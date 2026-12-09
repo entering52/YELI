@@ -522,6 +522,8 @@ test('A1「整文件只进测试构建」这条判定要有真对照组 —— �
     'src-tauri/crates/yeli-core/src/media/video/tests.rs',
     'src-tauri/crates/yeli-core/src/orchestrator/acp/smoke.rs',
     'src-tauri/crates/yeli-core/src/orchestrator/agent_registry/detection/tests.rs',
+    'src-tauri/crates/yeli-core/src/orchestrator/claude_cli/tests.rs',
+    'src-tauri/crates/yeli-core/src/orchestrator/claude_cli/background/tests.rs',
     'src-tauri/crates/yeli-core/src/orchestrator/process_manager/tests.rs',
     'src-tauri/crates/yeli-core/src/anima/spontaneous/tests.rs',
     'src-tauri/crates/yeli-core/src/real_machine_verify.rs',

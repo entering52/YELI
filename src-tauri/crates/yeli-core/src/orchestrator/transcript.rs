@@ -83,32 +83,6 @@ pub(crate) fn transcript_event(
     }
 }
 
-/// SDK 桥事件：ACP 会话更新 或 外部 agent 原生会话引用上报。
-/// 原生引用只携带 id/路径/回环地址，绝不含可执行命令（见 open_native.rs）。
-pub enum SdkEvent {
-    Update(SessionUpdate),
-    Session(yeli_protocol::NativeSessionRef),
-}
-
-pub fn parse_native_session(message: &serde_json::Value) -> yeli_protocol::NativeSessionRef {
-    let string_field = |keys: &[&str]| -> Option<String> {
-        keys.iter().find_map(|key| {
-            message
-                .get(*key)
-                .and_then(|value| value.as_str())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        })
-    };
-    yeli_protocol::NativeSessionRef {
-        native_session_id: string_field(&["nativeSessionId", "sessionId", "session_id"]),
-        background_id: string_field(&["backgroundId"]),
-        log_path: string_field(&["logPath", "log_path"]),
-        live_url: string_field(&["liveUrl", "live_url", "url"]),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,10 +1,11 @@
 // src-tauri/src/orchestrator/process_manager.rs
 // 所属层级：L3 Agent 核心层
-// 职责：SDK 委托任务管理 — spawn / monitor_sdk / cancel / collect / list / cleanup / shutdown
+// 职责：本机编码智能体委托任务管理 — spawn / monitor / cancel / collect / list / cleanup / shutdown
 // 对应规则：限制.md #73（文件头注释）、#12（禁 unwrap/expect/panic）、#15（tokio 锁）、#16（长任务可取消）
 //
 // 设计说明：
-//   1. SdkClient 驱动每任务独立的 Node 桥接进程，本模块负责任务簿记 + 事件转发 + 取消/超时兜底。
+//   1. DelegationClient 按注册表 transport 驱动每任务独立的本机 CLI 进程（Rust 原生 ACP / Claude CLI），
+//      本模块负责任务簿记 + 事件转发 + 取消/超时兜底。
 //   2. cancel_flag 记录请求并主动唤醒静默 IO；cancelling 不是终态。
 //      monitor 关闭进程后在 status 锁内提交匹配的 result/终态，取消不会伪报成功。
 
@@ -24,12 +25,13 @@ use ts_rs::TS;
 use super::acp::{
     ApprovalMode, ConfirmPopupPermissionAsker, ContentBlock, PermissionPolicy, SessionUpdate,
 };
+use super::agent_registry::{resolved_executable, validate_agent, AGENT_WHITELIST};
 use super::briefing::build_delegation_prompt;
 #[cfg(test)]
 use super::briefing::COMPLETION_GATE_PROMPT;
 use super::commands::validate_cwd;
+use super::delegation_client::{DelegationClient, DelegationEvent};
 use super::delegation_report::{map_stop_reason, redact_diagnostic};
-use super::sdk_client::{validate_agent, SdkClient, SdkEvent, SdkRuntime};
 use super::session_store::{SessionRecorder, SessionStore};
 use super::transcript::transcript_event;
 use super::worker::{
@@ -50,52 +52,49 @@ pub struct AgentDescriptor {
     pub name: String,
     /// 解析到的 CLI 可执行绝对路径（不可用时为命令名）
     pub command: String,
+    /// 传输协议启动参数（ACP 子命令 / Claude stream-json argv）
     pub default_args: Vec<String>,
     pub available: bool,
-    /// 当前白名单统一为本机 CLI
+    /// 传输协议：`acp` | `claude_cli`
     pub kind: String,
     /// 不可用时的实际原因 + 安装指引（available=true 时为空串）
     pub install_hint: String,
 }
 
-pub fn list_agents(resource_dir: Option<&std::path::Path>) -> Vec<AgentDescriptor> {
+pub fn list_agents() -> Vec<AgentDescriptor> {
     super::agent_registry::ensure_availability();
-    super::sdk_client::AGENT_WHITELIST
+    AGENT_WHITELIST
         .iter()
-        .map(
-            |entry| match super::sdk_client::SdkRuntime::resolve(resource_dir, entry) {
-                Ok(runtime) => AgentDescriptor {
-                    name: entry.name.to_string(),
-                    command: runtime
-                        .cli_path
-                        .as_ref()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| entry.cli.unwrap_or(entry.name).to_string()),
-                    default_args: vec![runtime.bridge.to_string_lossy().into_owned()],
-                    available: true,
-                    kind: "cli".to_string(),
-                    install_hint: String::new(),
-                },
-                Err(reason) => AgentDescriptor {
-                    name: entry.name.to_string(),
-                    command: entry.cli.unwrap_or(entry.name).to_string(),
-                    default_args: Vec::new(),
-                    available: false,
-                    kind: "cli".to_string(),
-                    install_hint: reason,
-                },
-            },
-        )
+        .map(|entry| {
+            let default_args = match entry.transport {
+                super::agent_registry::AgentTransport::Acp { args } => args,
+                super::agent_registry::AgentTransport::ClaudeCli => {
+                    super::claude_cli::INTERACTIVE_ARGS
+                }
+            };
+            let resolved = resolved_executable(entry);
+            AgentDescriptor {
+                name: entry.name.to_string(),
+                command: resolved.as_ref().map_or_else(
+                    |_| entry.cli.unwrap_or(entry.name).to_string(),
+                    |path| path.to_string_lossy().into_owned(),
+                ),
+                default_args: default_args.iter().map(|arg| arg.to_string()).collect(),
+                available: resolved.is_ok(),
+                kind: entry.transport.kind().to_string(),
+                install_hint: resolved.err().unwrap_or_default(),
+            }
+        })
         .collect()
 }
 
 // ─── 内部任务状态 ────────────────────────────────────────────────
 
 struct ManagedTask {
-    /// SDK 桥接客户端：负责 Node 进程生命周期 + 事件循环。
+    /// 本机 CLI 委托客户端（ACP / Claude CLI）：负责子进程生命周期 + 事件循环。
     /// P0 重构（2026-08-22）：launch 改为后台异步执行（spawn 立即返回 handle），
     /// client 在 launch 成功后回填；期间为 None（cancel/collect 只依赖标志与状态）。
-    client: Mutex<Option<Arc<SdkClient>>>,
+    client: Mutex<Option<Arc<DelegationClient>>>,
     adapter_name: String,
     session_id: String,
     /// spawn 入口捕获的真实逻辑线程；None = 非回合内派发（前端 IPC 冷线程等）。
@@ -123,7 +122,7 @@ struct ManagedTask {
     /// **纯观测**——不改 status / file_changes / boundary_violations。生命周期随任务
     /// （`cleanup_finished` 移除任务时一并释放）。
     mutation_log: Arc<std::sync::Mutex<crate::orchestrator::subagent_attempts::AttemptLog>>,
-    /// 外部 agent 原生会话引用（SDK 桥上报）。std Mutex：事件 sink 是同步闭包。
+    /// 外部 agent 原生会话引用（委托客户端上报）。std Mutex：事件 sink 是同步闭包。
     /// live_url 仅存于此内存态，永不落盘。
     native_session: Arc<std::sync::Mutex<Option<NativeSessionRef>>>,
     /// 委托会话档案记录器（record.json + transcript.jsonl）。app_data_dir 不可用时为 None，
@@ -196,12 +195,9 @@ impl ProcessManager {
         let session_id = briefing.session_id.clone();
 
         let entry = validate_agent(&adapter_name, briefing.adapter_cmd.as_deref())?;
-        let resource_dir = app.path().resource_dir().ok();
-        let runtime = tokio::task::spawn_blocking(move || {
-            SdkRuntime::resolve(resource_dir.as_deref(), entry)
-        })
-        .await
-        .map_err(|e| format!("检测本机执行器失败: {e}"))??;
+        let executable = tokio::task::spawn_blocking(move || resolved_executable(entry))
+            .await
+            .map_err(|e| format!("检测本机执行器失败: {e}"))??;
         let base = entry.name.to_string();
 
         // 1.1 工作区根校验（L4-3，R4.4.4）：workspace_root 可能来自 LLM 工具参数
@@ -402,9 +398,9 @@ impl ProcessManager {
                     // launch 内部负责 120s 握手超时及取消后的显式进程树清理。
                     // 重试沿用同一取消信号，已取消时不会再次 spawn。
                     let launch_t0 = std::time::Instant::now();
-                    let client = match SdkClient::launch(
-                        &runtime,
-                        &a_name,
+                    let client = match DelegationClient::launch(
+                        entry,
+                        &executable,
                         &launch_cwd,
                         policy.clone(),
                         Some(permission_asker.clone()),
@@ -441,7 +437,7 @@ impl ProcessManager {
                                 &result,
                                 &status,
                                 &notify,
-                                &format!("启动 SDK agent 失败: {e}"),
+                                &format!("启动委托 agent 失败: {e}"),
                                 client_slot.recorder.clone(),
                             )
                             .await;
@@ -599,7 +595,7 @@ impl ProcessManager {
         adapter_name: String,
         session_id: String,
         origin_thread_id: Option<String>,
-        client: Arc<SdkClient>,
+        client: Arc<DelegationClient>,
         cancel_flag: Arc<AcpCancellation>,
         cancel_source_store: Arc<Mutex<Option<String>>>,
         result_store: Arc<Mutex<Option<DelegationResult>>>,
@@ -634,9 +630,9 @@ impl ProcessManager {
         let sink_recorder = recorder.clone();
         let sink_native = native_store.clone();
         let sink_seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let event_sink = move |event: SdkEvent| {
+        let event_sink = move |event: DelegationEvent| {
             let update = match event {
-                SdkEvent::Session(native) => {
+                DelegationEvent::Session(native) => {
                     if let Ok(mut slot) = sink_native.lock() {
                         *slot = Some(native.clone());
                     }
@@ -668,7 +664,7 @@ impl ProcessManager {
                     let _ = sink_app.emit(EVENT_TASK_TRANSCRIPT, transcript);
                     return Ok(());
                 }
-                SdkEvent::Update(update) => update,
+                DelegationEvent::Update(update) => update,
             };
             if let SessionUpdate::AgentMessageChunk(chunk) = &update {
                 if let ContentBlock::Text(t) = &chunk.content {
@@ -760,7 +756,7 @@ impl ProcessManager {
                         map_stop_reason(resp.stopReason, &output)
                     }
                     Err(e) => DelegationResult::failure_with_diagnostic(
-                        format!("SDK 交互失败: {e}"),
+                        format!("委托交互失败: {e}"),
                         vec![e.clone()],
                         redact_diagnostic(&format!(
                             "send_prompt 协议错误（agent {adapter_name}，执行 {:?}）：{e}",
@@ -1143,11 +1139,7 @@ impl ProcessManager {
     }
 
     /// 推导「打开原生工作界面」动作。程序与参数全部由 open_native 白名单拼装。
-    pub async fn open_native<R: tauri::Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        task_id: &str,
-    ) -> Result<OpenNativeHint, String> {
+    pub async fn open_native(&self, task_id: &str) -> Result<OpenNativeHint, String> {
         let task = self
             .tasks
             .lock()
@@ -1161,14 +1153,9 @@ impl ProcessManager {
             .map(|slot| slot.clone())
             .unwrap_or(None);
         let live_url = native.as_ref().and_then(|n| n.live_url.clone());
-        let sdk_runtime = validate_agent(&task.adapter_name, None)
+        let cli_program = validate_agent(&task.adapter_name, None)
             .ok()
-            .and_then(|entry| {
-                SdkRuntime::resolve(app.path().resource_dir().ok().as_deref(), entry).ok()
-            });
-        let cli_program = sdk_runtime
-            .as_ref()
-            .and_then(|runtime| runtime.cli_path.clone())
+            .and_then(|entry| resolved_executable(entry).ok())
             .map(|path| path.to_string_lossy().into_owned());
         let running = matches!(task.status.lock().await.as_str(), "running" | "cancelling");
         let ctx = super::open_native::OpenContext {

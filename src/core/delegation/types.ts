@@ -54,13 +54,9 @@ export interface VerificationDetails {
   test: { passed: boolean; message: string } | null
 }
 
-/** adapter 名称 — 与 Rust agent 注册表对齐（SDK 桥 + ACP/CLI + 桌面应用） */
+/** adapter 名称 — 与 Rust agent_registry 白名单对齐（ACP：opencode / deepseek / command_code；Claude CLI：claude） */
 export type AdapterName =
   | 'opencode'
   | 'claude'
-  | 'codex'
   | 'deepseek'
-  | 'qoder'
-  | 'trae'
-  | 'workbuddy'
-  | 'pi'
+  | 'command_code'

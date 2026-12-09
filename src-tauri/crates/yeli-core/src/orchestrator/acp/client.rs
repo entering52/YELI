@@ -81,7 +81,7 @@ pub struct AcpClient {
 }
 
 impl AcpClient {
-    /// 1) spawn 子进程（Windows 下 `.cmd` shim fallback）→ 2) initialize（校验 protocolVersion）→
+    /// 1) spawn 子进程（注册表解析的绝对路径）→ 2) initialize（校验 protocolVersion）→
     /// 3) session/new → 返回就绪的 client。
     pub async fn launch(
         agent_cmd: &str,
@@ -148,7 +148,7 @@ impl AcpClient {
         &self,
         prompt_text: String,
         system_prompt: Option<String>,
-        event_sink: impl Fn(SessionUpdate) -> Result<(), String>,
+        event_sink: impl FnMut(SessionUpdate) -> Result<(), String>,
         cancel_flag: Arc<AcpCancellation>,
     ) -> Result<PromptResponse, String> {
         if cancel_flag.is_cancelled() {
@@ -177,6 +177,21 @@ impl AcpClient {
     pub async fn shutdown(&self) -> Result<(), String> {
         self.transport.kill_and_close().await;
         Ok(())
+    }
+
+    /// 握手后 agent 分配的会话 id（上报为 NativeSessionRef.native_session_id）。
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// 子进程是否「非主动杀」地死亡（崩溃判定，必须在 shutdown 之前查询）。
+    pub async fn died_unexpectedly(&self) -> bool {
+        self.transport.child_died_unexpectedly().await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn test_child_state(&self) -> (Option<u32>, Option<std::process::ExitStatus>) {
+        self.transport.test_child_state().await
     }
 
     // ── launch 内部步骤 ──────────────────────────────────────
@@ -600,49 +615,19 @@ impl AcpClient {
     }
 }
 
-/// spawn ACP agent 进程：直接启动；Windows 下失败则尝试 `{agent_cmd}.cmd` shim。
-/// Windows：加 CREATE_NO_WINDOW —— release 构建（windows_subsystem="windows"）下 spawn
-/// 控制台程序（npx/.cmd shim → cmd.exe）不闪黑框。
+/// spawn ACP agent 进程：`agent_cmd` 是注册表探测得到的绝对路径（exe 或 npm `.cmd` shim），
+/// 启动/安全转义/无窗口统一走 cli_spawn；kill_on_drop 是最后防线，正常清理仍以显式 shutdown
+/// （taskkill /T 进程树）为主。
 fn spawn_agent(agent_cmd: &str, agent_args: &[&str], cwd: &Path) -> Result<Child, String> {
-    let build = |cmd: &str| {
-        let mut c = tokio::process::Command::new(cmd);
-        c.args(agent_args);
-        c.current_dir(cwd);
-        #[cfg(windows)]
-        {
-            // 0x08000000 = CREATE_NO_WINDOW；stdio 全管道化，控制台对本就无意义
-            //（tokio::process::Command 在 Windows 上有固有 creation_flags 方法）
-            c.creation_flags(0x0800_0000);
-        }
-        // L4-2: kill_on_drop —— 即使 AcpClient/AcpTransport 未走显式 shutdown 就被整体
-        // drop（如异常退出未过 ordered_shutdown），Child drop 也会终止子进程，杜绝孤儿进程
-        //（最后防线，正常清理仍以 monitor/cleanup/shutdown 的显式 shutdown 为主）。
-        c.kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        c
-    };
-
-    match build(agent_cmd).spawn() {
-        Ok(child) => Ok(child),
-        Err(e1) => {
-            if cfg!(windows) {
-                let cmd_shim = format!("{agent_cmd}.cmd");
-                match build(&cmd_shim).spawn() {
-                    Ok(child) => Ok(child),
-                    Err(e2) => Err(format!(
-                        "未找到 ACP agent `{agent_cmd}`，请确认已安装并加入 PATH \
-                         （直接启动失败: {e1}；尝试 `{cmd_shim}` 也失败: {e2}）"
-                    )),
-                }
-            } else {
-                Err(format!(
-                    "未找到 ACP agent `{agent_cmd}`，请确认已安装并加入 PATH（{e1}）"
-                ))
-            }
-        }
-    }
+    let program = Path::new(agent_cmd);
+    let mut command = super::super::cli_spawn::command(program, agent_args, cwd);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+        .spawn()
+        .map_err(|e| format!("启动 ACP agent `{agent_cmd}` 失败: {e}"))
 }
 
 /// 相对路径解析：绝对路径原样返回，相对路径拼到工作区根下。

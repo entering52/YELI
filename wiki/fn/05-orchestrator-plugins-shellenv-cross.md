@@ -24,9 +24,9 @@ flowchart LR
     A --> C["ProcessManager::spawn<br/>捕获原始 thread_id"]
     B["orchestrator::commands<br/>IPC 绑定已有会话根线程"] --> C
     C --> D["agent_registry::resolved_executable<br/>--version + 30s 快照"]
-    D --> E["SdkClient::launch<br/>Node bridge + cliPath"]
-    E --> F["本机 CLI<br/>claude/opencode/codex/qoder/…"]
-    F --> G["send_prompt NDJSON<br/>text/tool/session/result"]
+    D --> E["DelegationClient::launch<br/>按 AgentEntry::transport 路由"]
+    E --> F["ACP：opencode acp / dsh --profile acp / cmd acp<br/>Claude CLI：-p stream-json / --bg"]
+    F --> G["send_prompt<br/>DelegationEvent Update/Session"]
     G --> H["transcript + record.json<br/>有界观测"]
     H --> I["publish_task_status / progress<br/>task-transcript / task-session"]
     C --> J["isolation + WriterCoordinator"]
@@ -59,47 +59,51 @@ flowchart LR
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `AgentEntry` / `AGENT_WHITELIST` | 8 个候选 CLI（opencode/claude/codex/deepseek/qoder/trae/workbuddy/pi）；**不是 8 个已安装可用** | `validate_agent`、`list_agents` | 检测/定位 |
-| `detection::resolved_executable(entry)` | `--version` 实际成功才返回可用；3s 有界超时、hidden、杀进程树；deepseek 硬 unsupported | `SdkRuntime::resolve`、`list_agents` | locator/cache |
-| `detection::ensure_availability` / `spawn_prewarm` | 启动预热（8 项并发，最坏≈单次 3s）+ 30s TTL 快照；文件或 npm shim target 消失立即失效 | lib.rs setup / list/spawn | 全局快照 |
-| `locator::find_cli` | Windows `.exe` → 全局包 bin `.exe` → `.cmd/.bat`；不命中无扩展 POSIX shim | detection | PATH/npm 根 |
-| `SelfExclusions` | 排除 YELI 开发仓任意层 `node_modules`（含 dev `.bin`）与自带 `delegation-runtime`；canonical/symlink target 同样排除 | locator 候选/包 bin | 用户其它项目/全局安装不受影响 |
+| `AgentEntry` / `AGENT_WHITELIST` | 4 项：opencode(`opencode`)/claude(`claude`)/deepseek(`dsh`)/command_code(`cmd`)；`transport` 是路由唯一真相（`Acp { args }` / `ClaudeCli`）；`shadows_system_command` 标记与 Windows 系统命令撞名的条目 | `validate_agent`、`list_agents`、`DelegationClient::launch` | 检测/定位 |
+| `AgentTransport::kind()` | `acp` / `claude_cli`（`AgentDescriptor.kind`） | `list_agents` | — |
+| `detection::resolved_executable(entry)` | `--version` 实际成功才返回可用；3s 有界超时、hidden、杀进程树；撞名条目另校验输出（`VersionCheck::RejectWindowsShell`：须含版本号、不得是 `Microsoft Windows` 横幅） | `ProcessManager::spawn`、`list_agents`、`open_native` | locator/cache |
+| `detection::ensure_availability` / `spawn_prewarm` | 启动预热（全部条目并发，最坏≈单次 3s）+ 30s TTL 快照；文件或 npm shim target 消失立即失效 | lib.rs setup / list/spawn | 全局快照 |
+| `locator::find_cli` / `find_cli_avoiding_system` | Windows `.exe` → 全局包 bin `.exe` → `.cmd/.bat`；不命中无扩展 POSIX shim；撞名版 npm 全局目录/用户路径优先并跳过 `%SystemRoot%` | detection | PATH/npm 根 |
+| `SelfExclusions` | 排除 YELI 开发仓任意层 `node_modules`（含 dev `.bin`）与 SDK 包内置平台二进制；`with_system_roots` 加挂系统目录排除；canonical/symlink target 同样排除 | locator 候选/包 bin | 用户其它项目/全局安装不受影响 |
 
-### orchestrator/sdk_client.rs — 本机 CLI 委托运行时（历史文件名）
+### orchestrator/delegation_client.rs + claude_cli.rs + cli_spawn.rs — Rust 原生委托客户端
 
-`SdkRuntime::resolve` 只校验 Node bridge 运行根/Node 与本机 CLI 绝对路径；不再读 `required_files`、不检查 SDK/native vendor。`build_init_message` 把 `cliPath` 传给 bridge，runner 使用同一路径，避免检测/执行两条路径。项目内 SDK 依赖已从委托 bundle 剥离（`resources/delegation-runtime/package.json` 无 dependencies），仅保留 Node/bridge/runners。
-
-修改记录（2026-11-12）：补齐 Tauri dev 实际的 `target/debug/resources/delegation-runtime` 布局；原回退只检查 `CARGO_MANIFEST_DIR/..`，在 `yeli-core` 中会错误停于 `src-tauri/crates`，现改为祖先查找仓库根。回归测试覆盖两种资源布局的优先级、资源/crate 祖先查找、仓库内无资源参数解析和空目录不命中；未改 agent 白名单、权限策略或进程生命周期。
+| 函数/类型 | 作用 | 上游 | 下游 |
+|-----------|------|------|------|
+| `DelegationClient { Acp, Claude }` | 统一抽象：`launch(entry, exe, cwd, policy, asker, cancel)` 按 transport 路由；`send_prompt` 产出 `DelegationEvent::{Update, Session}`（ACP 握手后先上报 session_id）；`shutdown` / `died_unexpectedly` | `ProcessManager::spawn` / monitor | `AcpClient`、`ClaudeCliClient` |
+| `ClaudeCliClient::{Interactive, Background}` | AskUser/RejectAll → `ClaudeStreamSession`（`-p` stream-json，`control_request(can_use_tool)` → `decide_permission`，未知子类型回 error，取消发 interrupt）；AutoApprove → `ClaudeBackgroundSession`（`--help` 能力检查、agents 快照、`--bg`、唯一新会话关联、logs 增量、精确 `stop`） | `DelegationClient` | `AcpTransport`（复用 NDJSON 行传输）/ `cli_spawn::run_cli` |
+| `ClaudeOps`（trait） | 后台模式的 CLI 调用面；生产 = 本机 claude，测试 = 内存假 CLI | `ClaudeBackgroundSession` | `run_cli` |
+| `cli_spawn::command` / `run_cli` / `kill_tree` | `.cmd/.bat` 交 std 批处理安全转义（CR/LF 折空格）、CREATE_NO_WINDOW、kill_on_drop；有界执行（超时/取消杀进程树、输出头/尾截断）；`taskkill /T /F` | AcpClient spawn、Claude 两种模式 | OS 进程 |
 
 ### orchestrator/briefing.rs — 委托 prompt 单一拼装点
 
 | 函数/常量 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `build_delegation_prompt(briefing)` | 统一目标、工作目录、执行边界、禁路径、任务说明/验收要求与完成门；`context_excerpt` 与 objective 相同不重复 | `ProcessManager::spawn` | SdkClient prompt |
+| `build_delegation_prompt(briefing)` | 统一目标、工作目录、执行边界、禁路径、任务说明/验收要求与完成门；`context_excerpt` 与 objective 相同不重复 | `ProcessManager::spawn` | DelegationClient prompt |
 | `COMPLETION_GATE_PROMPT` | 要求最终汇报：实际完成/产物/验证结果/未验证与阻碍；未执行检查不得写成通过 | briefing builder | 外部 CLI |
 
-### Claude runner 两种模式（本机 CLI）
+### Claude 两种模式（Rust 原生，详见 wiki/07）
 
-- **auto**（`approvalMode != ask`）：`claude_background.mjs` 执行 `claude --bg --name … --settings … -- <prompt>`；用 `claude agents` 定位本次后台会话、`claude logs` 观察；上报真实 `background_id`，`open_native` 给出 `claude attach <id>`。权限/workspace trust 由用户原生界面处理，runner 不代答、不 skip、不自动接受 trust，也不降级 `-p`。**该模式刚接线，尚待真机验证。**
-- **ask**：`claude.mjs` 执行 `-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool=stdio`；权限走 `control_request(can_use_tool)` 双向裁决；**运行中没有同会话 attach**。任务结束后才在新终端 `claude --resume` 续历史。
-- 其它 CLI 运行中不伪造 resume/attach；结束后才新终端续历史（opencode `--session`、codex/trae `resume`、qoder/pi `--session-id`、workbuddy `-r`）。OpenCode 原任务的 Web live URL 用 pair code 兑换 session token；Basic 密码不进入 URL，live_url 只存内存。
+- **auto**（AutoApprove）：`ClaudeBackgroundSession` 执行 `claude --bg --name YELI-<UUID> --settings <deny> -- <prompt>`；`claude agents` 定位本次唯一新会话、`claude logs` 增量观察；上报真实 `background_id`，`open_native` 给出 `claude attach <id>`。权限/workspace trust 由用户原生界面处理，不代答、不 skip、不降级 `-p`。**待真机验证。**
+- **ask**：`ClaudeStreamSession` 执行 `-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool=stdio`；权限走 `control_request(can_use_tool)` 双向裁决；**运行中没有同会话 attach**。任务结束后才在新终端 `claude --resume` 续历史。
+- ACP 三件运行中不伪造 resume/attach；结束后 opencode `--session` 新终端续历史，dsh / cmd 无已验证续接入口（`kind=none`）。
 
 ### orchestrator/process_manager.rs — 进程与任务生命周期
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `AgentDescriptor` / `list_agents()` | 本机 CLI 描述（sync）：`available` = `--version` 成功；`kind=cli`；`command` = 绝对 `cliPath`；失败 `install_hint` = 实际原因 | `orchestrator_list_agents` / 模型注入 | `agent_registry::detection` 快照 |
+| `AgentDescriptor` / `list_agents()` | 本机 CLI 描述（sync）：`available` = `--version` 成功；`kind` = `acp` / `claude_cli`；`default_args` = transport 启动参数；`command` = 绝对路径；失败 `install_hint` = 实际原因 | `orchestrator_list_agents` / 模型注入 | `agent_registry::detection` 快照 |
 | `ProcessManager`（`new`） | 全部委托任务的持有者（managed state）；不再依赖 AdapterRegistry | lib.rs setup | `spawn`/`cancel`/… |
-| `spawn(app, adapter_name, briefing)` | 捕获宿主来源 → 校验 cwd/禁路径 → `resolved_executable` 复核 CLI 存在 → 登记 ManagedTask/档案 → 发布 started → 后台 launch/monitor；prompt 由 `briefing.rs` 拼装；MCP 不下放 | `task`（create）、`orchestrator_spawn` | `SdkClient::launch`、`publish_task_status` |
+| `spawn(app, adapter_name, briefing)` | 捕获宿主来源 → 校验 cwd/禁路径 → `resolved_executable` 复核 CLI 存在 → 登记 ManagedTask/档案 → 发布 started → 后台 launch/monitor；prompt 由 `briefing.rs` 拼装；MCP 不下放 | `task`（create）、`orchestrator_spawn` | `DelegationClient::launch`、`publish_task_status` |
 | `new_rejecting_tools_for_test()` / `real_opencode_pm_execution_cancel_reject_all` | cfg(test) 私有入口固定指定 OpenCode exe + RejectAll；临时空目录/禁工具文本prompt，真实执行事件后cancel，校验唯一终态/重复collect/monitor/cleanup/Child退出；ignored需明确授权 | 手动测试命令 | 正常 spawn 链路，不改白名单/IPC/provider |
 | `cancel(task_id)` / `commit_terminal` | cancel 在 status 锁内写 cancelling 并唤醒；进程关闭后 commit_terminal 同锁提交一致的结果/终态；不改 IPC | `orchestrator_cancel` / monitor / launch failure | `AcpCancellation`、结果槽、现有终态事件 |
 | `collect_result(task_id, wait_timeout_secs)` | 等待完成并返回 `DelegationResult`（阻塞至 finished 或超时） | `orchestrator_collect_result` | monitor task 写入的结果槽 |
 | `list_active()` | 活动任务快照 | `orchestrator_list_active` | 内部任务表 |
 | `cleanup_finished()` | 仅回收终态、结果就绪、monitor 已结束的记录；cancelling 仍保留且在活动列表 | `orchestrator_cleanup_finished` | 内部任务表 |
-| `shutdown()` | 先唤醒所有任务（含握手），关闭 client 后 join monitor；取消/关闭生命周期正在改为“先清理、后 result、有界优雅等待”，具体时长待验证 | `ordered_shutdown` | `SdkClient::shutdown`、取消信号 |
-| `session_record(task_id)` / `open_native(app, task_id)` | 内存档案含原生 session/background_id；原生界面动作只由 `open_native` 白名单推导 | 记录/观察命令、`task`（view） | `SessionRecorder`、`open_native::build_hint` |
+| `shutdown()` | 先唤醒所有任务（含握手），关闭 client 后 join monitor；取消/关闭生命周期正在改为“先清理、后 result、有界优雅等待”，具体时长待验证 | `ordered_shutdown` | `DelegationClient::shutdown`、取消信号 |
+| `session_record(task_id)` / `open_native(task_id)` | 内存档案含原生 session/background_id；原生界面动作只由 `open_native` 白名单推导 | 记录/观察命令、`task`（view） | `SessionRecorder`、`open_native::build_hint` |
 | monitor sink（`monitor_sdk_task`） | CLI 事件 → summary/进度 → `task-progress`；文本/工具入参出参 → `task-transcript` + 有界 transcript；原生会话 → `task-session` | launch 后 monitor | events / `SessionRecorder` |
-| spawn 循环崩溃看护（2026-11-02 看护三件套） | `monitor_sdk_task` 返回 `Crashed`（非用户取消 && `died_unexpectedly`）⇒ 退避后换新进程重启：`MAX_CRASH_RESTARTS=2`，退避 5s→15s（`crash_restart_backoff`），每次重启 `emit_log` 落盘；额度用尽按任务失败收尾；用户取消不重启；Claude 不自动重跑，避免重复派发原生后台任务 | spawn 循环 | `SdkClient::died_unexpectedly`、`frame::child_died_unexpectedly` |
+| spawn 循环崩溃看护（2026-11-02 看护三件套） | `monitor_sdk_task` 返回 `Crashed`（非用户取消 && `died_unexpectedly`）⇒ 退避后换新进程重启：`MAX_CRASH_RESTARTS=2`，退避 5s→15s（`crash_restart_backoff`），每次重启 `emit_log` 落盘；额度用尽按任务失败收尾；用户取消不重启；Claude 不自动重跑，避免重复派发原生后台任务 | spawn 循环 | `DelegationClient::died_unexpectedly`、`frame::child_died_unexpectedly` |
 
 ### orchestrator/process_manager/facts.rs — 线程内任务事实
 
@@ -121,8 +125,6 @@ flowchart LR
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `SdkEvent::{Update, Session}` | bridge 事件：ACP 形状更新 / 原生会话引用 | `SdkClient::send_prompt` | PM event sink |
-| `parse_native_session(value)` | 读取 `sessionId/logPath/liveUrl/backgroundId`；非字符串/空串丢弃 | bridge `session` 事件 | `NativeSessionRef` |
 | `transcript_event(task_id, session_id, seq, update)` | 文本增量、工具 id/标题/入参/出参（有界截断）→ `TaskTranscriptEvent` | monitor sink | `EVENT_TASK_TRANSCRIPT` / recorder |
 
 ### orchestrator/session_store.rs — 委托档案与有界 transcript
@@ -154,11 +156,11 @@ flowchart LR
 |-----------|------|------|------|
 | `redact_diagnostic(msg)` | 诊断脱敏（`redact_log_message`）+ 4096 字节 UTF-8 安全截断 | `monitor_sdk_task` / `map_*_stop_reason` | 日志脱敏正则 |
 | `truncate_summary(s)` | 汇报摘要：**先脱敏再截断**（2026-11-02 债修复：此前只截断不脱敏；800 字符上限，`redact_log_message` 的 key=value / sk- / Bearer 形态命中，git hash / URL 零误伤——A/B 见测试） | `map_stop_reason` / `map_failure_stop_reason` | 日志脱敏正则 |
-| `map_stop_reason(reason, agent_output)` / `map_failure_stop_reason(...)` | stopReason（SdkClient 本机 CLI / 历史 ACP 共用形状）→ `DelegationResult` 映射（summary 走 `truncate_summary`） | `monitor_sdk_task` | `worker::DelegationResult` |
+| `map_stop_reason(reason, agent_output)` / `map_failure_stop_reason(...)` | stopReason（ACP / Claude CLI 共用 `PromptResponse` 形状）→ `DelegationResult` 映射（summary 走 `truncate_summary`） | `monitor_sdk_task` | `worker::DelegationResult` |
 
 ### orchestrator/acp/client.rs — ACP v1 客户端（历史/测试路径）
 
-> **历史证据，不是本轮验收**：当前生产委托走 `SdkClient` + 本机 CLI；以下 `AcpClient`、RejectAll 与取消秒数仅保留用于回归/安全测试，不能用来宣称本机 CLI 委托已通过。
+> **2026-12-09 起 `AcpClient` 重新成为生产路径**（opencode / dsh / cmd 经 `DelegationClient::Acp`）；下文 RejectAll 与取消秒数是 2026-09 的历史测试证据，不是本次重构的真机验收。
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
@@ -180,18 +182,18 @@ flowchart LR
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `ConfirmPopupPermissionAsker` | ACP 权限请求的用户裁决实现（`PermissionAsker` trait）：`ToolConfirmationWaiters` 注册 → emit `tool://confirm-required` → 30s 超时 fail-closed，`session_grantable:false`（子代理权限请求无「会话始终允许」语义）；函数体自 process_manager.rs 逐字迁入（迁出腾出棘轮行数给 MCP 透传接线） | `ProcessManager::spawn` 注入 `SdkClient::launch` | 既有确认弹窗链路 |
+| `ConfirmPopupPermissionAsker` | ACP 权限请求的用户裁决实现（`PermissionAsker` trait）：`ToolConfirmationWaiters` 注册 → emit `tool://confirm-required` → 30s 超时 fail-closed，`session_grantable:false`（子代理权限请求无「会话始终允许」语义）；函数体自 process_manager.rs 逐字迁入（迁出腾出棘轮行数给 MCP 透传接线） | `ProcessManager::spawn` 注入 `DelegationClient::launch` | 既有确认弹窗链路 |
 
 ### orchestrator/acp/frame.rs — 行协议传输
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `AcpTransport`（`new`） | 由已 spawn 的子进程构造行协议传输（一行一个 JSON 消息），并启动 stderr 排空任务（防子进程 stderr 缓冲写满死锁） | `SdkClient::launch` / `AcpClient::launch` | tokio Child 管道 |
+| `AcpTransport`（`new`） | 由已 spawn 的子进程构造行协议传输（一行一个 JSON 消息），并启动 stderr 排空任务（防子进程 stderr 缓冲写满死锁） | `AcpClient::launch` / `ClaudeStreamSession::launch` | tokio Child 管道 |
 | `from_duplex(duplex)` | 由内存双工流构造（测试用，无子进程） | 单元测试 | 同上 |
 | `read_message()` | 持久 Lines::next_line 保留半帧；shutdown token 直接唤醒；空行/非 JSON 行跳过 | request_raw_inner | stdout |
 | `write_message(msg)` | 序列化 + 换行 + flush；shutdown token 唤醒写阻塞（关闭后不复用半写管道） | client | stdin |
 | `kill_and_close()` | 先唤醒读写；Windows taskkill /T /F 最多1s，失败日志化并 kill 根进程；关闭管道及 stderr | shutdown | OS 进程 API |
-| `child_died_unexpectedly()` | 看护判定（2026-11-02 看护三件套）：`closed` 已取消（主动杀）→ 恒 false；否则 `try_wait` 检出子进程已死 → true（崩溃）。崩溃检测必须在 shutdown/kill 之前调用——kill 置位后不可区分 | `SdkClient::died_unexpectedly`（→ `monitor_sdk_task` 崩溃检测） | OS 进程 API |
+| `child_died_unexpectedly()` | 看护判定（2026-11-02 看护三件套）：`closed` 已取消（主动杀）→ 恒 false；否则 `try_wait` 检出子进程已死 → true（崩溃）。崩溃检测必须在 shutdown/kill 之前调用——kill 置位后不可区分 | `AcpClient::died_unexpectedly` / `ClaudeCliClient::died_unexpectedly`（→ `monitor_sdk_task` 崩溃检测） | OS 进程 API |
 
 ### 修改记录（ACP，历史）
 
@@ -216,7 +218,7 @@ flowchart LR
 
 | 函数/类型 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `ApprovalMode` / `PermissionPolicy` | 生产默认 AutoApprove；仅 cfg(test) RejectAll 测试策略，无配置/IPC入口 | `SdkClient::launch` / `AcpClient::launch` 参数 | `approve_permission`、`check_*_path` |
+| `ApprovalMode` / `PermissionPolicy` | 生产默认 AutoApprove；仅 cfg(test) RejectAll 测试策略，无配置/IPC入口 | `DelegationClient::launch`（→ `AcpClient` / `ClaudeCliClient`）参数 | `approve_permission`、`check_*_path` |
 | `approve_permission(req)` | AutoApprove 保留原逻辑；测试 RejectAll 只按 kind 选 reject_once/reject_always，无拒绝选项（含未知kind/空列表）则 cancelled，不按标签放行 | ACP 全阶段事件循环 | `build_response` |
 | `allows_file_access()` / `check_*_path()` | AutoApprove 保留工作区/禁路径门禁；测试 RejectAll 全拒绝，initialize 的 fs 能力同步 false，terminal 维持不声明/未知方法拒绝 | initialize / 文件请求 | 无 |
 | `check_read_path(path)` | 读路径收窄：规范化（解析 `..`/`.`）后必须落在工作区根内且不在 forbidden_paths（防全盘可读：`.env`/私钥/应用自身 secrets） | 文件读取请求 | 无 |
@@ -690,10 +692,11 @@ flowchart TD
 
 ## 多 Agent 委托现状（2026-11-17 文档同步）
 
-> 2026-11-14 的 “SDK 桥” 表仅保留为历史；当前生产以**本机 CLI `--version`** 为唯一可用真相，SDK 依赖已从委托 bundle 剥离，仅保留 Node/bridge/runners。8 个注册候选不等于 8 个已安装可用。
+> 2026-12-09 起：Node `delegation-sdk` 桥（bridge.mjs + runners）、`prepare-delegation-runtime.mjs` 与 `resources/delegation-runtime` 已删除；白名单收口为 4 项（opencode / claude / deepseek / command_code），ACP 三件走 Rust 原生 `AcpClient`，claude 走 Rust 原生 `ClaudeCliClient`。下表 2026-11-24 之前提到 `sdk_client.rs`、`*.mjs` runner 的行均为历史记录。
 
 | 日期 | 文件 | 变更 |
 |------|------|------|
+| 2026-12-09 | agent_registry.rs / detection/ / delegation_client.rs（新）/ claude_cli.rs（新）/ claude_cli/background.rs（新）/ cli_spawn.rs（新）/ process_manager.rs / acp/client.rs / acp/frame.rs / open_native.rs / commands.rs；删 sdk_client.rs、scripts/delegation-sdk、prepare-delegation-runtime.mjs | **编排层重构**：① 白名单 8→4，`AgentEntry` 增 `transport`（`Acp { args }` / `ClaudeCli`）为全仓路由唯一真相，deepseek 解锁（`dsh --profile acp`），新增 command_code（`cmd acp`）；② Windows `cmd` 撞名：`shadows_system_command` 条目定位跳过 `%SystemRoot%`、npm 全局目录优先，`--version` 输出须含版本号且非 `Microsoft Windows` 横幅；③ `DelegationClient { Acp, Claude }` 替代 `SdkClient`，ACP 握手后上报 `session_id`，`AcpClient::spawn_agent` 去 `.cmd` 同名回退、统一走 `cli_spawn`；④ Claude ask（stream-json + `control_request(can_use_tool)` → PermissionPolicy/Asker，未知子类型 error，取消 interrupt）与 auto（`--bg` + agents/logs/stop）从 Node runner 完整移植到 Rust；⑤ `AcpTransport` 增 `close_stdin` / `stderr_tail`；⑥ `list_agents` / `open_native` 去 `resource_dir` 参数，`AgentDescriptor.kind` = `acp`/`claude_cli`；⑦ 删除 Node 打包步骤与资源条目。原 Node runner/对抗测试的核心断言迁入 Rust 单测。 |
 | 2026-11-24 | session_store.rs | 写入结果不再静默丢弃（rust-silent-write W1）：transcript 一行连同换行一次 `write_all`，失败 `tracing::warn!`（原先分两次写，第二次失败会留下没换行的半行、下一条粘到同一行）；record.json 为 rename 让路的删除改走 `fs_discard::remove_file_logged`。 |
 | 2026-11-17 | agent_registry.rs / detection/（新） | 移除 `AgentDriver`/`required_files` 等旧 SDK 元数据；8 个候选统一本机 CLI；`--version`（3s、hidden、杀进程树）成功才可用；30s TTL + 启动预热；deepseek 仍 unsupported（`dsh` 仅为候选，不因安装/SDK 宣称可用）。 |
 | 2026-11-17 | detection/locator.rs（新） | PATH/npm 全局根/包 bin 定位；Windows 只认 `.exe/.cmd/.bat`，不命 POSIX shim；排除 YELI 开发仓任意层 `node_modules` 与自带 `delegation-runtime`（canonical/symlink target），不误伤用户其它项目/全局安装。 |

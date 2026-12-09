@@ -25,7 +25,7 @@ impl ProcessManager {
         status: &str,
     ) {
         let task = Arc::new(ManagedTask {
-            client: Mutex::new(Some(Arc::new(SdkClient::test_dummy()))),
+            client: Mutex::new(Some(Arc::new(DelegationClient::test_dummy()))),
             adapter_name: "test".into(),
             session_id: session_id.into(),
             origin_thread_id: origin_thread_id.map(str::to_owned),
@@ -396,7 +396,7 @@ async fn test_cancel_records_user_source() {
 
     let pm = ProcessManager::new();
     let task = Arc::new(ManagedTask {
-        client: Mutex::new(Some(Arc::new(SdkClient::test_dummy()))),
+        client: Mutex::new(Some(Arc::new(DelegationClient::test_dummy()))),
         adapter_name: "opencode".into(),
         session_id: "s1".into(),
         origin_thread_id: None,
@@ -559,8 +559,8 @@ async fn test_cleanup_finished_empty() {
 }
 
 #[test]
-fn test_sdk_validate_all_agents_and_override() {
-    for name in ["opencode", "claude", "codex", "deepseek"] {
+fn test_validate_all_agents_and_override() {
+    for name in ["opencode", "claude", "deepseek", "command_code"] {
         let entry = validate_agent(name, None).unwrap();
         assert_eq!(entry.name, name);
         assert!(entry.cli.is_some());
@@ -573,7 +573,7 @@ fn test_sdk_validate_all_agents_and_override() {
 }
 
 #[test]
-fn test_sdk_validate_rejects_path_separator() {
+fn test_validate_rejects_path_separator() {
     let err = validate_agent("C:\\tools\\opencode", None).unwrap_err();
     assert!(err.contains("路径分隔符"));
     let err = validate_agent("opencode/evil", None).unwrap_err();
@@ -581,59 +581,44 @@ fn test_sdk_validate_rejects_path_separator() {
 }
 
 #[test]
-fn test_sdk_validate_rejects_not_in_whitelist() {
+fn test_validate_rejects_not_in_whitelist() {
     let err = validate_agent("evil-agent", None).unwrap_err();
     assert!(err.contains("不在白名单"));
 }
 
+/// list_agents 只读注册表 + 本机 CLI 探测：4 项、协议与启动参数来自 transport，
+/// available 与执行路径同源（resolved_executable），不再涉及 Node / 桥接脚本。
 #[test]
-fn test_command_exists_finds_common_binary() {
-    #[cfg(windows)]
-    let common = "ping";
-    #[cfg(not(windows))]
-    let common = "sh";
-    assert!(
-        super::super::sdk_client::command_exists(common),
-        "{common} 应在 PATH 上"
+fn test_list_agents_follows_registry_transport_and_probe() {
+    let agents = list_agents();
+    let names: Vec<_> = agents.iter().map(|agent| agent.name.as_str()).collect();
+    assert_eq!(names, ["opencode", "claude", "deepseek", "command_code"]);
+    for agent in &agents {
+        let entry = validate_agent(&agent.name, None).unwrap();
+        let resolved = super::super::agent_registry::resolved_executable(entry);
+        assert_eq!(agent.available, resolved.is_ok(), "{}", agent.name);
+        assert_eq!(agent.kind, entry.transport.kind());
+        assert!(agent.default_args.iter().all(|arg| !arg.ends_with(".mjs")));
+        if agent.available {
+            assert!(agent.install_hint.is_empty());
+        } else {
+            assert!(!agent.install_hint.is_empty());
+        }
+    }
+    let claude = agents.iter().find(|a| a.name == "claude").unwrap();
+    assert_eq!(claude.kind, "claude_cli");
+    assert!(claude
+        .default_args
+        .contains(&"--permission-prompt-tool=stdio".to_string()));
+    let deepseek = agents.iter().find(|a| a.name == "deepseek").unwrap();
+    assert_eq!(
+        (deepseek.kind.as_str(), deepseek.default_args.as_slice()),
+        ("acp", &["--profile".to_string(), "acp".to_string()][..])
     );
 }
 
-#[test]
-fn test_command_exists_rejects_nonexistent() {
-    assert!(!super::super::sdk_client::command_exists(
-        "yeli-not-a-real-cmd-9x7q"
-    ));
-}
-
-#[test]
-fn test_list_agents_returns_all_mainstream_agent_entries() {
-    let agents = list_agents(None);
-    assert_eq!(agents.len(), 8);
-    for name in [
-        "opencode",
-        "claude",
-        "codex",
-        "deepseek",
-        "qoder",
-        "trae",
-        "workbuddy",
-        "pi",
-    ] {
-        let agent = agents.iter().find(|agent| agent.name == name).unwrap();
-        let entry = validate_agent(name, None).unwrap();
-        assert_eq!(
-            agent.available,
-            SdkRuntime::resolve(None, entry).is_ok(),
-            "available 必须与同一运行时解析结果一致"
-        );
-        if agent.available {
-            assert!(agent.default_args[0].ends_with("bridge.mjs"));
-        }
-    }
-}
-
 /// 真机验收（2026-11-14）：真实 OpenCode 委托 → 原生会话 id + transcript 落盘 + 原生界面推导。
-/// 非 mock：经 ProcessManager.spawn → SDK 桥 → opencode serve → 真实模型（只读短答，不调用工具）。
+/// 非 mock：经 ProcessManager.spawn → Rust 原生 ACP（opencode acp）→ 真实模型（只读短答，不调用工具）。
 #[cfg(windows)]
 #[tokio::test]
 #[ignore = "real OpenCode request; writes delegation record into isolated app_data"]
@@ -688,14 +673,11 @@ async fn real_opencode_pm_records_native_session_transcript_and_open_hint() {
         .clone()
         .expect("必须上报 opencode 原生会话 id");
     assert!(
-        native_id.starts_with("ses_"),
+        !native_id.trim().is_empty(),
         "原生 id 形态异常: {native_id}"
     );
 
-    let hint = pm
-        .open_native(&app.handle(), &task_id)
-        .await
-        .expect("必须能推导原生界面");
+    let hint = pm.open_native(&task_id).await.expect("必须能推导原生界面");
     assert_eq!(hint.kind, "terminal");
     assert!(hint
         .program

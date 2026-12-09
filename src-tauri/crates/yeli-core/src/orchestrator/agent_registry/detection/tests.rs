@@ -210,7 +210,7 @@ fn repo_node_modules_bin_is_excluded_but_global_cli_still_works() {
         find_cli_in_roots_with("tool", &[repo_bin], &exclusions).is_none(),
         "YELI 开发 node_modules/.bin 不能当成用户安装"
     );
-    let nested_bin = repo.path().join("scripts/delegation-sdk/node_modules/.bin");
+    let nested_bin = repo.path().join("packages/tool/node_modules/.bin");
     fs::create_dir_all(&nested_bin).unwrap();
     write_fake_cli(&nested_bin, "tool", 0);
     assert!(
@@ -254,23 +254,6 @@ fn repo_package_bin_is_excluded_but_global_package_bin_works() {
         )
         .is_some(),
         "其他全局包 bin 仍应可用"
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn yeli_runtime_layout_is_excluded() {
-    let runtime = tempfile::tempdir().unwrap();
-    let root = runtime.path().join("delegation-runtime");
-    fs::create_dir_all(root.join("runners")).unwrap();
-    fs::write(root.join("bridge.mjs"), b"").unwrap();
-    let bin = root.join("node_modules/.bin");
-    fs::create_dir_all(&bin).unwrap();
-    write_fake_cli(&bin, "tool", 0);
-
-    assert!(
-        find_cli_in_roots_with("tool", &[bin], &SelfExclusions::current()).is_none(),
-        "自带 delegation-runtime 不能当成用户安装"
     );
 }
 
@@ -375,14 +358,160 @@ fn cache_expires_and_invalidates_deleted_path() {
 }
 
 #[test]
-fn every_whitelist_entry_has_a_cli_and_deepseek_is_unsupported() {
+fn whitelist_is_exactly_four_agents_with_declared_transports() {
+    use super::super::{validate_agent, AgentTransport};
+    let names: Vec<_> = AGENT_WHITELIST.iter().map(|entry| entry.name).collect();
+    assert_eq!(names, ["opencode", "claude", "deepseek", "command_code"]);
     for entry in AGENT_WHITELIST {
         assert!(entry.cli.is_some(), "{} 缺少 CLI", entry.name);
+        assert!(
+            entry.unsupported_reason.is_none(),
+            "{} 不应标记不支持",
+            entry.name
+        );
     }
-    let deepseek = super::super::validate_agent("deepseek", None).unwrap();
-    assert_eq!(deepseek.cli, Some("dsh"));
+    let expect = [
+        (
+            "opencode",
+            "opencode",
+            AgentTransport::Acp { args: &["acp"] },
+            false,
+        ),
+        ("claude", "claude", AgentTransport::ClaudeCli, false),
+        (
+            "deepseek",
+            "dsh",
+            AgentTransport::Acp {
+                args: &["--profile", "acp"],
+            },
+            false,
+        ),
+        (
+            "command_code",
+            "cmd",
+            AgentTransport::Acp { args: &["acp"] },
+            true,
+        ),
+    ];
+    for (name, cli, transport, shadows) in expect {
+        let entry = validate_agent(name, None).unwrap();
+        assert_eq!(entry.cli, Some(cli));
+        assert_eq!(entry.transport, transport, "{name} 传输协议");
+        assert_eq!(entry.shadows_system_command, shadows, "{name} 撞名标记");
+    }
+    for removed in ["codex", "qoder", "trae", "workbuddy", "pi"] {
+        assert!(
+            validate_agent(removed, None).is_err(),
+            "{removed} 必须移出白名单"
+        );
+    }
+}
+
+/// Command Code 的 `cmd` 与 System32\cmd.exe 撞名：系统根下的候选一律跳过，用户目录的 shim 仍可命中。
+#[cfg(windows)]
+#[test]
+fn system_root_candidates_are_skipped_for_shadowing_entries() {
+    let fake_system = tempfile::tempdir().unwrap();
+    let system32 = fake_system.path().join("System32");
+    fs::create_dir_all(&system32).unwrap();
+    fs::write(system32.join("cmd.exe"), b"").unwrap();
+    let npm = tempfile::tempdir().unwrap();
+    write_fake_cli(npm.path(), "cmd", 0);
+    let roots = vec![system32.clone(), npm.path().to_path_buf()];
+
+    let plain = find_cli_in_roots_with("cmd", &roots, &SelfExclusions::current()).unwrap();
     assert_eq!(
-        deepseek.unsupported_reason,
-        Some("尚无受支持的本机 CLI 委托协议")
+        plain.file_name().and_then(|n| n.to_str()),
+        Some("cmd.exe"),
+        "未打撞名标记时 .exe 优先（复现撞名）"
+    );
+    let exclusions =
+        SelfExclusions::current().with_system_roots(vec![fake_system.path().to_path_buf()]);
+    let found = find_cli_in_roots_with("cmd", &roots, &exclusions).unwrap();
+    assert_eq!(found.file_name().and_then(|n| n.to_str()), Some("cmd.cmd"));
+    assert!(find_cli_in_roots_with("cmd", &[system32], &exclusions).is_none());
+}
+
+#[test]
+fn path_component_prefix_is_not_a_system_root_match() {
+    let root = Path::new("C:/Windows");
+    assert!(is_within(Path::new("C:/Windows/System32/cmd.exe"), root));
+    assert!(!is_within(Path::new("C:/Windows2/cmd.exe"), root));
+    #[cfg(windows)]
+    assert!(is_within(Path::new("c:/WINDOWS/SysWOW64/cmd.exe"), root));
+}
+
+#[test]
+fn windows_shell_banner_is_not_a_command_code_version() {
+    let banner =
+        "Microsoft Windows [版本 10.0.19045.5131]\r\n(c) Microsoft Corporation。保留所有权利。";
+    assert!(validate_version_output(VersionCheck::RejectWindowsShell, banner).is_err());
+    assert!(validate_version_output(VersionCheck::RejectWindowsShell, "").is_err());
+    assert!(
+        validate_version_output(VersionCheck::RejectWindowsShell, "command-code 0.4.2\n").is_ok()
+    );
+    assert!(validate_version_output(VersionCheck::ExitCodeOnly, banner).is_ok());
+}
+
+/// 真实系统 cmd.exe 走撞名校验：`--version` 退出码 0 也必须判不可用。
+#[cfg(windows)]
+#[test]
+fn real_system_cmd_exe_is_rejected_by_version_check() {
+    let system = locator::system_roots();
+    let cmd = system[0].join("System32").join("cmd.exe");
+    if !cmd.is_file() {
+        return;
+    }
+    let availability = probe_cli_path_checked(
+        &cmd,
+        Duration::from_secs(5),
+        VersionCheck::RejectWindowsShell,
+    );
+    assert!(!availability.available, "{}", availability.detail);
+    assert!(
+        availability.detail.contains("Windows"),
+        "{}",
+        availability.detail
+    );
+}
+
+#[test]
+fn version_output_is_captured_for_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let path = {
+        let path = dir.path().join("ver.cmd");
+        fs::write(
+            &path,
+            "@echo off\r\necho Microsoft Windows [Version 10.0]\r\n",
+        )
+        .unwrap();
+        path
+    };
+    #[cfg(not(windows))]
+    let path = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join("ver");
+        fs::write(
+            &path,
+            "#!/bin/sh\necho 'Microsoft Windows [Version 10.0]'\n",
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&path, permissions).unwrap();
+        path
+    };
+    let plain = probe_cli_path(&path, Duration::from_secs(3));
+    assert!(plain.available, "{}", plain.detail);
+    let checked = probe_cli_path_checked(
+        &path,
+        Duration::from_secs(3),
+        VersionCheck::RejectWindowsShell,
+    );
+    assert!(
+        !checked.available,
+        "横幅必须被捕获并拒绝: {}",
+        checked.detail
     );
 }

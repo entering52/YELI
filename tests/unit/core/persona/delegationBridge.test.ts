@@ -20,17 +20,17 @@ vi.mock('@/core/orchestrator/delegation', () => ({
 import { getDelegationTools } from '@/core/persona/delegationBridge'
 
 function agent(name: string, available: boolean, label = name) {
-  return { name, command: 'node', default_args: ['bridge.mjs'], available, label }
+  return { name, command: name === 'command_code' ? 'cmd' : name, default_args: ['acp'], available, label }
 }
 
-const ALL_AGENTS = ['opencode', 'claude', 'codex', 'deepseek', 'qoder', 'trae', 'workbuddy', 'pi']
+const ALL_AGENTS = ['opencode', 'claude', 'deepseek', 'command_code']
 
 describe('getDelegationTools 可用性过滤与任务书字段', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('全部 8 个 agent 可用 → 按 registry 动态生成 8 个工具', async () => {
+  it('全部 4 个 agent 可用 → 按 registry 动态生成 4 个工具', async () => {
     mocks.mockLoadAvailableAgents.mockResolvedValue(ALL_AGENTS.map(n => agent(n, true)))
 
     const tools = await getDelegationTools()
@@ -42,17 +42,16 @@ describe('getDelegationTools 可用性过滤与任务书字段', () => {
     mocks.mockLoadAvailableAgents.mockResolvedValue([
       agent('opencode', true),
       agent('claude', false),
-      agent('qoder', true),
-      agent('trae', false),
-      agent('pi', true),
+      agent('deepseek', true),
+      agent('command_code', true),
     ])
 
     const tools = await getDelegationTools()
 
     expect(tools.map(t => t.function.name)).toEqual([
       'delegate_to_opencode',
-      'delegate_to_qoder',
-      'delegate_to_pi',
+      'delegate_to_deepseek',
+      'delegate_to_command_code',
     ])
   })
 
@@ -69,7 +68,7 @@ describe('getDelegationTools 可用性过滤与任务书字段', () => {
   })
 
   it('schema 统一为任务书五字段，goal 必填，其余可选', async () => {
-    mocks.mockLoadAvailableAgents.mockResolvedValue([agent('qoder', true, 'Qoder')])
+    mocks.mockLoadAvailableAgents.mockResolvedValue([agent('command_code', true, 'Command Code')])
 
     const [tool] = await getDelegationTools()
     const params = tool.function.parameters as {
@@ -79,12 +78,12 @@ describe('getDelegationTools 可用性过滤与任务书字段', () => {
 
     expect(Object.keys(params.properties).sort()).toEqual(['acceptance', 'context', 'goal', 'scope', 'title'])
     expect(params.required).toEqual(['goal'])
-    expect(tool.function.description).toContain('Qoder')
+    expect(tool.function.description).toContain('Command Code')
     expect(tool.function.description).toContain('验收')
     expect(tool.function.description).toContain('工作目录继承当前会话')
   })
 
-  it('描述不绑定品牌能力：8 个工具使用同一中性模板', async () => {
+  it('描述不绑定品牌能力：4 个工具使用同一中性模板', async () => {
     mocks.mockLoadAvailableAgents.mockResolvedValue(ALL_AGENTS.map(n => agent(n, true)))
 
     const tools = await getDelegationTools()

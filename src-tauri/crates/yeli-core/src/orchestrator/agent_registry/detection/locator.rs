@@ -1,17 +1,36 @@
 // src-tauri/crates/yeli-core/src/orchestrator/agent_registry/detection/locator.rs
 // 职责：CLI 路径定位（PATH/npm 全局根/包 bin）与 YELI 自有路径排除。
 // 约束：Windows 只认 .exe/.cmd/.bat；不命中无扩展 POSIX shim；不读 SDK 元数据。
+//       与系统命令撞名的条目（Command Code 的 `cmd`）跳过 %SystemRoot% 下的一切候选。
 
 use std::path::{Path, PathBuf};
 
 pub fn find_cli(command: &str) -> Option<PathBuf> {
+    find_cli_with(command, false)
+}
+
+/// 撞名条目专用：npm 全局目录 / 用户路径优先，%SystemRoot%（System32、SysWOW64…）一律跳过。
+pub(crate) fn find_cli_avoiding_system(command: &str) -> Option<PathBuf> {
+    find_cli_with(command, true)
+}
+
+fn find_cli_with(command: &str, avoid_system: bool) -> Option<PathBuf> {
     if command.contains('/') || command.contains('\\') {
         let candidate = PathBuf::from(command);
         return candidate.is_file().then(|| absolute(candidate));
     }
-    let roots = cli_search_roots();
+    let exclusions = if avoid_system {
+        SelfExclusions::current().with_system_roots(system_roots())
+    } else {
+        SelfExclusions::current()
+    };
+    let mut roots = cli_search_roots();
+    if avoid_system {
+        // npm 全局目录与用户路径排到 PATH 之前：PATH 里系统目录通常在最前。
+        let preferred = npm_global_roots();
+        roots.sort_by_key(|root| !preferred.iter().any(|p| same_dir(p, root)));
+    }
     let packages = npm_modules_dirs();
-    let exclusions = SelfExclusions::current();
     #[cfg(windows)]
     {
         // 真 exe 全局优先：PATH/npm shim 先找 .exe，再找全局包 bin 的 .exe；
@@ -68,17 +87,19 @@ pub(crate) fn find_cli_in_roots_with(
     }
 }
 
-/// YELI 自有路径排除：开发仓 node_modules（含 npm run tauri dev 注入的 .bin）
-/// 与自带 delegation-runtime（含 bridge.mjs）。用户其它项目/全局安装不受影响。
+/// YELI 自有路径排除：开发仓任意层 node_modules（含 npm run tauri dev 注入的 .bin）
+/// 与 SDK 包内置的平台二进制；撞名条目另排除 %SystemRoot%。用户其它项目/全局安装不受影响。
 #[derive(Debug, Clone)]
 pub(crate) struct SelfExclusions {
     repo_root: Option<PathBuf>,
+    system_roots: Vec<PathBuf>,
 }
 
 impl SelfExclusions {
     pub(crate) fn current() -> Self {
         Self {
             repo_root: yeli_repo_root(),
+            system_roots: Vec::new(),
         }
     }
 
@@ -86,13 +107,23 @@ impl SelfExclusions {
     pub(crate) fn for_repo(repo_root: &Path) -> Self {
         Self {
             repo_root: Some(absolute(repo_root.to_path_buf())),
+            system_roots: Vec::new(),
         }
     }
 
+    pub(crate) fn with_system_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.system_roots = roots;
+        self
+    }
+
     pub(crate) fn contains(&self, path: &Path) -> bool {
-        if is_yeli_runtime_layout(path)
-            || is_sdk_dependency(path)
-            || is_sdk_dependency(&absolute(path.to_path_buf()))
+        if is_sdk_dependency(path) || is_sdk_dependency(&absolute(path.to_path_buf())) {
+            return true;
+        }
+        if self
+            .system_roots
+            .iter()
+            .any(|root| is_within(path, root) || is_within(&absolute(path.to_path_buf()), root))
         {
             return true;
         }
@@ -100,37 +131,54 @@ impl SelfExclusions {
             return false;
         };
         let resolved = absolute(path.to_path_buf());
-        if !resolved.starts_with(repo_root) {
-            return false;
-        }
-        // 开发仓任意层级的 node_modules（含 scripts/delegation-sdk 与打包副本）。
-        if resolved
-            .components()
-            .any(|component| component.as_os_str() == std::ffi::OsStr::new("node_modules"))
-        {
-            return true;
-        }
-        resolved.starts_with(repo_root.join("scripts").join("delegation-sdk"))
-            || resolved.starts_with(
-                repo_root
-                    .join("src-tauri")
-                    .join("resources")
-                    .join("delegation-runtime"),
-            )
-            || (resolved.starts_with(repo_root.join("src-tauri").join("target"))
-                && resolved.components().any(|component| {
-                    component.as_os_str() == std::ffi::OsStr::new("delegation-runtime")
-                }))
+        // 开发仓任意层级的 node_modules 不算用户安装。
+        resolved.starts_with(repo_root)
+            && resolved
+                .components()
+                .any(|component| component.as_os_str() == std::ffi::OsStr::new("node_modules"))
     }
 }
 
 fn yeli_repo_root() -> Option<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
-        .find(|root| {
-            root.join("src-tauri").is_dir() || root.join("scripts/delegation-sdk").is_dir()
-        })
+        .find(|root| root.join("src-tauri").is_dir())
         .map(|root| absolute(root.to_path_buf()))
+}
+
+/// Windows 系统目录根（%SystemRoot% / %windir%，缺省 C:\Windows）；非 Windows 为空。
+pub(crate) fn system_roots() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut roots: Vec<PathBuf> = ["SystemRoot", "windir"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from)
+            .collect();
+        if roots.is_empty() {
+            roots.push(PathBuf::from(r"C:\Windows"));
+        }
+        roots.dedup_by(|a, b| same_dir(a, b));
+        roots
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// 大小写不敏感（Windows）的目录前缀判定；只按路径组件比较，`C:\Windows2` 不算 `C:\Windows` 之内。
+pub(crate) fn is_within(path: &Path, root: &Path) -> bool {
+    if cfg!(windows) {
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        lower(path).starts_with(lower(root))
+    } else {
+        path.starts_with(root)
+    }
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    is_within(a, b) && is_within(b, a)
 }
 
 fn is_sdk_dependency(path: &Path) -> bool {
@@ -147,15 +195,6 @@ fn is_sdk_dependency(path: &Path) -> bool {
             && package
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("sdk"))
-    })
-}
-
-fn is_yeli_runtime_layout(path: &Path) -> bool {
-    path.ancestors().any(|ancestor| {
-        ancestor
-            .file_name()
-            .is_some_and(|name| name == std::ffi::OsStr::new("delegation-runtime"))
-            && ancestor.join("bridge.mjs").is_file()
     })
 }
 
@@ -311,11 +350,9 @@ fn npm_modules_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn cli_search_roots() -> Vec<PathBuf> {
+/// npm 全局 bin 目录与用户级路径（不含 PATH）；撞名条目以此为优先搜索面。
+fn npm_global_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Ok(path) = std::env::var("PATH") {
-        roots.extend(std::env::split_paths(&path));
-    }
     #[cfg(windows)]
     {
         if let Some(dir) = std::env::var_os("APPDATA") {
@@ -325,9 +362,6 @@ fn cli_search_roots() -> Vec<PathBuf> {
             let prefix = PathBuf::from(prefix);
             roots.push(prefix.clone());
             roots.push(prefix.join("bin"));
-        }
-        if let Some(dir) = std::env::var_os("ProgramFiles") {
-            roots.push(PathBuf::from(dir).join("nodejs"));
         }
         if let Some(home) = std::env::var_os("USERPROFILE") {
             roots.push(PathBuf::from(home).join(".local/bin"));
@@ -347,6 +381,19 @@ fn cli_search_roots() -> Vec<PathBuf> {
             roots.push(PathBuf::from(home).join(".npm-global/bin"));
             roots.push(PathBuf::from(home).join(".local/bin"));
         }
+    }
+    roots
+}
+
+fn cli_search_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(path) = std::env::var("PATH") {
+        roots.extend(std::env::split_paths(&path));
+    }
+    roots.extend(npm_global_roots());
+    #[cfg(windows)]
+    if let Some(dir) = std::env::var_os("ProgramFiles") {
+        roots.push(PathBuf::from(dir).join("nodejs"));
     }
     let mut seen = std::collections::HashSet::new();
     roots.retain(|root| {

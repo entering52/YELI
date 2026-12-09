@@ -73,9 +73,7 @@ pub fn build_hint(agent: &str, ctx: &OpenContext) -> OpenNativeHint {
             ctx.workspace.to_string_lossy().into_owned(),
         ],
         "claude" => vec!["--resume".into(), id.into()],
-        "codex" | "trae" => vec!["resume".into(), id.into()],
-        "qoder" | "pi" => vec!["--session-id".into(), id.into()],
-        "workbuddy" => vec!["-r".into(), id.into()],
+        // dsh / cmd 尚无已验证的「按会话 id 续接」入口：不猜参数，只给实时记录。
         _ => return none(format!("{agent} 暂无已验证的原生续接入口，请查看执行记录")),
     };
     OpenNativeHint {
@@ -190,6 +188,29 @@ mod tests {
         let finished = build_hint("opencode", &ctx);
         assert_eq!(finished.kind, "terminal");
         assert!(finished.url.is_none());
+    }
+
+    #[test]
+    fn acp_agents_without_verified_resume_entry_get_no_command() {
+        let workspace = PathBuf::from("D:/w");
+        let native = NativeSessionRef {
+            native_session_id: Some("sess-1".into()),
+            background_id: None,
+            log_path: None,
+            live_url: None,
+        };
+        let ctx = OpenContext {
+            native: Some(&native),
+            live_url: None,
+            workspace: &workspace,
+            running: false,
+            cli_program: Some("D:/npm/dsh.cmd".into()),
+        };
+        for agent in ["deepseek", "command_code"] {
+            let hint = build_hint(agent, &ctx);
+            assert_eq!(hint.kind, "none", "{agent} 不得猜测续接参数");
+            assert!(hint.program.is_none());
+        }
     }
 
     #[test]

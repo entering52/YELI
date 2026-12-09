@@ -60,6 +60,8 @@ pub struct AcpTransport {
     child: tokio::sync::Mutex<Option<Child>>,
     /// 后台 stderr 排空任务句柄；测试（from_duplex）时无该任务，为 None。
     stderr_handle: Option<JoinHandle<()>>,
+    /// stderr 最近 8KB（失败归因用：CLI 未返回结果就退出时把真实报错带给用户）。
+    stderr_tail: std::sync::Arc<std::sync::Mutex<String>>,
 }
 
 impl AcpTransport {
@@ -78,7 +80,8 @@ impl AcpTransport {
             .take()
             .ok_or_else(|| FrameError::Other("子进程 stderr 管道未建立".to_string()))?;
 
-        let stderr_handle = tokio::spawn(drain_stderr(stderr));
+        let stderr_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let stderr_handle = tokio::spawn(drain_stderr(stderr, stderr_tail.clone()));
 
         Ok(Self {
             stdin: tokio::sync::Mutex::new(Some(BufWriter::new(
@@ -91,6 +94,7 @@ impl AcpTransport {
             closed: CancellationToken::new(),
             child: tokio::sync::Mutex::new(Some(child)),
             stderr_handle: Some(stderr_handle),
+            stderr_tail,
         })
     }
 
@@ -110,6 +114,24 @@ impl AcpTransport {
             closed: CancellationToken::new(),
             child: tokio::sync::Mutex::new(None),
             stderr_handle: None,
+            stderr_tail: Default::default(),
+        }
+    }
+
+    /// stderr 最近的输出（最多 8KB）。
+    pub fn stderr_tail(&self) -> String {
+        self.stderr_tail
+            .lock()
+            .map(|tail| tail.clone())
+            .unwrap_or_default()
+    }
+
+    /// 关闭子进程 stdin（写端 EOF）：stream-json 输入模式靠它告诉 CLI 不再有后续输入。
+    pub async fn close_stdin(&self) {
+        if let Some(mut writer) = self.stdin.lock().await.take() {
+            if let Err(e) = writer.shutdown().await {
+                eprintln!("[yeli][acp] 关闭子进程 stdin 失败: {e}");
+            }
         }
     }
 
@@ -251,8 +273,8 @@ impl AcpTransport {
     }
 }
 
-/// 后台任务：持续排空子进程 stderr，读到的一行行 eprintln 输出，防止 stderr 管道阻塞子进程。
-async fn drain_stderr(mut stderr: ChildStderr) {
+/// 后台任务：持续排空子进程 stderr，读到的一行行 eprintln 输出并保留最近 8KB，防止 stderr 管道阻塞子进程。
+async fn drain_stderr(mut stderr: ChildStderr, tail: std::sync::Arc<std::sync::Mutex<String>>) {
     let mut reader = BufReader::new(&mut stderr);
     let mut line = String::new();
     loop {
@@ -262,6 +284,17 @@ async fn drain_stderr(mut stderr: ChildStderr) {
             Ok(_) => {
                 let trimmed = line.trim_end();
                 if !trimmed.is_empty() {
+                    if let Ok(mut kept) = tail.lock() {
+                        kept.push_str(trimmed);
+                        kept.push('\n');
+                        if kept.len() > 8192 {
+                            let mut cut = kept.len() - 8192;
+                            while !kept.is_char_boundary(cut) {
+                                cut += 1;
+                            }
+                            kept.drain(..cut);
+                        }
+                    }
                     // A2 / R2.4.4: 透传 agent 子进程 stderr，输出可能含密钥，先脱敏再写 stderr。
                     eprintln!(
                         "{}",

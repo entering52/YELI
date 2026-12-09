@@ -77,8 +77,6 @@ const NON_ANCHOR = {
   'yeli-win-test.ps1': 'PowerShell 辅助脚本（不是 JS，node --test 不会吃）',
   'measure-comment-residue.mjs': '「注释文本没被抹白」的复算脚本（评审批次 92 的 m4：自记账的数字要能被别人重算）；无断言、人工跑，读数打 stderr',
   'e2e-cdp': '真机 E2E 工具目录（CDP 驱动 WebView2：截图/点击/console 采集）。**不能进 CI**：需要真实 GUI 会话、要 `tauri dev` 起的编译产物、02 场景会真实调用 LLM 计费、05 会起 powershell 子进程 ⇒ 人工跑。目录内 run-all.mjs 是入口，行为由 scenarios/ 下的场景自证，故不另起同名锚。',
-  'delegation-sdk': '四个编程 Agent 的项目本地 SDK NDJSON 桥接与 runner；bridge.mjs 是 Rust 每任务启动的真实入口，startup-smoke.mjs 只在人工验证初始化/清理时运行（需要本机 CLI 登录态），故不挂自动锚。',
-  'prepare-delegation-runtime.mjs': 'Tauri `beforeBuildCommand` 的打包步骤：把 SDK 锁文件、桥接、runner 与当前平台 Node/原生依赖装入 `resources/delegation-runtime`；生成物被 .gitignore 排除，不适合作为独立测试锚。',
 }
 
 /** 允许出现 `skip()` 的锚：必须同时写明"同文件里哪条断言会在同一条件下红"，否则就是静默失效。 */

@@ -1,14 +1,32 @@
 // src-tauri/crates/yeli-core/src/orchestrator/agent_registry.rs
 // 所属层级：L3 Agent 核心层
-// 职责：外部 Agent 注册表（本机 CLI）与 CLI 可执行文件发现/探测入口。
-// 从 sdk_client.rs 拆出（2026-11-14 多 Agent 委托升级，控制单文件规模）。
+// 职责：外部编码智能体注册表（4 个本机 CLI）+ 传输协议声明 + CLI 发现/探测入口。
 //
 // 可用性唯一真相：本机 CLI 的 `--version` 实际成功（见 detection.rs）。
-// 不保留 SDK 元数据，也不从 SDK/native vendor 兜底。
+// 传输协议唯一真相：`AgentEntry::transport`——全仓路由（ProcessManager / list_agents）只读这里。
 
 mod detection;
 
 pub use detection::{ensure_availability, find_cli, resolved_executable, spawn_prewarm};
+
+/// 委托传输协议。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentTransport {
+    /// Rust 原生 ACP v1（`AcpClient`）：`<cli> <args...>` 走 stdio JSON-RPC。
+    Acp { args: &'static [&'static str] },
+    /// Rust 原生 Claude Code CLI 驱动：ask → `-p` stream-json 双向协议；auto → `--bg` 后台托管。
+    ClaudeCli,
+}
+
+impl AgentTransport {
+    /// 前端展示用协议短名（AgentDescriptor.kind）。
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Acp { .. } => "acp",
+            Self::ClaudeCli => "claude_cli",
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct AgentEntry {
@@ -18,56 +36,46 @@ pub struct AgentEntry {
     pub install_hint: &'static str,
     /// 协议未验证等硬性不支持原因；存在时 available 恒为 false
     pub unsupported_reason: Option<&'static str>,
+    pub transport: AgentTransport,
+    /// 可执行名与 Windows 系统命令撞名（Command Code 的 `cmd` ↔ `System32\cmd.exe`）：
+    /// 探测跳过 %SystemRoot% 下的目录，并拒绝 Windows 命令处理器横幅冒充的 `--version` 输出。
+    pub shadows_system_command: bool,
 }
 
 pub const AGENT_WHITELIST: &[AgentEntry] = &[
     AgentEntry {
         name: "opencode",
         cli: Some("opencode"),
-        install_hint: "安装 OpenCode CLI 2.x（npm i -g @opencode/cli），确保 opencode --version 可用",
+        install_hint: "安装 OpenCode CLI（npm i -g opencode-ai），确保 opencode --version 与 opencode acp 可用",
         unsupported_reason: None,
+        transport: AgentTransport::Acp { args: &["acp"] },
+        shadows_system_command: false,
     },
     AgentEntry {
         name: "claude",
         cli: Some("claude"),
         install_hint: "安装 Claude Code CLI（npm i -g @anthropic-ai/claude-code），确保 claude --version 可用",
         unsupported_reason: None,
-    },
-    AgentEntry {
-        name: "codex",
-        cli: Some("codex"),
-        install_hint: "安装 Codex CLI（npm i -g @openai/codex），确保 codex --version 可用",
-        unsupported_reason: None,
+        transport: AgentTransport::ClaudeCli,
+        shadows_system_command: false,
     },
     AgentEntry {
         name: "deepseek",
         cli: Some("dsh"),
-        install_hint: "尚无受支持的本机 CLI 委托协议",
-        unsupported_reason: Some("尚无受支持的本机 CLI 委托协议"),
+        install_hint: "安装 DeepSeek Harness CLI（dsh），确保 dsh --version 与 dsh --profile acp 可用",
+        unsupported_reason: None,
+        transport: AgentTransport::Acp {
+            args: &["--profile", "acp"],
+        },
+        shadows_system_command: false,
     },
     AgentEntry {
-        name: "qoder",
-        cli: Some("qoder"),
-        install_hint: "安装 Qoder CLI（qoder.com/cli），确保 qoder --version 可用",
+        name: "command_code",
+        cli: Some("cmd"),
+        install_hint: "安装 Command Code CLI（npm 全局安装，提供 cmd 命令），确保 cmd --version 与 cmd acp 可用；Windows 会跳过系统自带的 cmd.exe",
         unsupported_reason: None,
-    },
-    AgentEntry {
-        name: "trae",
-        cli: Some("traecli"),
-        install_hint: "安装 Trae CLI 2.0（docs.trae.cn，注意官方限定企业旗舰套餐），确保 traecli --version 可用",
-        unsupported_reason: None,
-    },
-    AgentEntry {
-        name: "workbuddy",
-        cli: Some("codebuddy"),
-        install_hint: "安装 CodeBuddy CLI（codebuddy.cn/docs/cli），确保 codebuddy --version 可用",
-        unsupported_reason: None,
-    },
-    AgentEntry {
-        name: "pi",
-        cli: Some("pi"),
-        install_hint: "安装 Pi CLI（pi.dev），确保 pi --version 可用",
-        unsupported_reason: None,
+        transport: AgentTransport::Acp { args: &["acp"] },
+        shadows_system_command: true,
     },
 ];
 

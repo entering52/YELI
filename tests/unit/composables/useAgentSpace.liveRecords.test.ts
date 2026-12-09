@@ -76,7 +76,7 @@ function makeRecord(overrides: Partial<DelegationSessionRecord> = {}): Delegatio
     task_id: 't1',
     session_id: 's1',
     origin_thread_id: null,
-    adapter_name: 'qoder',
+    adapter_name: 'claude',
     objective: '测试委托',
     workspace_root: 'D:/w',
     status: 'running',
@@ -153,7 +153,7 @@ describe('useAgentSpace 记录合并与原生入口', () => {
     await flushPromises()
 
     mocks.callbacks.status?.({
-      task_id: 't1', adapter_name: 'qoder', session_id: 's1', status: 'cancelled',
+      task_id: 't1', adapter_name: 'claude', session_id: 's1', status: 'cancelled',
       summary: null, result: null, cancel_source: 'user',
     } as TaskStatusEvent)
 
@@ -200,7 +200,7 @@ describe('useAgentSpace 记录合并与原生入口', () => {
 
   it('R4 openNative 同任务单飞并复用 PTY；提示只写已发出续接命令', async () => {
     mocks.openNativeHint.mockResolvedValue({
-      kind: 'terminal', program: 'qoder', args: ['--session-id', 'sid'], cwd: 'D:/w', url: null, launched: false, note: '续接同一会话',
+      kind: 'terminal', program: 'claude', args: ['--resume', 'sid'], cwd: 'D:/w', url: null, launched: false, note: '续接同一会话',
     })
     mocks.ptySpawn.mockResolvedValue({ id: 'pty1' })
     mocks.ptyWrite.mockResolvedValue(undefined)
@@ -233,7 +233,7 @@ describe('useAgentSpace 记录合并与原生入口', () => {
 
   it('R4 ptyWrite 失败只清理本次创建的 PTY，并返回失败', async () => {
     mocks.openNativeHint.mockResolvedValue({
-      kind: 'terminal', program: 'qoder', args: [], cwd: 'D:/w', url: null, launched: false, note: '续接',
+      kind: 'terminal', program: 'claude', args: [], cwd: 'D:/w', url: null, launched: false, note: '续接',
     })
     mocks.ptySpawn.mockResolvedValue({ id: 'pty2' })
     mocks.ptyWrite.mockRejectedValue(new Error('write failed'))
@@ -295,7 +295,7 @@ describe('useAgentSpace 记录合并与原生入口', () => {
 
   it('task_view native：按 hint 发出打开动作并回执，不宣称 CLI 已成功', async () => {
     mocks.openNativeHint.mockResolvedValue({
-      kind: 'terminal', program: 'qoder', args: ['--session-id', 'sid'], cwd: 'D:/w', url: null, launched: false, note: '续接',
+      kind: 'terminal', program: 'claude', args: ['--resume', 'sid'], cwd: 'D:/w', url: null, launched: false, note: '续接',
     })
     mocks.ptySpawn.mockResolvedValue({ id: 'pty-view' })
     mocks.ptyWrite.mockResolvedValue(undefined)
@@ -354,8 +354,8 @@ describe('useAgentSpace 记录合并与原生入口', () => {
 
   it('R5 可用区只取 available=true（未就绪不单列，2026-12-01）；focus 与切回工作台会刷新', async () => {
     mocks.loadAgents.mockResolvedValue([
-      { name: 'opencode', command: 'node', default_args: [], available: true, kind: 'sdk', install_hint: '', label: 'OpenCode' },
-      { name: 'qoder', command: 'qoder', default_args: [], available: false, kind: 'cli', install_hint: '安装 Qoder CLI', label: 'Qoder' },
+      { name: 'opencode', command: 'opencode', default_args: ['acp'], available: true, kind: 'acp', install_hint: '', label: 'OpenCode' },
+      { name: 'command_code', command: 'cmd', default_args: ['acp'], available: false, kind: 'acp', install_hint: '安装 Command Code CLI', label: 'Command Code' },
     ])
     const api = mountHost()
     await flushPromises()

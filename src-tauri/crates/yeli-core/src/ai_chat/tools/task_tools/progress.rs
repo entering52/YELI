@@ -1,15 +1,11 @@
 use crate::orchestrator::process_manager::AgentDescriptor;
-use tauri::Manager;
 
 pub(crate) async fn available_agents<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
+    _app: &tauri::AppHandle<R>,
 ) -> Result<Vec<AgentDescriptor>, String> {
-    let resource_dir = app.path().resource_dir().ok();
-    tokio::task::spawn_blocking(move || {
-        crate::orchestrator::process_manager::list_agents(resource_dir.as_deref())
-    })
-    .await
-    .map_err(|e| format!("CLI 检测失败: {e}"))
+    tokio::task::spawn_blocking(crate::orchestrator::process_manager::list_agents)
+        .await
+        .map_err(|e| format!("CLI 检测失败: {e}"))
 }
 
 pub(crate) fn annotate_available_agents(

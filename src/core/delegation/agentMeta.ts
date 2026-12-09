@@ -1,16 +1,12 @@
-// L5 前端服务层 — SDK agent 展示元数据（单处维护）D.6/D.7
+// L5 前端服务层 — 本机编码智能体展示元数据（单处维护，与 Rust agent_registry 的 4 项白名单对齐）D.6/D.7
 import type { AgentDescriptor } from '@/core/delegation/types'
 import { getIpcBridge } from '@/core/ipc'
 
 const AGENT_META: Record<string, { label: string; icon: string }> = {
   opencode: { label: 'OpenCode', icon: 'terminal' },
   claude: { label: 'Claude Code', icon: 'psychology' },
-  codex: { label: 'Codex', icon: 'bolt' },
   deepseek: { label: 'DeepSeek Harness', icon: 'smart_toy' },
-  qoder: { label: 'Qoder', icon: 'psychology' },
-  trae: { label: 'Trae', icon: 'bolt' },
-  workbuddy: { label: 'WorkBuddy (CodeBuddy)', icon: 'smart_toy' },
-  pi: { label: 'Pi', icon: 'terminal' },
+  command_code: { label: 'Command Code', icon: 'terminal' },
 }
 
 export function agentMeta(name: string): { label: string; icon: string } {

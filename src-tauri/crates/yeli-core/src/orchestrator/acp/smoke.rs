@@ -6,7 +6,7 @@
 // 用法：
 //   OPENCODE_ACP_BIN="D:/software/npm/node_global/node_modules/opencode-ai/bin/opencode.exe" \
 //     cargo test -p yeli --lib smoke -- --ignored --nocapture
-// 不设 OPENCODE_ACP_BIN 时默认 "opencode"（走 PATH + .cmd fallback，与生产一致）。
+// 不设 OPENCODE_ACP_BIN 时用注册表同款发现（find_cli：PATH / npm 全局目录，与生产一致）。
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,11 +15,15 @@ use std::sync::{Arc, Mutex};
 use super::{AcpClient, ApprovalMode, ContentBlock, PermissionPolicy, SessionUpdate};
 
 /// 真实 opencode ACP 互通：initialize → session/new → session/prompt → 收到流式文本。
-/// 验证点：进程 spawn（.cmd fallback）、协议握手、权限 auto-approve、事件循环、stopReason。
+/// 验证点：进程 spawn（绝对路径 / .cmd shim）、协议握手、权限 auto-approve、事件循环、stopReason。
 #[test]
 #[ignore = "需要本机安装 opencode 且已配置模型（阶段 E 手动验证）"]
 fn smoke_real_opencode_acp() {
-    let cmd = std::env::var("OPENCODE_ACP_BIN").unwrap_or_else(|_| "opencode".to_string());
+    let cmd = std::env::var("OPENCODE_ACP_BIN").unwrap_or_else(|_| {
+        crate::orchestrator::agent_registry::find_cli("opencode")
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "opencode".to_string())
+    });
 
     // AcpClient 的 launch/send_prompt future 非 Send → 在 current-thread runtime 里 block_on 驱动
     let rt = match tokio::runtime::Builder::new_current_thread()

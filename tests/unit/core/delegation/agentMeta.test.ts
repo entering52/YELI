@@ -47,25 +47,30 @@ describe('agentMeta', () => {
     expect(result).toEqual([{ name: 'unknown-agent', default_args: [], label: 'unknown-agent' }])
   })
 
-  it('agentMeta 新增 agent：claude/codex 有专属 label', () => {
+  it('agentMeta 白名单 4 项均有专属 label，已移除的 agent 只剩兜底展示', () => {
     expect(agentMeta('claude')).toEqual({ label: 'Claude Code', icon: 'psychology' })
-    expect(agentMeta('codex')).toEqual({ label: 'Codex', icon: 'bolt' })
+    expect(agentMeta('deepseek')).toEqual({ label: 'DeepSeek Harness', icon: 'smart_toy' })
+    expect(agentMeta('command_code')).toEqual({ label: 'Command Code', icon: 'terminal' })
+    for (const removed of ['codex', 'qoder', 'trae', 'workbuddy', 'pi']) {
+      expect(agentMeta(removed)).toEqual({ label: removed, icon: 'smart_toy' })
+    }
   })
 
-  it('loadAvailableAgents codex（已知 agent）映射 label 为 Codex 并透传 available', async () => {
+  it('loadAvailableAgents command_code（已知 agent）映射 label 并透传 available', async () => {
     mocks.mockListAgents.mockResolvedValue([
-      { name: 'codex', command: 'npx', default_args: ['-y', '@agentclientprotocol/codex-acp'], available: false },
+      { name: 'command_code', command: 'cmd', default_args: ['acp'], available: false, kind: 'acp' },
     ])
 
     const result = await loadAvailableAgents()
 
     expect(result).toEqual([
       {
-        name: 'codex',
-        command: 'npx',
-        default_args: ['-y', '@agentclientprotocol/codex-acp'],
+        name: 'command_code',
+        command: 'cmd',
+        default_args: ['acp'],
         available: false,
-        label: 'Codex',
+        kind: 'acp',
+        label: 'Command Code',
       },
     ])
   })

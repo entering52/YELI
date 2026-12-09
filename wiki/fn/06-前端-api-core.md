@@ -226,7 +226,7 @@
 | `createVerificationRecord` / `updateVerificationResult` / `listVerifications` / `incrementRetryCount`（verification.ts） | 校验记录 CRUD：签名不变，经 `src/api/taskStore.ts` 走 `rpc_handler`（Rust `task_store`）；`initVerificationTables` 已删除。重试上限的「祖先链重试总数」由 Rust 一条递归 CTE 计算（`verificationCountChainRetries`，读失败抛错、不读成 0 放行） | collectAndReconcile | Rust task_store |
 | ~~`requestCheckpointWrite`（writerCoordinator.ts）~~ **已退役（2026-12-01）** | 原为单写者不变式（同 session 仅一个 writer，新请求覆盖 pending slot）；随 checkpoint 全链路删除，`writerCoordinator.ts` 整文件移除（唯一调用方 `useChatDB.ts` 同批删除） | — | — |
 | `agentMeta(name)` / `loadAvailableAgents` / `delegationStatusLabel(s)`（agentMeta.ts） | agent 展示元数据（label/icon，只做映射）/ 只读拉取可用 agent / 委托状态短码→中文标签（未知原样回显、缺省「未知」；2026-11-24 由 AgentSpaceView / DelegationPanel / DelegationLivePanel 三份同款 switch 收口） | 委托 UI | api/orchestrator |
-| `getDelegationTools`（delegationBridge.ts） | 委托工具定义（按依赖可用性过滤——未安装 claude/codex CLI 的 agent 不注入，避免 LLM 选中后才失败） | 工具注入 | — |
+| `getDelegationTools`（delegationBridge.ts） | 委托工具定义（按依赖可用性过滤——未安装本机 CLI（opencode/claude/dsh/cmd）的 agent 不注入，避免 LLM 选中后才失败） | 工具注入 | — |
 | `handleDelegationEvent` | 委托事件 → persona 风格气泡消息（null 不显示） | 事件订阅 | — |
 | `RiskTier` / `VerificationResult` / `FinalAction` / `AdapterName`（types.ts） | 委托 wire 类型（AdapterName 与 Rust ACP_AGENT_WHITELIST 对齐） | — | — |
 | `DEFAULT_PERSONA_PROMPT` / `resolvePersonaPrompt`（persona/default.ts） | `default.txt` 为前后端共享的内置人设；解析器对空值或精确匹配任一历史内置文本的内容升级，定制内容与温度不变。历史文本在 `legacy-default.txt` 中以独占行 `---` 分隔，只用于识别，不进入模型请求 | PersonaSettings / useChatConfig / buildChatRequest；Rust turn/persona.rs 同规则 | default.txt / legacy-default.txt |

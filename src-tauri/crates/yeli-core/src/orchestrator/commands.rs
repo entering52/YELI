@@ -234,15 +234,12 @@ pub async fn orchestrator_cleanup_finished(pm: State<'_, ProcessManager>) -> Res
 /// 探测可能触发有界进程等待，放到阻塞线程池，避免卡住 async IPC。
 #[tauri::command]
 pub async fn orchestrator_list_agents<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
+    _app: tauri::AppHandle<R>,
     _pm: State<'_, ProcessManager>,
 ) -> Result<Vec<AgentDescriptor>, String> {
-    let resource_dir = app.path().resource_dir().ok();
-    tokio::task::spawn_blocking(move || {
-        super::process_manager::list_agents(resource_dir.as_deref())
-    })
-    .await
-    .map_err(|error| format!("agent 列表探测失败: {error}"))
+    tokio::task::spawn_blocking(super::process_manager::list_agents)
+        .await
+        .map_err(|error| format!("agent 列表探测失败: {error}"))
 }
 
 // ── 委托会话档案 / 实时观察 / 原生界面（2026-11-14 多 Agent 升级）──
@@ -316,7 +313,7 @@ pub async fn orchestrator_open_native<R: tauri::Runtime>(
     pm: State<'_, ProcessManager>,
     task_id: String,
 ) -> Result<yeli_protocol::OpenNativeHint, String> {
-    if let Ok(hint) = pm.open_native(&app, &task_id).await {
+    if let Ok(hint) = pm.open_native(&task_id).await {
         return Ok(hint);
     }
     let record = delegation_store(&app)?
@@ -328,15 +325,9 @@ pub async fn orchestrator_open_native<R: tauri::Runtime>(
         log_path: record.native_log_path.clone(),
         live_url: None,
     };
-    let sdk_runtime = super::sdk_client::validate_agent(&record.adapter_name, None)
+    let cli_program = super::agent_registry::validate_agent(&record.adapter_name, None)
         .ok()
-        .and_then(|entry| {
-            super::sdk_client::SdkRuntime::resolve(app.path().resource_dir().ok().as_deref(), entry)
-                .ok()
-        });
-    let cli_program = sdk_runtime
-        .as_ref()
-        .and_then(|runtime| runtime.cli_path.clone())
+        .and_then(|entry| super::agent_registry::resolved_executable(entry).ok())
         .map(|path| path.to_string_lossy().into_owned());
     let workspace = std::path::PathBuf::from(&record.workspace_root);
     let ctx = super::open_native::OpenContext {

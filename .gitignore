@@ -16,7 +16,6 @@ src-tauri/target/
 # Production builds
 dist/
 dist-ssr/
-src-tauri/resources/delegation-runtime/
 
 # Local configuration files
 *.local

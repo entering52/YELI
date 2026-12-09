@@ -14,7 +14,7 @@ use super::{AgentEntry, AGENT_WHITELIST};
 mod locator;
 
 pub use locator::find_cli;
-use locator::{absolute, SelfExclusions};
+use locator::{absolute, find_cli_avoiding_system, SelfExclusions};
 
 /// 单次 `--version` 探测上限；超时即判不可用并杀进程树。
 pub const CLI_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -115,7 +115,7 @@ pub fn spawn_prewarm() {
         .spawn(prewarm_availability);
 }
 
-/// 全量刷新（8 个 entry 并行探测，最坏耗时 ≈ 单次超时）。
+/// 全量刷新（全部 entry 并行探测，最坏耗时 ≈ 单次超时）。
 pub fn prewarm_availability() {
     let _guard = match REFRESH_LOCK.lock() {
         Ok(guard) => guard,
@@ -222,15 +222,59 @@ fn probe_entry(entry: &AgentEntry, timeout: Duration) -> CliAvailability {
     let Some(command) = entry.cli else {
         return CliAvailability::unavailable("未配置 CLI 命令".to_string());
     };
-    let Some(path) = find_cli(command) else {
+    let (found, check) = if entry.shadows_system_command {
+        (
+            find_cli_avoiding_system(command),
+            VersionCheck::RejectWindowsShell,
+        )
+    } else {
+        (find_cli(command), VersionCheck::ExitCodeOnly)
+    };
+    let Some(path) = found else {
+        let skipped = if entry.shadows_system_command {
+            "；已跳过 %SystemRoot% 下的同名系统命令"
+        } else {
+            ""
+        };
         return CliAvailability::unavailable(format!(
-            "未找到 {command} 可执行文件（已搜索 PATH、%APPDATA%\\npm、NPM_CONFIG_PREFIX、Program Files\\nodejs 与存在的 D:\\software\\npm\\node_global）"
+            "未找到 {command} 可执行文件（已搜索 PATH、%APPDATA%\\npm、NPM_CONFIG_PREFIX、Program Files\\nodejs 与存在的 D:\\software\\npm\\node_global{skipped}）"
         ));
     };
-    probe_cli_path(&path, timeout)
+    probe_cli_path_checked(&path, timeout, check)
 }
 
+/// `--version` 输出校验口径。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VersionCheck {
+    /// 只看退出码（未撞名条目）。
+    ExitCodeOnly,
+    /// 撞名条目：输出须含版本号，且不得是 Windows 命令处理器横幅（`cmd.exe --version`
+    /// 会打印 "Microsoft Windows [Version …]" 后读到 stdin EOF 以 0 退出）。
+    RejectWindowsShell,
+}
+
+pub(crate) fn validate_version_output(check: VersionCheck, output: &str) -> Result<(), String> {
+    if check == VersionCheck::ExitCodeOnly {
+        return Ok(());
+    }
+    let lower = output.to_ascii_lowercase();
+    if lower.contains("microsoft windows") || lower.contains("microsoft corporation") {
+        return Err(
+            "输出是 Windows 命令处理器横幅（命中了系统 cmd.exe，不是 Command Code）".into(),
+        );
+    }
+    if !output.chars().any(|c| c.is_ascii_digit()) {
+        return Err("输出不含版本号，无法确认是目标 CLI".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn probe_cli_path(path: &Path, timeout: Duration) -> CliAvailability {
+    probe_cli_path_checked(path, timeout, VersionCheck::ExitCodeOnly)
+}
+
+fn probe_cli_path_checked(path: &Path, timeout: Duration, check: VersionCheck) -> CliAvailability {
     let checked_at = Instant::now();
     let exclusions = SelfExclusions::current();
     if exclusions.contains(path) {
@@ -264,7 +308,9 @@ fn probe_cli_path(path: &Path, timeout: Duration) -> CliAvailability {
             checked_at,
         };
     }
-    match run_version_probe(path, timeout) {
+    match run_version_probe(path, timeout)
+        .and_then(|output| validate_version_output(check, &output))
+    {
         Ok(()) => CliAvailability {
             available: true,
             path: Some(path.to_path_buf()),
@@ -397,21 +443,39 @@ fn version_command(path: &Path) -> Command {
     command
 }
 
-fn run_version_probe(path: &Path, timeout: Duration) -> Result<(), String> {
+/// 有界 `--version`：成功返回 stdout+stderr 文本（各自最多 8KB）供撞名校验。
+/// 读取在独立线程进行（管道写满不会卡住子进程），退出后最多再等 500ms 收尾。
+fn run_version_probe(path: &Path, timeout: Duration) -> Result<String, String> {
     let mut command = version_command(path);
     command
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = command
         .spawn()
         .map_err(|error| format!("无法启动: {error}"))?;
+    let readers = [
+        child
+            .stdout
+            .take()
+            .map(|s| spawn_capped_reader(Box::new(s))),
+        child
+            .stderr
+            .take()
+            .map(|s| spawn_capped_reader(Box::new(s))),
+    ];
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if status.success() {
-                    return Ok(());
+                    let mut output = String::new();
+                    for reader in readers.into_iter().flatten() {
+                        if let Ok(text) = reader.recv_timeout(Duration::from_millis(500)) {
+                            output.push_str(&text);
+                        }
+                    }
+                    return Ok(output);
                 }
                 return Err(match status.code() {
                     Some(code) => format!("退出码 {code}"),
@@ -430,6 +494,28 @@ fn run_version_probe(path: &Path, timeout: Duration) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn spawn_capped_reader(
+    mut source: Box<dyn std::io::Read + Send>,
+) -> std::sync::mpsc::Receiver<String> {
+    use std::io::Read;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("yeli-cli-version-read".into())
+        .spawn(move || {
+            let mut kept = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while let Ok(read) = source.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+                let room = 8192usize.saturating_sub(kept.len());
+                kept.extend_from_slice(&buffer[..read.min(room)]);
+            }
+            let _ = tx.send(String::from_utf8_lossy(&kept).into_owned());
+        });
+    rx
 }
 
 fn kill_child_tree(child: &mut Child) {
