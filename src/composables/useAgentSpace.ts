@@ -263,9 +263,10 @@ export function useAgentSpace() {
     }
   }
 
-  // ── Agent 可用性（后端 available=true 才进可用区；未就绪不单列，2026-12-01）──
+  // ── Agent 可用性（后端 available=true 才进可用区；未就绪项带后端探测失败原因折叠展示，便于排障）──
   const availableAgents = ref<Array<{ name: string; command: string; default_args: string[]; available: boolean; kind: string; install_hint: string; label: string }>>([])
   const availableAgentList = computed(() => availableAgents.value.filter(a => a.available))
+  const unavailableAgentList = computed(() => availableAgents.value.filter(a => !a.available))
   let availableAgentsGen = 0
 
   /** 后端带缓存；窗口打开/tab 切换/focus 时刷新，不做定时轮询 */
@@ -748,6 +749,7 @@ export function useAgentSpace() {
     loadGitHistory,
     availableAgents,
     availableAgentList,
+    unavailableAgentList,
     refreshAvailableAgents,
     taskTree,
     rootTasks,

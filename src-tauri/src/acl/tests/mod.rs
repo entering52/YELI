@@ -47,6 +47,7 @@ fn task_briefing() -> crate::orchestrator::worker::TaskBriefing {
         forbidden_paths: vec![],
         timeout_secs: 30,
         adapter_cmd: None,
+        read_only: false,
     }
 }
 

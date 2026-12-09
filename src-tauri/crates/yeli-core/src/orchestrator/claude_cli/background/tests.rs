@@ -547,3 +547,89 @@ fn background_ids_and_paths_are_matched_strictly() {
     assert_eq!(cap("一二三四", 2, true), "三四");
     assert_eq!(cap("一二三四", 2, false), "一二");
 }
+
+#[test]
+fn strip_ansi_removes_csi_osc_and_escape_pairs() {
+    // CSI 颜色 / 粗体 / 复位
+    assert_eq!(
+        strip_ansi("\u{1b}[1;32m✓ done\u{1b}[0m \u{1b}[38;5;208mwarn\u{1b}[m"),
+        "✓ done warn"
+    );
+    // 光标移动 / 清行 / 私有模式（?25l 隐藏光标）
+    assert_eq!(
+        strip_ansi("\u{1b}[?25l\u{1b}[2K\u{1b}[1Gline\u{1b}[3A\u{1b}[10;20H!\u{1b}[?25h"),
+        "line!"
+    );
+    // OSC 标题（BEL 终结）与 OSC 8 超链接（ST 终结）
+    assert_eq!(
+        strip_ansi("\u{1b}]0;claude\u{7}a \u{1b}]8;;https://x.y\u{1b}\\link\u{1b}]8;;\u{1b}\\ b"),
+        "a link b"
+    );
+    // ESC 双字节与字符集指定；8 位 CSI；BEL / 退格丢弃
+    assert_eq!(
+        strip_ansi("\u{1b}=\u{1b}>\u{1b}7x\u{1b}8\u{1b}(By\u{9b}31mz\u{7}\u{8}"),
+        "xyz"
+    );
+    // 换行规范：CRLF 与孤立 CR → LF；制表符保留
+    assert_eq!(strip_ansi("a\r\nb\rc\n\td"), "a\nb\nc\n\td");
+    // 末尾半个序列丢弃；畸形 CSI 不吞中文正文；未终结 OSC 不跨行
+    assert_eq!(strip_ansi("tail\u{1b}[38;5"), "tail");
+    assert_eq!(strip_ansi("\u{1b}[中文"), "中文");
+    assert_eq!(strip_ansi("\u{1b}]0;broken\nnext"), "\nnext");
+    // 纯文本原样
+    assert_eq!(strip_ansi("普通文本 [1] = ok"), "普通文本 [1] = ok");
+}
+
+#[test]
+fn strip_ansi_keeps_snapshot_prefix_stable_for_incremental_dedup() {
+    let first = strip_ansi("\u{1b}[32mhello\u{1b}[0m\r");
+    let second = strip_ansi("\u{1b}[32mhello\u{1b}[0m\r\u{1b}[2Kworld\r\n");
+    assert_eq!(first, "hello\n");
+    assert_eq!(second.strip_prefix(first.as_str()), Some("world\n"));
+}
+
+#[tokio::test]
+async fn ansi_in_logs_never_reaches_emitted_text_and_dedup_still_works() {
+    let cwd = tempfile::tempdir().unwrap();
+    let fake = FakeClaude::new(cwd.path(), Launch::Ok, vec!["running", "done"]).with(|state| {
+        state.logs = vec![
+            "\u{1b}]0;✳ Claude\u{7}\u{1b}[1;36mhello\u{1b}[0m",
+            "\u{1b}]0;✳ Claude\u{7}\u{1b}[1;36mhello\u{1b}[0m\r\n\u{1b}[2K\u{1b}[1G\u{1b}[33mworld\u{1b}[39m",
+        ];
+    });
+    let session = bg_session(&fake, cwd.path());
+    let (result, events) = drive(&session, Arc::new(AcpCancellation::default())).await;
+    assert_eq!(result.unwrap().stopReason, StopReason::EndTurn);
+    let texts = texts(&events);
+    for text in &texts {
+        assert!(
+            !text.contains('\u{1b}') && !text.contains('\u{7}') && !text.contains('\r'),
+            "控制字符泄漏: {text:?}"
+        );
+    }
+    assert_eq!(texts.first().map(String::as_str), Some("hello"));
+    assert!(
+        texts.contains(&"\nworld".to_string()),
+        "清洗后仍只发增量: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("窗口更新")),
+        "前缀应稳定，不应触发窗口滚动分支: {texts:?}"
+    );
+    assert_eq!(
+        session.state().last_logs,
+        "hello\nworld",
+        "last_logs 存纯文本"
+    );
+}
+
+#[tokio::test]
+async fn failed_state_error_text_is_ansi_free() {
+    let cwd = tempfile::tempdir().unwrap();
+    let fake = FakeClaude::new(cwd.path(), Launch::Ok, vec!["running", "failed"]).with(|state| {
+        state.logs = vec!["\u{1b}[31mError:\u{1b}[0m boom\u{1b}[K"];
+    });
+    let session = bg_session(&fake, cwd.path());
+    let (result, _events) = drive(&session, Arc::new(AcpCancellation::default())).await;
+    assert_eq!(result.unwrap_err(), "Error: boom");
+}

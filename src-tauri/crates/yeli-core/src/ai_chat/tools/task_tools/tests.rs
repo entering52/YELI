@@ -71,6 +71,20 @@ fn task_schema_only_advertises_available_local_agents() {
     assert!(!def.description.contains("codex"));
 }
 
+/// create 的 schema 告诉主模型：宿主自动注入目标/工作目录/边界，goal 只写补充；只读任务走 read_only。
+#[test]
+fn create_schema_discourages_restating_host_injected_context() {
+    let def = tool_definition();
+    let props = &def.input_schema["properties"];
+    assert_eq!(props["read_only"]["type"], "boolean");
+    let goal = props["goal"]["description"].as_str().unwrap();
+    for needle in ["不要重复复述", "工作目录", "默认禁改路径", "1–3 句"] {
+        assert!(goal.contains(needle), "goal 描述缺少「{needle}」: {goal}");
+    }
+    assert!(def.description.contains("read_only=true"));
+    assert!(def.description.contains("宿主会自动向子代理注入"));
+}
+
 #[tokio::test]
 async fn task_get_reads_the_same_transcript_as_agent_space() {
     let (_app, handle, _store_lock) = mock_app_with_todo();

@@ -141,6 +141,8 @@ export async function assembleTaskBriefing(params: {
     timeout_secs: timeoutSecs,
     // 路径配置已被白名单架空（D.5）：adapter_cmd 固定为 null，Rust 侧 acp_validate 的 override 参数保留（向后兼容）
     adapter_cmd: null,
+    // 前端入口委派均为工程任务：完整模板（只读轻量模板仅由 task 工具 read_only=true 触发）
+    read_only: false,
   }
 }
 

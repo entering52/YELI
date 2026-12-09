@@ -32,6 +32,7 @@ export type TaskBriefing = {
   forbidden_paths: Array<string>,
   timeout_secs: number,
   adapter_cmd: string | null,
+  read_only: boolean,
 };
 `,
   'DelegationResult.ts': `// Stub — run \`cargo run --bin export_bindings\` to generate real types.

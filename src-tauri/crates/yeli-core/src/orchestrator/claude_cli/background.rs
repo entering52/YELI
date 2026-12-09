@@ -24,7 +24,7 @@ use super::super::cli_spawn::{run_cli, CliOutput, RunLimits};
 use super::{cancelled, Emitter, EventSink};
 
 mod rules;
-use rules::{build_deny_settings, cap, contains_word, same_path, select_new_own};
+use rules::{build_deny_settings, cap, contains_word, same_path, select_new_own, strip_ansi};
 #[cfg(test)]
 use rules::{claude_path_pattern, is_safe_background_id};
 
@@ -614,10 +614,11 @@ impl ClaudeBackgroundSession {
             return Err(format!(
                 "claude logs 退出 {}：{}",
                 code_text(&output),
-                cap(&output.stderr, 500, false)
+                cap(&strip_ansi(&output.stderr), 500, false)
             ));
         }
-        Ok(output.stdout)
+        // logs 是 TTY 渲染文本：此处统一清洗，last_logs 与 emit.text 只见纯文本。
+        Ok(strip_ansi(&output.stdout))
     }
 
     /// 精确停止指定后台会话；同一 ID 已确认停止则不重复执行（shutdown 幂等）。

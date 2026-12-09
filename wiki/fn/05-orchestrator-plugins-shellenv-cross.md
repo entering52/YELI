@@ -62,7 +62,8 @@ flowchart LR
 | `AgentEntry` / `AGENT_WHITELIST` | 4 项：opencode(`opencode`)/claude(`claude`)/deepseek(`dsh`)/command_code(`cmd`)；`transport` 是路由唯一真相（`Acp { args }` / `ClaudeCli`）；`shadows_system_command` 标记与 Windows 系统命令撞名的条目 | `validate_agent`、`list_agents`、`DelegationClient::launch` | 检测/定位 |
 | `AgentTransport::kind()` | `acp` / `claude_cli`（`AgentDescriptor.kind`） | `list_agents` | — |
 | `detection::resolved_executable(entry)` | `--version` 实际成功才返回可用；3s 有界超时、hidden、杀进程树；撞名条目另校验输出（`VersionCheck::RejectWindowsShell`：须含版本号、不得是 `Microsoft Windows` 横幅） | `ProcessManager::spawn`、`list_agents`、`open_native` | locator/cache |
-| `detection::ensure_availability` / `spawn_prewarm` | 启动预热（全部条目并发，最坏≈单次 3s）+ 30s TTL 快照；文件或 npm shim target 消失立即失效 | lib.rs setup / list/spawn | 全局快照 |
+| `detection::ensure_availability` / `spawn_prewarm` | 启动预热（全部条目并发，最坏≈单次 3s）+ 30s TTL 快照；文件或已存在的 shim target 消失立即失效 | lib.rs setup / list/spawn | 全局快照 |
+| `detection::npm_shim_targets` | 静态猜测 `.cmd/.bat` 中 `%dp0%` / `%~dp0` 指向的 target；**只**用于 YELI 自有依赖排除与（确实存在的文件）缓存失效，不参与可用性判定——自定义批处理（`dsh.CMD` 的 `set "ROOT=%~dp0.."`）猜出的目录/占位不再一票否决（2026-12-09） | `probe_cli_path_checked` | `CliAvailability.targets` |
 | `locator::find_cli` / `find_cli_avoiding_system` | Windows `.exe` → 全局包 bin `.exe` → `.cmd/.bat`；不命中无扩展 POSIX shim；撞名版 npm 全局目录/用户路径优先并跳过 `%SystemRoot%` | detection | PATH/npm 根 |
 | `SelfExclusions` | 排除 YELI 开发仓任意层 `node_modules`（含 dev `.bin`）与 SDK 包内置平台二进制；`with_system_roots` 加挂系统目录排除；canonical/symlink target 同样排除 | locator 候选/包 bin | 用户其它项目/全局安装不受影响 |
 
@@ -73,18 +74,20 @@ flowchart LR
 | `DelegationClient { Acp, Claude }` | 统一抽象：`launch(entry, exe, cwd, policy, asker, cancel)` 按 transport 路由；`send_prompt` 产出 `DelegationEvent::{Update, Session}`（ACP 握手后先上报 session_id）；`shutdown` / `died_unexpectedly` | `ProcessManager::spawn` / monitor | `AcpClient`、`ClaudeCliClient` |
 | `ClaudeCliClient::{Interactive, Background}` | AskUser/RejectAll → `ClaudeStreamSession`（`-p` stream-json，`control_request(can_use_tool)` → `decide_permission`，未知子类型回 error，取消发 interrupt）；AutoApprove → `ClaudeBackgroundSession`（`--help` 能力检查、agents 快照、`--bg`、唯一新会话关联、logs 增量、精确 `stop`） | `DelegationClient` | `AcpTransport`（复用 NDJSON 行传输）/ `cli_spawn::run_cli` |
 | `ClaudeOps`（trait） | 后台模式的 CLI 调用面；生产 = 本机 claude，测试 = 内存假 CLI | `ClaudeBackgroundSession` | `run_cli` |
+| `background::rules::strip_ansi` | `claude logs` 输出清洗：CSI / OSC 等控制串 / ESC 转义 / C0·C1 控制符剥离，`\r\n`·`\r` → `\n`；截断的半个序列丢弃，畸形 CSI 不吞正文，未终结控制串不跨行 | `read_logs` | `last_logs` / `emit.text` / failed 错误文本 |
 | `cli_spawn::command` / `run_cli` / `kill_tree` | `.cmd/.bat` 交 std 批处理安全转义（CR/LF 折空格）、CREATE_NO_WINDOW、kill_on_drop；有界执行（超时/取消杀进程树、输出头/尾截断）；`taskkill /T /F` | AcpClient spawn、Claude 两种模式 | OS 进程 |
 
 ### orchestrator/briefing.rs — 委托 prompt 单一拼装点
 
 | 函数/常量 | 作用 | 上游 | 下游 |
 |-----------|------|------|------|
-| `build_delegation_prompt(briefing)` | 统一目标、工作目录、执行边界、禁路径、任务说明/验收要求与完成门；`context_excerpt` 与 objective 相同不重复 | `ProcessManager::spawn` | DelegationClient prompt |
-| `COMPLETION_GATE_PROMPT` | 要求最终汇报：实际完成/产物/验证结果/未验证与阻碍；未执行检查不得写成通过 | briefing builder | 外部 CLI |
+| `build_delegation_prompt(briefing)` | 按 `read_only` 分两档。写改：目标、工作目录、完整执行边界（含并行任务提醒）、禁路径列表、「任务说明与验收要求」与完成门。只读：目标、工作目录、身份/不代承诺/引文不授权/不改文件，「补充要求」与只读汇报句；省略并行提醒与禁路径列表（权限层仍拦截）。两档都在 `context_excerpt` 与 objective 相同时不重复 | `ProcessManager::spawn` | DelegationClient prompt |
+| `COMPLETION_GATE_PROMPT` | 写改档结尾：要求最终汇报：实际完成/产物/验证结果/未验证与阻碍；未执行检查不得写成通过 | briefing builder | 外部 CLI |
+| `READ_ONLY_COMPLETION_PROMPT` | 只读档结尾：只读完成后直接给出简洁结果与核实依据，禁止修改任何文件，不要以空文本结束 | briefing builder | 外部 CLI |
 
 ### Claude 两种模式（Rust 原生，详见 wiki/07）
 
-- **auto**（AutoApprove）：`ClaudeBackgroundSession` 执行 `claude --bg --name YELI-<UUID> --settings <deny> -- <prompt>`；`claude agents` 定位本次唯一新会话、`claude logs` 增量观察；上报真实 `background_id`，`open_native` 给出 `claude attach <id>`。权限/workspace trust 由用户原生界面处理，不代答、不 skip、不降级 `-p`。**待真机验证。**
+- **auto**（AutoApprove）：`ClaudeBackgroundSession` 执行 `claude --bg --name YELI-<UUID> --settings <deny> -- <prompt>`；`claude agents` 定位本次唯一新会话、`claude logs` 增量观察（经 `strip_ansi` 清洗为纯文本）；上报真实 `background_id`，`open_native` 给出 `claude attach <id>`。权限/workspace trust 由用户原生界面处理，不代答、不 skip、不降级 `-p`。**待真机验证。**
 - **ask**：`ClaudeStreamSession` 执行 `-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool=stdio`；权限走 `control_request(can_use_tool)` 双向裁决；**运行中没有同会话 attach**。任务结束后才在新终端 `claude --resume` 续历史。
 - ACP 三件运行中不伪造 resume/attach；结束后 opencode `--session` 新终端续历史，dsh / cmd 无已验证续接入口（`kind=none`）。
 
@@ -696,6 +699,7 @@ flowchart TD
 
 | 日期 | 文件 | 变更 |
 |------|------|------|
+| 2026-12-09 | detection.rs / claude_cli/background.rs + background/rules.rs / briefing.rs / ai_chat/tools/task_tools.rs / yeli-protocol `TaskBriefing` | **真机暴露的 3 个委托问题**：① DeepSeek Harness `dsh.CMD`（桌面端自定义批处理，非标准 npm shim）被 `npm_shim_targets` 的静态猜测误杀——删除「猜出的 target 非文件即判不可用」，回到 `--version` 唯一真相，target 只做自有依赖排除、存在的文件才参与缓存失效；② Claude auto 模式 `claude logs` 原样回传 ANSI/OSC 控制序列——`read_logs` 统一 `strip_ansi`，换行规范化后增量去重不破；③ 委派提示词分档：`TaskBriefing.read_only`（`#[serde(default)]`）+ `task` create `read_only` 参数，只读档省略并行提醒/禁路径列表/五段式完成门（`READ_ONLY_COMPLETION_PROMPT`），写改档与 `COMPLETION_GATE_PROMPT` 不变；`task` schema 明示宿主自动注入目标/目录/边界，`goal` 只写补充与验收点。 |
 | 2026-12-09 | agent_registry.rs / detection/ / delegation_client.rs（新）/ claude_cli.rs（新）/ claude_cli/background.rs（新）/ cli_spawn.rs（新）/ process_manager.rs / acp/client.rs / acp/frame.rs / open_native.rs / commands.rs；删 sdk_client.rs、scripts/delegation-sdk、prepare-delegation-runtime.mjs | **编排层重构**：① 白名单 8→4，`AgentEntry` 增 `transport`（`Acp { args }` / `ClaudeCli`）为全仓路由唯一真相，deepseek 解锁（`dsh --profile acp`），新增 command_code（`cmd acp`）；② Windows `cmd` 撞名：`shadows_system_command` 条目定位跳过 `%SystemRoot%`、npm 全局目录优先，`--version` 输出须含版本号且非 `Microsoft Windows` 横幅；③ `DelegationClient { Acp, Claude }` 替代 `SdkClient`，ACP 握手后上报 `session_id`，`AcpClient::spawn_agent` 去 `.cmd` 同名回退、统一走 `cli_spawn`；④ Claude ask（stream-json + `control_request(can_use_tool)` → PermissionPolicy/Asker，未知子类型 error，取消 interrupt）与 auto（`--bg` + agents/logs/stop）从 Node runner 完整移植到 Rust；⑤ `AcpTransport` 增 `close_stdin` / `stderr_tail`；⑥ `list_agents` / `open_native` 去 `resource_dir` 参数，`AgentDescriptor.kind` = `acp`/`claude_cli`；⑦ 删除 Node 打包步骤与资源条目。原 Node runner/对抗测试的核心断言迁入 Rust 单测。 |
 | 2026-11-24 | session_store.rs | 写入结果不再静默丢弃（rust-silent-write W1）：transcript 一行连同换行一次 `write_all`，失败 `tracing::warn!`（原先分两次写，第二次失败会留下没换行的半行、下一条粘到同一行）；record.json 为 rename 让路的删除改走 `fs_discard::remove_file_logged`。 |
 | 2026-11-17 | agent_registry.rs / detection/（新） | 移除 `AgentDriver`/`required_files` 等旧 SDK 元数据；8 个候选统一本机 CLI；`--version`（3s、hidden、杀进程树）成功才可用；30s TTL + 启动预热；deepseek 仍 unsupported（`dsh` 仅为候选，不因安装/SDK 宣称可用）。 |

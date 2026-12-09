@@ -25,7 +25,8 @@ const AVAILABILITY_TTL: Duration = Duration::from_secs(30);
 pub struct CliAvailability {
     pub available: bool,
     pub path: Option<PathBuf>,
-    /// npm .cmd/.bat shim 解析到的真实 target（存在才可继续视为可用）
+    /// `.cmd/.bat` 中静态解析出且确实存在的 target 文件，仅用于缓存失效监听；
+    /// 静态解析只是猜测，不参与可用性判定（唯一真相是 `--version`）。
     pub targets: Vec<PathBuf>,
     /// 实际检测结果（成功只说明 `--version` 成功，不推断登录态）
     pub detail: String,
@@ -294,20 +295,12 @@ fn probe_cli_path_checked(path: &Path, timeout: Duration, check: VersionCheck) -
             target.display()
         ));
     }
-    if let Some(missing) = targets.iter().find(|target| !target.is_file()) {
-        let detail = format!(
-            "{} 的 shim target 不存在: {}",
-            path.display(),
-            missing.display()
-        );
-        return CliAvailability {
-            available: false,
-            path: None,
-            targets,
-            detail,
-            checked_at,
-        };
-    }
+    // 自定义批处理（如 `set "ROOT=%~dp0.."`）拼出的路径可能是目录或变量占位，
+    // 不能据此否决；只保留确实存在的文件用于卸载后的缓存失效。
+    let targets: Vec<PathBuf> = targets
+        .into_iter()
+        .filter(|target| target.is_file())
+        .collect();
     match run_version_probe(path, timeout)
         .and_then(|output| validate_version_output(check, &output))
     {
@@ -328,8 +321,8 @@ fn probe_cli_path_checked(path: &Path, timeout: Duration, check: VersionCheck) -
     }
 }
 
-/// 解析 npm `.cmd/.bat` shim 中的 `%dp0%` 真实 target；
-/// target 参与缓存失效，卸载包但 shim 残留时不会继续报 available。
+/// 静态猜测 `.cmd/.bat` 中 `%dp0%` / `%~dp0` 指向的 target（标准 npm shim 可解析准确，
+/// 自定义脚本可能拼出目录或不存在的路径）。结果只用于 YELI 自有依赖排除与缓存失效。
 fn npm_shim_targets(path: &Path) -> Vec<PathBuf> {
     let extension = path
         .extension()

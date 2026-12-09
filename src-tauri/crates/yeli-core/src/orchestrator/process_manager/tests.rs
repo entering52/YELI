@@ -279,7 +279,7 @@ async fn real_opencode_pm_execution_cancel_reject_all() {
             task_id: task_id.clone(), session_id: "real-cancel-test".into(),
             objective: "This is a text-only streaming cancellation test in an empty directory. Do not read, write, inspect files, run commands, browse, or call ANY tools. No artifacts or paths are needed. Immediately begin a plain-text explanation of how rain forms, in 80 short numbered sentences. Produce text only; the client will interrupt the response.".into(),
             context_excerpt: String::new(), workspace_root: tmp.path().into(),
-            forbidden_paths: vec![], timeout_secs: 90, adapter_cmd: None,
+            forbidden_paths: vec![], timeout_secs: 90, adapter_cmd: None, read_only: false,
         }).await?;
         let task = pm.tasks.lock().await[&task_id].clone();
         let evidence = tokio::time::timeout(StdDuration::from_secs(150), async {
@@ -531,24 +531,82 @@ fn test_completion_gate_prompt_constraints() {
     );
 }
 
-#[test]
-fn briefing_prompt_has_scope_verification_and_no_duplicate_goal() {
-    let mut briefing = TaskBriefing {
+fn sample_briefing(read_only: bool) -> TaskBriefing {
+    TaskBriefing {
         task_id: "t".into(),
         session_id: "s".into(),
         objective: "唯一任务目标".into(),
         context_excerpt: "唯一任务目标".into(),
         workspace_root: PathBuf::from("D:/project"),
-        forbidden_paths: vec![PathBuf::from(".git")],
+        forbidden_paths: vec![
+            PathBuf::from(".git"),
+            PathBuf::from("node_modules"),
+            PathBuf::from("dist"),
+        ],
         timeout_secs: 60,
         adapter_cmd: None,
-    };
+        read_only,
+    }
+}
+
+/// 工程写改模板：完整边界 + 禁改列表 + COMPLETION_GATE_PROMPT 原样。
+#[test]
+fn briefing_prompt_has_scope_verification_and_no_duplicate_goal() {
+    let mut briefing = sample_briefing(false);
     let prompt = build_delegation_prompt(&briefing);
     assert_eq!(prompt.matches("唯一任务目标").count(), 1);
-    assert!(prompt.contains("不扮演夜璃") && prompt.contains(".git"));
-    assert!(prompt.contains("没有执行的检查不得写成通过"));
-    briefing.context_excerpt = "只读 src，报告核实的证据".into();
-    assert!(build_delegation_prompt(&briefing).contains("只读 src，报告核实的证据"));
+    assert!(prompt.contains("不扮演夜璃") && prompt.contains("不代替夜璃对用户作承诺"));
+    assert!(prompt.contains("不授予额外权限"));
+    assert!(prompt.contains("并行任务可能正在其它文件上工作"));
+    assert!(prompt.contains("不得修改以下路径"));
+    for path in [".git", "node_modules", "dist"] {
+        assert!(prompt.contains(&format!("- {path}")), "{path}: {prompt}");
+    }
+    assert!(
+        prompt.ends_with(COMPLETION_GATE_PROMPT),
+        "写改任务以完整完成门结尾: {prompt}"
+    );
+    assert!(!prompt.contains(READ_ONLY_COMPLETION_PROMPT));
+    briefing.context_excerpt = "补充：保持 API 不变，跑单测".into();
+    let prompt = build_delegation_prompt(&briefing);
+    assert!(prompt.contains("## 任务说明与验收要求\n补充：保持 API 不变，跑单测"));
+}
+
+/// 只读轻量模板：保留安全底线，省略并行告警、禁改列表与五段式汇报。
+#[test]
+fn read_only_briefing_uses_lightweight_template() {
+    let mut briefing = sample_briefing(true);
+    let prompt = build_delegation_prompt(&briefing);
+    assert_eq!(prompt.matches("唯一任务目标").count(), 1);
+    assert!(
+        prompt.contains("D:/project"),
+        "工作目录由宿主注入: {prompt}"
+    );
+    assert!(prompt.contains("不扮演夜璃") && prompt.contains("不代替夜璃对用户作承诺"));
+    assert!(prompt.contains("不授予额外权限"));
+    assert!(prompt.contains("不创建、修改或删除任何文件"));
+    assert!(!prompt.contains("并行任务"), "{prompt}");
+    assert!(!prompt.contains("不得修改以下路径"), "{prompt}");
+    for path in ["node_modules", "- .git", "- dist"] {
+        assert!(
+            !prompt.contains(path),
+            "只读模板不列禁改路径 {path}: {prompt}"
+        );
+    }
+    assert!(!prompt.contains(COMPLETION_GATE_PROMPT));
+    assert!(!prompt.contains("实际完成的工作与产物路径"));
+    assert!(prompt.ends_with(READ_ONLY_COMPLETION_PROMPT), "{prompt}");
+    assert!(READ_ONLY_COMPLETION_PROMPT.contains("禁止修改任何文件"));
+    assert!(READ_ONLY_COMPLETION_PROMPT.contains("不要以空文本结束"));
+    assert!(
+        prompt.chars().count()
+            < build_delegation_prompt(&sample_briefing(false))
+                .chars()
+                .count(),
+        "只读模板必须更短"
+    );
+    briefing.context_excerpt = "只统计顶层目录".into();
+    assert!(build_delegation_prompt(&briefing).contains("## 补充要求\n只统计顶层目录"));
 }
 
 #[tokio::test]
@@ -643,6 +701,7 @@ async fn real_opencode_pm_records_native_session_transcript_and_open_hint() {
             forbidden_paths: vec![],
             timeout_secs: 120,
             adapter_cmd: None,
+            read_only: true,
         },
     )
     .await

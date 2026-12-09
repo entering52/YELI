@@ -176,9 +176,10 @@ fn version_timeout_is_bounded() {
     );
 }
 
+/// 静态解析出的 target 不存在不再提前否决：结论由 `--version` 实际结果给出。
 #[cfg(windows)]
 #[test]
-fn broken_npm_shim_target_is_unavailable() {
+fn missing_static_target_defers_to_version_probe() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("broken.cmd");
     fs::write(
@@ -189,9 +190,66 @@ fn broken_npm_shim_target_is_unavailable() {
     let availability = probe_cli_path(&path, Duration::from_secs(2));
     assert!(!availability.available);
     assert!(
-        availability.detail.contains("target 不存在"),
+        availability.detail.contains("--version 失败"),
         "{}",
         availability.detail
+    );
+    assert!(
+        !availability.detail.contains("target 不存在"),
+        "不得凭静态猜测否决: {}",
+        availability.detail
+    );
+}
+
+/// 桌面端生成的自定义批处理（DeepSeek Harness `dsh.CMD` 形态）：
+/// `set "ROOT=%~dp0.."` 会被静态解析成目录，`%ROOT%\...` 是变量占位；
+/// 只要 `--version` 成功且含版本号就必须判可用。
+#[cfg(windows)]
+#[test]
+fn custom_batch_with_dp0_variables_is_available_when_version_succeeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("resources/runtime/cli/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let path = bin.join("dsh.CMD");
+    fs::write(
+        &path,
+        concat!(
+            "@echo off\r\n",
+            "setlocal\r\n",
+            "set \"ROOT=%~dp0..\"\r\n",
+            "set \"NODE=%~dp0..\\..\\node\\node.exe\"\r\n",
+            "if /i \"%~1\"==\"--version\" goto :version\r\n",
+            "\"%NODE%\" \"%ROOT%\\dist\\cli.js\" %*\r\n",
+            "exit /b %ERRORLEVEL%\r\n",
+            ":version\r\n",
+            "echo 0.2.2-rc.5\r\n",
+            "exit /b 0\r\n",
+        ),
+    )
+    .unwrap();
+    assert!(
+        !npm_shim_targets(&path).is_empty(),
+        "前提：静态解析会猜出不存在/非文件的 target"
+    );
+
+    let availability = probe_cli_path_checked(
+        &path,
+        Duration::from_secs(3),
+        VersionCheck::RejectWindowsShell,
+    );
+    assert!(availability.available, "{}", availability.detail);
+    assert_eq!(availability.path.as_deref(), Some(path.as_path()));
+    assert!(
+        availability.targets.iter().all(|target| target.is_file()),
+        "只记录确实存在的文件: {:?}",
+        availability.targets
+    );
+
+    let mut cache = AvailabilityCache::new(Duration::from_secs(60));
+    cache.insert("deepseek", availability);
+    assert!(
+        cache.lookup("deepseek", Instant::now()).is_some(),
+        "不存在的猜测 target 不得让缓存立即失效"
     );
 }
 

@@ -40,6 +40,10 @@ pub struct TaskBriefing {
     pub timeout_secs: u64,
     /// adapter 可执行文件路径，非空时优先于环境变量
     pub adapter_cmd: Option<String>,
+    /// 只读查询/统计/核实类任务：委派提示词改用轻量只读模板（省略并行告警、禁改列表与五段式汇报）。
+    /// 不放宽权限：`forbidden_paths` 仍由权限策略强制执行。
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 impl TaskBriefing {
@@ -329,6 +333,7 @@ mod tests {
             forbidden_paths: vec![PathBuf::from("/home/user/project/secrets")],
             timeout_secs: 300,
             adapter_cmd: Some("opencode".into()),
+            read_only: true,
         };
 
         let json = serde_json::to_string(&briefing).unwrap();
@@ -339,6 +344,7 @@ mod tests {
         assert_eq!(parsed.timeout_secs, 300);
         assert_eq!(parsed.adapter_cmd, Some("opencode".into()));
         assert_eq!(parsed.forbidden_paths.len(), 1);
+        assert!(parsed.read_only);
     }
 
     #[test]
@@ -495,6 +501,7 @@ mod tests {
             "origin_thread_id": "forged-by-caller"
         }))
         .unwrap();
+        assert!(!briefing.read_only, "缺省 read_only 即写改任务");
         assert!(serde_json::to_value(briefing)
             .unwrap()
             .get("origin_thread_id")
@@ -513,6 +520,7 @@ mod tests {
             forbidden_paths: vec![],
             timeout_secs: 60,
             adapter_cmd: None,
+            read_only: false,
         };
         assert_eq!(b.timeout(), std::time::Duration::from_secs(60));
     }

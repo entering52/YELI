@@ -13,7 +13,7 @@
 ## 人设与委托视图（2026-11-17）
 
 - `useChatConfig` / `PersonaSettings` / `chatRequest` 共用 `core/persona/default.ts` 与 `default.txt`；仅空值或逐字匹配的旧内置默认升级，保留自定义人设和温度。普通多步骤任务不再强制停在目标提案卡。
-- `useAgentSpace` 把真实可用与未就绪执行器分开，显示后端诊断；打开、聚焦或切回工作台时刷新，不定时轮询。`delegationBridge` 按后端可用名单生成工具，参数为 goal 与可选 title/context/scope/acceptance。
+- `useAgentSpace` 把真实可用与未就绪执行器分开（`availableAgentList` / `unavailableAgentList`），显示后端诊断；打开、聚焦或切回工作台时刷新，不定时轮询。`AgentSpaceView`「可用 Agent」区下方以折叠的「未就绪 N 个 · 展开查看原因」逐项列出 `install_hint`（后端实际探测失败原因 + 安装提示，可选中复制、长路径换行；2026-12-09）。`delegationBridge` 按后端可用名单生成工具，参数为 goal 与可选 title/context/scope/acceptance。
 - `delegationStore` 合并同源事件与落盘回放，不用迟到快照覆盖较新状态；`DelegationLivePanel` 呈现有界文本与工具记录，合并文本增长也触发滚动。
 - `task`（view）的请求与回执使用 `EVENT.TASK_VIEW/TASK_VIEW_RESULT`；只有加载记录或真正发出打开动作后才确认，不将发出命令说成 CLI 已成功执行。
 - 不设置独立「实时」导航标签，也不要求用户先切页；YELI 的 `task`（view）默认 native，直接打开原生会话。日志详情仅保留为明确查日志或无法附着时的后备页面。
@@ -168,6 +168,7 @@ Tauri IPC（rpc_handler ACL 校验 → rpc_handler_impl → yeli-core）
 
 | 日期 | 说明 |
 |------|------|
+| 2026-12-09 | **Agent 空间显示未就绪原因**：`useAgentSpace` 新增 `unavailableAgentList`；`AgentSpaceView` 在「可用 Agent」区加折叠 `<details>`，列出每个未就绪 Agent 的 `install_hint`（为空时显示「未通过本机检测（后端未给出原因）」）。`useAgentSpace.liveRecords.test.ts` R5 同步断言未就绪项与原因原样保留。 |
 | 2026-11-24 | **记忆星图详情卡截断收口**：`AnimaStarMapView.vue` 的 `truncatedContent` 由手写 `slice(0, 80) + '…'` 改为调用 `core/text.truncateText(c, 80)`（输出逐位相同）；958 → 957 行，`file-size` 棘轮同步下调。 |
 | 2026-11-24 | **委托状态标签收口**：`AgentSpaceView.vue` / `hub/DelegationPanel.vue` / `DelegationLivePanel.vue` 各自的 `statusLabel` switch（running/completed/failed/timeout/cancelled → 中文）删除，改用 `core/delegation/agentMeta.delegationStatusLabel`（以 `statusLabel` 别名 import，模板不变）；未知状态原样回显、缺省显示「未知」，三处输出逐位不变。`AgentSpaceView.vue` 2137 → 2126 行，`file-size` 棘轮同步下调。 |
 | 2026-11-24 | **`MessageBubble.vue` 收口 `escapeHtml` 副本**：组件内与 `core/markdownRenderer.ts` 逐字相同的 `escapeHtml` 删除，改 import 后者导出的同一份（仅流式未知语言围栏分支使用）；转义行为与 v-html 出处登记不变。 |

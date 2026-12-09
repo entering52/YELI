@@ -39,7 +39,7 @@ pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "task".into(),
         description: "任务管理（子代理委托任务与 todo 待办、计划步骤共用同一任务清单），用 action 选择操作：\
-create 创建并可选执行一个任务（子代理）并返回 task_id——title 必填，exec=true（默认）立即启动子代理执行并标记 in_progress，exec=false 仅登记为 pending 待办；\
+create 创建并可选执行一个任务（子代理）并返回 task_id——title 必填且即任务目标，exec=true（默认）立即启动子代理执行并标记 in_progress，exec=false 仅登记为 pending 待办；宿主会自动向子代理注入目标、工作目录与执行边界（含默认禁改路径），goal 只写补充要求与验收点；只读查询/统计/核实类任务传 read_only=true；\
 list 列出全部任务（计划步骤 + todo 待办 + 委托任务统一展示）——输出首行「汇总」统计未完成数量，判断是否还有剩余任务以汇总行为准，[x] 条目是已完成的历史记录，可选 status 过滤；\
 get 查询单个任务的状态与输出（需 task_id）；\
 output 获取任务执行输出（完成时取回最终结果；运行中读取与 Agent 空间同源的最近文本和工具进度，需 task_id）；\
@@ -53,7 +53,8 @@ task_id 支持 list 输出中的完整 id 或 8 位短 id（≥4 位前缀即有
             "task_id":{"type":"string","description":"get/output/update/stop/view 的目标：完整任务 id 或 list 输出的 8 位短 id"},
             "task_ids":{"type":"array","items":{"type":"string"},"description":"wait 的目标任务列表"},
             "title":{"type":"string","description":"create 必填；update 时为新标题"},
-            "goal":{"type":"string","description":"create：交给子代理的目标描述"},
+            "goal":{"type":"string","description":"create：补充要求与验收点。宿主已自动注入目标（title）、工作目录与执行边界，不要重复复述目标、工作目录或默认禁改路径（.git/node_modules/dist）；简单查询保持 1–3 句，没有补充可省略"},
+            "read_only":{"type":"boolean","description":"create：只读查询/统计/核实、不改任何文件的任务设为 true（改用轻量只读模板）；需要写改文件的开发任务保持默认 false"},
             "adapter":{"type":"string","description":"create：执行器名称；只选择本回合检测为可用的本机 CLI，不依据历史记录猜测安装状态"},
             "workspace":{"type":"string","description":"create：子代理工作目录（缺省为当前工作区）"},
             "timeout_secs":{"type":"number","description":"create：子代理超时（默认 300）；wait：等待上限（默认 30，钳制 1-240）"},
@@ -355,6 +356,7 @@ pub(crate) async fn execute_task_action<R: tauri::Runtime>(
                     ],
                     timeout_secs,
                     adapter_cmd: None,
+                    read_only: v["read_only"].as_bool().unwrap_or(false),
                 };
                 match app
                     .state::<ProcessManager>()

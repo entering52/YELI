@@ -352,15 +352,18 @@ describe('useAgentSpace 记录合并与原生入口', () => {
     expect(unlisten).toHaveBeenCalled()
   })
 
-  it('R5 可用区只取 available=true（未就绪不单列，2026-12-01）；focus 与切回工作台会刷新', async () => {
+  it('R5 可用区只取 available=true，未就绪项单列并保留后端失败原因；focus 与切回工作台会刷新', async () => {
     mocks.loadAgents.mockResolvedValue([
       { name: 'opencode', command: 'opencode', default_args: ['acp'], available: true, kind: 'acp', install_hint: '', label: 'OpenCode' },
-      { name: 'command_code', command: 'cmd', default_args: ['acp'], available: false, kind: 'acp', install_hint: '安装 Command Code CLI', label: 'Command Code' },
+      { name: 'command_code', command: 'cmd', default_args: ['acp'], available: false, kind: 'acp', install_hint: 'C:\\npm\\cmd.cmd --version 失败：退出码 1。安装 Command Code CLI', label: 'Command Code' },
     ])
     const api = mountHost()
     await flushPromises()
 
     expect(api.availableAgentList.value.map(a => a.name)).toEqual(['opencode'])
+    expect(api.unavailableAgentList.value.map(a => [a.name, a.install_hint])).toEqual([
+      ['command_code', 'C:\\npm\\cmd.cmd --version 失败：退出码 1。安装 Command Code CLI'],
+    ])
     expect(mocks.loadAgents).toHaveBeenCalledTimes(1)
 
     window.dispatchEvent(new Event('focus'))

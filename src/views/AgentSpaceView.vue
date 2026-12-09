@@ -40,7 +40,7 @@ const {
   delegations, historyList,
   records, liveTaskId, liveEvents, pendingTerminalId, selectLiveTask, openNative, openLiveUrl,
   gitProjectTree,
-  availableAgents, availableAgentList,
+  availableAgents, availableAgentList, unavailableAgentList,
   taskTree, rootTasks, reloadTaskTree,
   todoState,
   todoAdd, todoRemove, todoUpdate, todoClearCompleted, planClear, stopDelegation,
@@ -250,7 +250,7 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- ── Agent 可用性（只有后端 available=true 进可用区；未就绪不单列显示，2026-12-01）── -->
+      <!-- ── Agent 可用性（只有后端 available=true 进可用区；未就绪项折叠展示实际探测失败原因与安装提示）── -->
       <div v-if="availableAgents.length > 0" class="sec">
         <div class="sec-head">
           <span class="sec-title">
@@ -266,6 +266,15 @@ onUnmounted(() => {
           </span>
         </div>
         <div v-else class="agent-none">暂无已就绪 Agent</div>
+        <details v-if="unavailableAgentList.length > 0" class="agent-unavail">
+          <summary>未就绪 {{ unavailableAgentList.length }} 个 · 展开查看原因</summary>
+          <ul>
+            <li v-for="a in unavailableAgentList" :key="a.name" class="agent-unavail-row">
+              <span class="agent-chip off"><span class="av-dot"></span>{{ agentMeta(a.name).label }}</span>
+              <span class="agent-reason">{{ a.install_hint || '未通过本机检测（后端未给出原因）' }}</span>
+            </li>
+          </ul>
+        </details>
       </div>
     </div>
 
@@ -409,6 +418,30 @@ onUnmounted(() => {
 }
 
 .agent-none { font-size: 11px; color: var(--text-tertiary); line-height: 1.7; }
+
+/* 未就绪 Agent：折叠展示后端探测失败原因（可选中复制，长路径自动换行） */
+.agent-unavail { margin-top: 8px; font-size: 11px; color: var(--text-tertiary); }
+
+.agent-unavail summary { cursor: pointer; line-height: 1.7; user-select: none; }
+
+.agent-unavail summary:hover { color: var(--text-secondary); }
+
+.agent-unavail ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+.agent-unavail-row { display: flex; align-items: flex-start; gap: 8px; }
+
+.agent-chip.off { color: var(--text-tertiary); flex-shrink: 0; }
+
+.agent-chip.off .av-dot { background: var(--text-tertiary); }
+
+.agent-reason {
+  min-width: 0;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
 
 /* ═══ 终端 Tab：TerminalPanel 撑满剩余高度 ═══ */
 .term-tab {

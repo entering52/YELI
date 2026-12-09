@@ -35,4 +35,9 @@ timeout_secs: number,
 /**
  * adapter 可执行文件路径，非空时优先于环境变量
  */
-adapter_cmd: string | null, };
+adapter_cmd: string | null, 
+/**
+ * 只读查询/统计/核实类任务：委派提示词改用轻量只读模板（省略并行告警、禁改列表与五段式汇报）。
+ * 不放宽权限：`forbidden_paths` 仍由权限策略强制执行。
+ */
+read_only: boolean, };

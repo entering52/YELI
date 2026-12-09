@@ -28,7 +28,7 @@ use super::acp::{
 use super::agent_registry::{resolved_executable, validate_agent, AGENT_WHITELIST};
 use super::briefing::build_delegation_prompt;
 #[cfg(test)]
-use super::briefing::COMPLETION_GATE_PROMPT;
+use super::briefing::{COMPLETION_GATE_PROMPT, READ_ONLY_COMPLETION_PROMPT};
 use super::commands::validate_cwd;
 use super::delegation_client::{DelegationClient, DelegationEvent};
 use super::delegation_report::{map_stop_reason, redact_diagnostic};
