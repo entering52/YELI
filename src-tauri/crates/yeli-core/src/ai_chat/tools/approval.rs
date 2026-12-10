@@ -7,6 +7,10 @@ use crate::events::ToolConfirmRequiredPayload;
 use tauri::{Emitter, Manager};
 use tokio::time::{timeout, Duration};
 
+/// 二值确认门（工具确认 / 越界访问 / 子代理权限）的等待上限：秒。
+/// 随 `ToolConfirmRequiredPayload.timeout_secs` 下发，前端倒计时与此逐位一致。
+pub(crate) const CONFIRM_TIMEOUT_SECS: u64 = 30;
+
 /// 确认门结果：批准与否 + 是否要求持久记住该命令（「始终允许此命令」）。
 pub(crate) struct ApprovalOutcome {
     pub approved: bool,
@@ -61,7 +65,7 @@ pub(crate) async fn request_user_approval_ex<R: tauri::Runtime>(
     let wait_secs = if ask_form.is_some() {
         super::ask_tools::ASK_FORM_TIMEOUT_SECS
     } else {
-        30
+        CONFIRM_TIMEOUT_SECS
     };
     let waiters = app.state::<ToolConfirmationWaiters>();
     let rx = waiters.register(tool_call_id.to_string()).await;
@@ -77,6 +81,7 @@ pub(crate) async fn request_user_approval_ex<R: tauri::Runtime>(
             }),
             canonical_command: canonical_command.map(str::to_string),
             ask_form,
+            timeout_secs: wait_secs,
         },
     )
     .map_err(|e| format!("emit ToolConfirmRequired failed: {}", e))?;

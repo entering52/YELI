@@ -3,7 +3,7 @@
 // （sessionGrantable / canonicalCommand），前端不得按工具名硬编码；
 // 「始终允许此命令」只发 rememberCommand 布尔量（不传命令文本）；
 // 「会话始终允许」仍走 grantToolApproval；resolved 事件按 toolCallId 清空 pending。
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { mockListen } from '../../mocks/tauri-event'
@@ -63,6 +63,7 @@ const bashRequest = {
   riskTier: 'confirm',
   sessionGrantable: false,
   canonicalCommand: 'powershell -Command x',
+  timeoutSecs: 30,
 }
 
 /** 普通 Confirm 工具（write/shell/…）：可会话 grant，无命令白名单 */
@@ -72,6 +73,7 @@ const writeRequest = {
   args: '{"path":"a.txt"}',
   riskTier: 'confirm',
   sessionGrantable: true,
+  timeoutSecs: 30,
 }
 
 /** ask：无条件确认门，两种「不再询问」都不可用 */
@@ -81,6 +83,7 @@ const askRequest = {
   args: '{"question":"继续吗"}',
   riskTier: 'confirm',
   sessionGrantable: false,
+  timeoutSecs: 30,
 }
 
 function buttonTexts(wrapper: VueWrapper): string[] {
@@ -230,6 +233,55 @@ describe('ToolConfirmPopup', () => {
     expect(wrapper.findAll('button')).toHaveLength(0)
   })
 
+  // ── 并发排队（2026-12-10，P0-B）：同回合并行 webfetch / 跨会话 / 子代理权限都可能同时到 ──
+
+  const fetchA = { ...writeRequest, toolCallId: 'wf-a', name: 'webfetch', args: '{"url":"https://a.example"}' }
+  const fetchB = { ...writeRequest, toolCallId: 'wf-b', name: 'webfetch', args: '{"url":"https://b.example"}' }
+  const fetchC = { ...writeRequest, toolCallId: 'wf-c', name: 'webfetch', args: '{"url":"https://c.example"}' }
+
+  it('并发两个确认：第二个不覆盖第一个，徽标提示还有 1 个；应答第一个后无缝切到第二个', async () => {
+    const { wrapper, emitEvent } = await mountPopup()
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, fetchA)
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, fetchB)
+
+    expect(wrapper.text()).toContain('https://a.example')
+    expect(wrapper.text()).not.toContain('https://b.example')
+    expect(wrapper.get('.queue-badge').text()).toBe('还有 1 个待确认')
+
+    await clickButton(wrapper, '允许一次')
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledWith('wf-a', true)
+    expect(wrapper.text()).toContain('https://b.example')
+    expect(wrapper.find('.queue-badge').exists(), '只剩一个时不显示徽标').toBe(false)
+
+    await clickButton(wrapper, '拒绝')
+    expect(mocks.submitToolConfirmation).toHaveBeenLastCalledWith('wf-b', false)
+    expect(wrapper.findAll('button')).toHaveLength(0)
+  })
+
+  it('同一 toolCallId 重复广播不重复入队', async () => {
+    const { wrapper, emitEvent } = await mountPopup()
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, fetchA)
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, fetchA)
+    expect(wrapper.find('.queue-badge').exists()).toBe(false)
+  })
+
+  it('resolved 精确移除：队中项超时不动当前弹窗；队头被另一窗口应答 → 切到下一条并重新聚焦', async () => {
+    const { wrapper, emitEvent } = await mountPopup(true)
+    for (const r of [fetchA, fetchB, fetchC]) await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, r)
+    expect(wrapper.get('.queue-badge').text()).toBe('还有 2 个待确认')
+
+    await emitEvent(EVENT.TOOL_CONFIRM_RESOLVED, { toolCallId: 'wf-b', approved: false, reason: 'timeout' })
+    expect(wrapper.text()).toContain('https://a.example')
+    expect(wrapper.get('.queue-badge').text()).toBe('还有 1 个待确认')
+
+    await emitEvent(EVENT.TOOL_CONFIRM_RESOLVED, { toolCallId: 'wf-a', approved: true, reason: 'answered' })
+    expect(wrapper.text()).toContain('https://c.example')
+    expect(wrapper.find('.queue-badge').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.find('.confirm-card').element)
+    expect(mocks.submitToolConfirmation, '别的窗口应答的请求本窗口不再回应').not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   // ── 监听器生命周期（2026-09-16，X-1 竞态修复；R47 卸载必须 unlisten）──
 
   it('正常路径：卸载时释放所有已注册监听器', async () => {
@@ -319,5 +371,52 @@ describe('ToolConfirmPopup · 键盘可达性', () => {
     await flushPromises()
 
     expect(mocks.submitToolConfirmation).not.toHaveBeenCalled()
+  })
+})
+
+// ── 倒计时（2026-12-10，P0-B）：按 Rust 下发的 timeoutSecs，从收到时刻起算 ──
+describe('ToolConfirmPopup · 倒计时', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.submitToolConfirmation.mockImplementation(() => Promise.resolve())
+    // 只假装计时器与时钟：flushPromises 依赖的 setImmediate 保持真实
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.setSystemTime(new Date('2026-12-10T10:00:00Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('普通确认显示 30s，随时间流逝；≤ 10s 转警告、≤ 5s 转危险', async () => {
+    const { wrapper, emitEvent } = await mountPopup()
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, bashRequest)
+    const cd = () => wrapper.get('.confirm-countdown')
+    expect(cd().text()).toBe('剩余 30s')
+    expect(cd().classes()).toContain('tone-normal')
+    expect(cd().attributes('role')).toBe('timer')
+
+    vi.advanceTimersByTime(20_000)
+    await flushPromises()
+    expect(cd().text()).toBe('剩余 10s')
+    expect(cd().classes()).toContain('tone-warning')
+
+    vi.advanceTimersByTime(6_000)
+    await flushPromises()
+    expect(cd().text()).toBe('剩余 4s')
+    expect(cd().classes()).toContain('tone-danger')
+    wrapper.unmount()
+  })
+
+  it('排队中的请求同样在流逝：第一个答完时第二个不从 30s 重新开始', async () => {
+    const { wrapper, emitEvent } = await mountPopup()
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, bashRequest)
+    vi.advanceTimersByTime(4_000)
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, writeRequest) // 比第一个晚 4s 到
+    vi.advanceTimersByTime(8_000)
+    await flushPromises()
+    expect(wrapper.get('.confirm-countdown').text()).toBe('剩余 18s')
+
+    await clickButton(wrapper, '拒绝')
+    expect(wrapper.get('.tool-name').text()).toBe('write')
+    expect(wrapper.get('.confirm-countdown').text()).toBe('剩余 22s')
+    wrapper.unmount()
   })
 })

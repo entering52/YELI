@@ -112,6 +112,20 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
             .map_err(AppError::Internal)?;
             Ok(serde_json::to_value(r).map_err(AppError::Serde)?)
         }
+        FrontendCmd::OpenTaskView { task_id, view } => {
+            let note = crate::ai_chat::tools::task_view::open_task_view(
+                &app,
+                task_id,
+                view.as_deref().unwrap_or("live"),
+            )
+            .await
+            .map_err(AppError::Internal)?;
+            Ok(Value::String(note))
+        }
+        FrontendCmd::GetPendingTaskView => {
+            let pending = crate::ai_chat::tools::task_view::get_pending_task_view();
+            Ok(serde_json::to_value(pending).map_err(AppError::Serde)?)
+        }
         FrontendCmd::TryAcquireWriter { session_id } => {
             use crate::orchestrator::writer_coordinator::try_acquire_writer;
             let r = try_acquire_writer(

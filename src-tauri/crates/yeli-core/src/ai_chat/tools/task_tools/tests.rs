@@ -116,6 +116,9 @@ async fn task_get_reads_the_same_transcript_as_agent_space() {
             native_log_path: None,
             summary: None,
             transcript_path: None,
+            errors: vec![],
+            diagnostic: None,
+            failure_stage: None,
         })
         .unwrap();
     recorder.append_transcript(&crate::events::TaskTranscriptEvent {

@@ -4,6 +4,8 @@
 
 import { collectAndReconcile, cancelDelegation } from '@/core/orchestrator/delegation'
 import { loadAvailableAgents } from '@/core/delegation/agentMeta'
+import { openTaskView } from '@/api/orchestrator'
+import { getErrorMessage } from '@/core/errors'
 import type { AgentDescriptor, DelegationResult, TaskStatusEvent } from '@/core/delegation/types'
 import type { FunctionToolDef } from '@/types/config'
 
@@ -71,7 +73,7 @@ export async function getDelegationTools(): Promise<FunctionToolDef[]> {
  */
 export async function handleDelegationEvent(
   event: TaskStatusEvent,
-  onDelegationUpdate?: (taskId: string, status: ActiveDelegation['status'], summary?: string | null, originThreadId?: string) => void,
+  onDelegationUpdate?: (taskId: string, status: ActiveDelegation['status'], summary?: string | null, originThreadId?: string, adapterName?: string) => void,
 ): Promise<string | null> {
   const { task_id, adapter_name, status, summary, result } = event
   const adapterLabel = adapter_name
@@ -91,7 +93,7 @@ export async function handleDelegationEvent(
     }
 
     case 'failed': {
-      onDelegationUpdate?.(task_id, 'failed', summary, event.origin_thread_id)
+      onDelegationUpdate?.(task_id, 'failed', summary, event.origin_thread_id, adapter_name)
       return `${adapterLabel}那边出了点问题... ${summary || '执行失败了'}，要我再试一次吗？`
     }
 
@@ -143,4 +145,25 @@ export async function cancelActiveDelegation(
 ): Promise<void> {
   await cancelDelegation(taskId)
   onDelegationUpdate?.(taskId, 'cancelled')
+}
+
+// ─── 查看详情（主窗委托面板 → Agent 空间实时页）─────────────────
+
+/**
+ * 先确保 Agent 空间窗口存在（未预热时由主窗建窗），再由 Rust `open_task_view` show/focus 并定位任务。
+ * 窗口刚建、监听未就绪的冷启动竞态由 Rust 暂存 + Agent 空间挂载后 `getPendingTaskView` 兜住。
+ * 失败不抛出：经 `report` 告诉用户为什么没跳过去。
+ */
+export async function inspectDelegation(
+  taskId: string,
+  openAgentSpace: () => Promise<void>,
+  report: (message: string) => void,
+): Promise<void> {
+  try {
+    await openAgentSpace()
+    await openTaskView(taskId, 'live')
+  } catch (e) {
+    console.warn('[delegationBridge] 打开任务详情失败:', e)
+    report(`没能打开任务详情：${getErrorMessage(e)}`)
+  }
 }

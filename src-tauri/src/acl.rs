@@ -149,6 +149,10 @@ fn allowed_windows(cmd: &FrontendCmd) -> &'static [&'static str] {
         FrontendCmd::OrchestratorGetRecord { .. } | FrontendCmd::OrchestratorListRecords { .. } => &["hub", "agent-space"],
         FrontendCmd::OrchestratorReadTranscript { .. } | FrontendCmd::OrchestratorOpenNative { .. } => &["hub", "agent-space"],
 
+        // 主窗委托面板 → Agent 空间定位任务；只有 Agent 空间自己取暂存的查看请求
+        FrontendCmd::OpenTaskView { .. } => &["hub"],
+        FrontendCmd::GetPendingTaskView => &["agent-space"],
+
         // hub + settings —— 项目命令执行
         FrontendCmd::RunProjectCommand { .. } => &["hub", "settings"],
 

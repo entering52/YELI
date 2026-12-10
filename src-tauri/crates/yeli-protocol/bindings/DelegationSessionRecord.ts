@@ -16,4 +16,17 @@ status: string, started_at: number, finished_at?: number, native_session_id: str
 /**
  * YELI 侧结构化实时记录（JSONL）绝对路径
  */
-transcript_path: string | null, };
+transcript_path: string | null, 
+/**
+ * 终态错误列表（`DelegationResult.errors`）；运行中/成功为空
+ */
+errors: Array<string>, 
+/**
+ * 运行时失败归因（`DelegationResult.diagnostic`，已脱敏、≤4KB）；正常完成为 None
+ */
+diagnostic?: string, 
+/**
+ * 终止阶段：dispatch（派发前校验失败，未拉起进程）| launch（进程/握手失败）|
+ * runtime（执行中失败）| timeout | cancelled；运行中/成功为 None
+ */
+failure_stage?: string, };

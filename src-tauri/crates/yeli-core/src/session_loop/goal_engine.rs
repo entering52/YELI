@@ -954,7 +954,7 @@ fn build_step_instruction(active: &GoalState, step: &TodoItem) -> String {
 
 /// 失败前缀判定（P0-1 ②）：LLM 按步骤指令约定，无法完成时总结以「无法完成：」开头。
 /// 取前 30 字符匹配（容忍「这个步骤无法完成」类前置措辞），命中 → llm_reported 失败。
-/// pub(crate)：唯一消费方是 `runtime/session.rs` 的 `classify_step_outcome`
+/// pub(crate)：唯一消费方是 `runtime/session/goal_runner.rs` 的 `classify_step_outcome`
 /// （GoalStep 回合结果分类表，2026-09-25 起有单测钉住窗口边界）。
 pub(crate) fn llm_reported_failure(text: &str) -> bool {
     const PREFIXES: &[&str] = &["无法完成", "未能完成", "不能完成", "做不了", "无法执行"];

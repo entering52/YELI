@@ -258,6 +258,11 @@ pub struct ToolConfirmRequiredPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ask_form: Option<AskForm>,
+    /// Rust 侧本次等待应答的真实上限（秒），从 emit 起算；超时按拒绝回播 resolved。
+    /// 普通确认门与子代理权限 = `approval::CONFIRM_TIMEOUT_SECS`（30），ask 表单态 =
+    /// `ask_tools::ASK_FORM_TIMEOUT_SECS`（600）。前端据此画倒计时，不自己猜。
+    #[ts(type = "number")]
+    pub timeout_secs: u64,
 }
 
 /// 确认已解决回播（2026-08-15）：confirm-required 广播到所有窗口（hub/chat-room 弹窗

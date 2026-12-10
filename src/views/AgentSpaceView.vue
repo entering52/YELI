@@ -192,8 +192,8 @@ onUnmounted(() => {
 
       <!-- 委托执行（ProcessManager 子代理；绑定 todo 的行直接显示 todo 标题，running 优先） -->
       <AgentDelegationList
-        :delegations="delegations" :todo-state="todoState"
-        @open-native="openNative" @stop="handleStopDelegation"
+        :delegations="delegations" :todo-state="todoState" :records="records"
+        @open-native="openNative" @inspect="selectLiveTask" @stop="handleStopDelegation"
       />
 
       <!-- ── 委托任务树（前端 orchestrator 委托的 task 表，事件溯源；可折叠）── -->
@@ -282,7 +282,7 @@ onUnmounted(() => {
     <AgentHistoryTab
       v-else-if="activeTab === 'history'"
       :git-project-tree="gitProjectTree" :records="records" :history-list="historyList" :evo="evo"
-      @open-native="openNative"
+      @open-native="openNative" @inspect="selectLiveTask"
     />
 
     <!-- ═══ Tab: 实时（委托会话的实时观察）═══ -->

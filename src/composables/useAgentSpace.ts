@@ -13,6 +13,7 @@ import { loadAvailableAgents } from '@/core/delegation/agentMeta'
 import { listTasks } from '@/core/task/tree'
 import type { TaskRow } from '@/core/task/types'
 import { getTodoState, todoEdit } from '@/api/tools'
+import { getPendingTaskView } from '@/api/orchestrator'
 import { goalConfirmSteps, goalPause, goalResume, goalCancel, getDesktopSafetyStatus, type DesktopSafetyStatus } from '@/api/goal'
 import { listen, emit, type EventCallback } from '@tauri-apps/api/event'
 import { createUnlistenRegistry } from '@/composables/useTauriEvents'
@@ -70,6 +71,7 @@ export function useAgentSpace() {
   const nativePtyByTask = new Map<string, string>()
   const nativeInFlight = new Map<string, Promise<boolean>>()
   const nativeNotes = new Map<string, string>()
+  const handledViewRequests = new Set<string>()
 
   let recordsGen = 0
 
@@ -175,9 +177,12 @@ export function useAgentSpace() {
     }
   }
 
-  /** 内置 task action=view 的窗口侧执行：先落实时页，native 再按 hint 打开；必须回执一次 */
+  /** 内置 task action=view 的窗口侧执行：先落实时页，native 再按 hint 打开；必须回执一次。
+   *  同一 request_id 可能经事件与挂载握手（getPendingTaskView）各到一次，只处理首次 */
   async function handleTaskView(payload: TaskViewRequest) {
     const { request_id, task_id, view } = payload
+    if (request_id && handledViewRequests.has(request_id)) return
+    if (request_id) handledViewRequests.add(request_id)
     let opened = false
     let note = ''
     try {
@@ -616,6 +621,7 @@ export function useAgentSpace() {
             event.status,
             event.summary,
             event.origin_thread_id,
+            event.adapter_name,
           )
         }
         // 仅在关键状态重载任务树，跳过高频中间态（running/progress）
@@ -625,7 +631,10 @@ export function useAgentSpace() {
         if (event.status === 'completed' || event.status === 'failed' || event.status === 'timeout' || event.status === 'cancelled') {
           const entry: HistoryEntry = {
             id: event.task_id,
-            objective: event.summary || event.task_id,
+            // 目标取委托本身（档案 / started 事件登记的卡）；终态事件的 summary 是结果或报错，不是目标
+            objective: delegationStore.sessionRecords[event.task_id]?.objective
+              || delegationStore.activeDelegations.find(d => d.taskId === event.task_id)?.objective
+              || event.task_id,
             status: event.status === 'completed' ? '已完成' : event.status === 'failed' ? '失败' : event.status === 'timeout' ? '超时' : '已取消',
             adapterName: event.adapter_name,
             finishedAt: Date.now(),
@@ -648,8 +657,12 @@ export function useAgentSpace() {
     // 实时记录流 + 会话档案订阅（与任务状态订阅同一登记器，窗口关闭统一释放）
     listeners.track(subscribeToTaskTranscript((event) => delegationStore.appendTranscript(event)))
     listeners.track(subscribeToTaskSession((record) => delegationStore.upsertRecord(record)))
-    // 对话 task action=view → 预热窗口打开实时/原生视图并回执；窗口由 Rust 负责 show/focus
-    listeners.track(listen<TaskViewRequest>(EVENT.TASK_VIEW, (e) => { void handleTaskView(e.payload) }))
+    // 对话 task action=view / 主窗委托面板 → 打开实时/原生视图并回执；窗口由 Rust 负责 show/focus。
+    // 订阅就绪后再拉 Rust 暂存：冷启动时早于订阅发出的 task-view 事件已丢，靠这一步补上
+    const viewListen = listen<TaskViewRequest>(EVENT.TASK_VIEW, (e) => { void handleTaskView(e.payload) })
+    listeners.track(viewListen)
+    void Promise.resolve(viewListen).then(() => getPendingTaskView()).then((p) => { if (p && !disposed) void handleTaskView(p) })
+      .catch((e) => console.warn('[agent] pending task-view 拉取失败:', e))
     void loadRecords()
 
     // 只读拉取可用 agent 列表（白名单派生，D.7）；窗口打开即刷新，focus/tab 再刷新

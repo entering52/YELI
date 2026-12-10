@@ -132,6 +132,7 @@ Agent Loop（工具循环 + 批执行 + 反馈轮 + MCP 工具侧助手）整体
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-10 | **确认载荷下发真实超时（P0-B）**：`events::ToolConfirmRequiredPayload` 新增 `timeout_secs: u64`（TS `timeoutSecs: number`，必填）。`tools/approval.rs` 新增 `CONFIRM_TIMEOUT_SECS = 30`（二值确认门与越界访问门），表单态用 `ask_tools::ASK_FORM_TIMEOUT_SECS = 600`，构造载荷时传入实际 `wait_secs`；`orchestrator/acp/permission_asker.rs` 子代理权限弹窗共用同一常量（等待与日志文案不再写死 30）。回归：`dispatch_bash_and_ask.rs` 两条断言载荷 30 / 600，`permission_asker.rs` 新增载荷 + 批准往返测试。前端排队与倒计时见 [FN-07](07-前端-composables-views.md)。 |
 | 2026-12-08 | **表情包接入日常（Step 5）**：`send_sticker` 的 `ToolMeta.minimal` 改 true，日常集由 6 件套变 7 件套（IM 回合 5 → 6，仍剔除 bash/shell）；`channel` 可省略，缺省按会话推导（`im-*` → im；`chat-room` 可见且未最小化 → chat；其余 → float），显式传入严格照办；工具描述同步。关怀（`perception/delivery.rs`）与待办提醒（`todo.rs`）的浮窗带 `emotion`（关怀 happy；提醒正常 happy / 迟到 shy）。 |
 | 2026-12-06 | **工具清算与两档模式（第 1~4B 步）**：`AgentMode` 收敛为 `Minimal`（日常）/ `Full`（工作），模式切换工具与三态彻底删除；静态准则收敛为两档逐字节相同的 3 节；`<world>` 块末尾加资源仪表行、`context_fold` 取代旧的新窗口工具；命令行服务目录重构为 `exec_runtime`；文件删除/复制/列目录/补丁/计划/历史六个工具删除；8 个 task_* 工具合并为 `task`，配置读写合并为 `config`，技能列出/加载/安装/移除合并为 `skill`，MCP 说明与管理合并为 `mcp`，读图与截屏合并为 `vision`，文生图与改图合并为 `media_image`；危险等级按 action 分级（`effective_danger_level`），汇报回合只读 action 子集（`report_safe_actions`），越界门只认 `read/write/edit/glob/grep/vision`。内置工具共 29 个（`TOOL_CATALOG` 30 条含 `memory`）。 |
 | 2026-11-10 | **电脑控制免确认**：`desktop_task` 的 `ToolMeta` 与 `ToolDefinition` 同步由 Confirm 改 Safe，工具描述和创建结果不再承诺逐次弹窗；新增 `desktop_task_is_safe_and_never_enters_confirm_gate` 锚。仅电脑控制改门，其它 Confirm 工具不变。 |

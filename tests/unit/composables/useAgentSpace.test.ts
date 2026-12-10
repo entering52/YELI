@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+vi.mock('@/api/orchestrator', () => ({ getPendingTaskView: vi.fn(() => Promise.resolve(null)) }))
 // 订阅函数：捕获回调 + 返回可控 unlisten（便于断言清理路径）
 vi.mock('@/core/orchestrator/delegation', () => ({
   subscribeToTaskStatus: mocks.mockSubscribeStatus,
@@ -225,25 +226,36 @@ describe('useAgentSpace', () => {
     ])
   })
 
-  it('task-status completed 事件写入 historyList', async () => {
+  it('task-status 终态写入 historyList：目标取委托本身，终态 summary（结果/报错）只进 summary', async () => {
     const { getResult } = await mountWithFlush()
 
+    // started 的 summary 是委托目标（Rust 受理时传 briefing.objective）
+    mocks.callbacks.status!({
+      task_id: 't-9', adapter_name: 'opencode', session_id: 's1', status: 'started', summary: '修复登录页', result: null,
+    })
     mocks.callbacks.status!({
       task_id: 't-9',
       adapter_name: 'opencode',
       session_id: 's1',
-      status: 'completed',
-      summary: '任务完成',
+      status: 'failed',
+      summary: 'Claude CLI 未返回 result 即退出（exit code: 1）',
       result: null,
     })
 
     expect(getResult().historyList.value).toHaveLength(1)
     expect(getResult().historyList.value[0]).toMatchObject({
       id: 't-9',
-      objective: '任务完成',
-      status: '已完成',
+      objective: '修复登录页',
+      status: '失败',
       adapterName: 'opencode',
+      summary: 'Claude CLI 未返回 result 即退出（exit code: 1）',
     })
+
+    // 本窗口与档案都不认识的任务：目标退到 task_id，绝不拿结果文案充当目标
+    mocks.callbacks.status!({
+      task_id: 't-unknown', adapter_name: 'claude', session_id: 's1', status: 'completed', summary: '任务完成', result: null,
+    })
+    expect(getResult().historyList.value[0]).toMatchObject({ id: 't-unknown', objective: 't-unknown', summary: '任务完成' })
   })
 
   it('task-status 缺少 origin_thread_id 时面板显示未绑定且不报错', async () => {

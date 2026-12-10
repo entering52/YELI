@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => {
     rcGet: vi.fn(() => Promise.resolve(undefined)),
     addLog: vi.fn(),
     subscribeStatus: vi.fn(() => settle()),
+    subscribeSession: vi.fn(() => settle()),
     onDpiChanged: vi.fn(() => settle()),
     setupModelChangeListener: vi.fn(() => settle()),
     initEngine: vi.fn(() => Promise.resolve(true)),
@@ -127,10 +128,14 @@ vi.mock('@/api/rpc', () => ({ isConfigDegradedError: vi.fn(() => false) }))
 vi.mock('@/core/persona/delegationBridge', () => ({
   handleDelegationEvent: mocks.handleDelegationEvent,
   cancelActiveDelegation: vi.fn(() => Promise.resolve()),
+  inspectDelegation: vi.fn(() => Promise.resolve()),
 }))
-vi.mock('@/core/orchestrator/delegation', () => ({ subscribeToTaskStatus: mocks.subscribeStatus }))
+vi.mock('@/core/orchestrator/delegation', () => ({
+  subscribeToTaskStatus: mocks.subscribeStatus,
+  subscribeToTaskSession: mocks.subscribeSession,
+}))
 vi.mock('@/stores', () => ({
-  useDelegationStore: vi.fn(() => ({ activeDelegations: [], updateStatus: vi.fn(), clearFinished: vi.fn() })),
+  useDelegationStore: vi.fn(() => ({ activeDelegations: [], updateStatus: vi.fn(), ingestDispatchFailure: vi.fn(), clearFinished: vi.fn() })),
 }))
 
 /** 链上 11 路 `listen()` 的**发起顺序**（`config://changed` 在链首与链中各订一次，故出现两回）

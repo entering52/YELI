@@ -10,9 +10,11 @@
 // 分工：带 askForm 的载荷一律由本组件消费，ToolConfirmPopup 见 askForm 直接忽略
 //       （题面唯一真相源在 Rust，前端两弹窗只按 payload 字段分流，不按工具名硬编码）。
 // 多窗口：HubView/ChatView 各挂一份；任一窗口作答后 Rust 回播 tool://confirm-resolved，
-//       其余窗口按 toolCallId 匹配关闭。Rust 侧表单态等待上限 600s（ask_tools），
+//       其余窗口按 toolCallId 匹配关闭。Rust 侧表单态等待上限随 payload.timeoutSecs 下发（600s，ask_tools），
 //       超时 fail-closed 按取消处理。订阅生命周期经 useTauriEvents 收口（2026-09-16，
 //       X-1）：卸载先于 listen resolve 时迟到监听器立即释放，不再泄漏（R47）。
+// 排队（2026-12-10）：与 ToolConfirmPopup 同一套 useConfirmQueue——并发表单按 toolCallId FIFO 排队，
+//       队头变化才重置作答状态（后到的表单不再清掉正在填的那一份）。
 import { ref, computed, watch, nextTick } from 'vue'
 import { listen } from '@tauri-apps/api/event'
 import { EVENT, type ToolConfirmRequiredPayload, type ToolConfirmResolvedPayload } from '@/types/events'
@@ -20,8 +22,12 @@ import type { AskForm } from '@bindings/AskForm'
 import type { AskQuestion } from '@bindings/AskQuestion'
 import { submitToolConfirmation, type AskAnswers } from '@/api/tools'
 import { useTauriEvents } from '@/composables/useTauriEvents'
+import { useConfirmQueue } from '@/composables/useConfirmQueue'
+import ConfirmCountdown from '@/components/ConfirmCountdown.vue'
 
-const pending = ref<ToolConfirmRequiredPayload | null>(null)
+const { current: head, waitingCount, remaining, totalMs, enqueue, remove } = useConfirmQueue()
+/** 当前作答的表单（队头）；其余在队列里等，但 Rust 侧已经在计时 */
+const pending = computed<ToolConfirmRequiredPayload | null>(() => head.value?.payload ?? null)
 const deciding = ref(false)
 const cardRef = ref<HTMLElement | null>(null)
 
@@ -151,7 +157,7 @@ async function submit(): Promise<void> {
     await submitToolConfirmation(req.toolCallId, true, false, answers)
   } finally {
     deciding.value = false
-    pending.value = null
+    remove(req.toolCallId)
   }
 }
 
@@ -163,16 +169,19 @@ async function cancel(): Promise<void> {
     await submitToolConfirmation(req.toolCallId, false)
   } finally {
     deciding.value = false
-    pending.value = null
+    remove(req.toolCallId)
   }
 }
 
 // ── 生命周期 ──
-watch(pending, async v => {
-  if (v) {
-    await nextTick()
-    cardRef.value?.focus()
-  }
+// 队头变化（首条到达 / 上一条应答或被 resolved 移除）才按新表单重建作答状态并聚焦；
+// 排在后面的表单入队不触发这里，正在填的那一份不会被清空
+watch(() => pending.value?.toolCallId, async id => {
+  const f = pending.value?.askForm
+  if (!id || !f) return
+  reset(f)
+  await nextTick()
+  cardRef.value?.focus()
 })
 
 // ── 生命周期（useTauriEvents：onMounted 注册 / onUnmounted 释放，竞态安全）──
@@ -181,14 +190,11 @@ useTauriEvents(() => [
     // 只消费表单态载荷（askForm 由 Rust 校验归一化后下发）；确认态归 ToolConfirmPopup
     const f = e.payload.askForm
     if (!f?.questions?.length) return
-    pending.value = e.payload
-    reset(f)
+    enqueue(e.payload)
   }),
-  // 跨窗口收尾：任一窗口作答或 Rust 侧超时后回播 resolved（详见 ToolConfirmPopup 同款注释）
+  // 跨窗口收尾：任一窗口作答或 Rust 侧超时后回播 resolved，按 toolCallId 从队列精确移除
   listen<ToolConfirmResolvedPayload>(EVENT.TOOL_CONFIRM_RESOLVED, e => {
-    if (pending.value && pending.value.toolCallId === e.payload.toolCallId) {
-      pending.value = null
-    }
+    remove(e.payload.toolCallId)
   }),
 ])
 </script>
@@ -198,6 +204,11 @@ useTauriEvents(() => [
     <Transition name="ask-fade">
       <div v-if="pending && form && current" class="ask-backdrop" role="dialog" aria-modal="true" aria-label="提问">
         <div ref="cardRef" class="ask-card" tabindex="-1" @keydown="onKeydown">
+          <!-- 队列徽标 + 倒计时（按 Rust 下发的 timeoutSecs，排队期间同样流逝） -->
+          <div class="ask-meta">
+            <span v-if="waitingCount > 0" class="ask-queue" role="status">还有 {{ waitingCount }} 个待确认</span>
+            <ConfirmCountdown class="ask-countdown" :remaining-ms="remaining" :total-ms="totalMs" />
+          </div>
           <!-- 顶部：上一题 ← · 题 tab（☑ 已答）· ✓ Submit → -->
           <div class="ask-topbar">
             <button
@@ -313,6 +324,29 @@ useTauriEvents(() => [
   font-size: 13px;
   line-height: 1.55;
   outline: none;
+}
+
+.ask-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ask-queue {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  color: var(--status-info);
+  border: 1px solid color-mix(in srgb, var(--status-info) 40%, transparent);
+}
+.ask-meta .ask-countdown {
+  flex: 1;
+  margin: 0;
+  /* 倒计时条的底色/文字沿用本卡片的终端调色板（比子组件根选择器更具体，覆盖其默认值）；
+     进度色仍走语义 token（info / warning / danger） */
+  --cd-track: var(--ask-border);
+  --cd-text: var(--ask-dim);
 }
 
 /* ── 顶部条 ── */

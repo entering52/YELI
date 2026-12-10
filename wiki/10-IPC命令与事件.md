@@ -177,6 +177,8 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-10 | **`tool://confirm-required` 载荷增 `timeoutSecs`（P0-B）**：`ToolConfirmRequiredPayload.timeout_secs`（必填，秒）为 Rust 本次等待应答的真实上限：二值确认门 / 越界访问 / 子代理权限 30，ask 表单态 600，ts-rs 绑定重新导出。前端两个弹窗按 `toolCallId` 排队、按 `tool://confirm-resolved` 精确出队。事件名与命令无增减。 |
+| 2026-12-10 | **P0-A 失败任务可达可读**：`FrontendCmd` 新增 `OpenTaskView{taskId, view?}`（ACL 仅 hub）与 `GetPendingTaskView`（ACL 仅 agent-space），路由 `rpc/orchestrator.rs`，实现在 `ai_chat/tools/task_view.rs`（与 LLM `task` view action 共用）。`DelegationSessionRecord` 增 `errors`（始终序列化）、`diagnostic?`、`failure_stage?`，ts-rs 绑定重新导出；`orchestrator://task-session` 载荷随之带上终态归因，派发前失败也会广播一次。事件名数量不变。 |
 | 2026-12-07 | **阶段四：IM 网关整体下沉 Rust，IM 控制面改强类型 RPC，删除前端 IM 运行时与孤儿 IPC 链**。① `FrontendCmd` 新增 `ImStart/ImStop/ImRestart/ImRequestStatus/ImLogin/ImLoginPoll/ImLoginInput/ImLoginCancel/ImPairingConfirm`（ACL 仅 settings，`rpc/im.rs`）；② 删除 9 个前端→Rust 控制事件常量与 `EVENT_IM_SEND_REQUEST`；③ 删除 `ws_connect/ws_send/ws_close`、`push_im_message`、`im_send_result` 三组 Tauri 命令（及 `WsManager` / `ImSendWaiters` / `@tauri-apps/plugin-http` / `http:default`），`im::ws::validate_ws_url` 门禁与唯一出站入口 `connect_validated` 保留；④ **审计第一批**：移除 `ImGetChannelSecrets`（IM 密钥回传面，连同 ACL 规则、前端 `imGetChannelSecrets`/`getImChannelSecrets`、ts-rs 绑定），反序列化拒绝旧线格式有测试锁住；⑤ `im://login-prompt` 的 `promptUrl` 改为二维码内容串（Rust 不渲染图片）。 |
 | 2026-11-05 | **新增 `sticker://chat` + `im://send-request` 载荷扩展（批 289，账本 §7.304）**：① `sticker://chat`（`EVENT_STICKER_CHAT`，events.rs）——`send_sticker` chat 通道的结构化注入：表情行已由 Rust 落库（`persist_sticker_message`），payload 手拼 JSON `{sessionId, entryId(number\|null), label, url, userAdded}`（镜像 `StickerChatPayload`@types/events.ts），接收方仅 ChatView（按 sessionId 匹配追加独立表情气泡；entryId=null 表示落库失败仍显内存条目）。② `ImSendRequestPayload` 增可选 `media: ImMediaPayload{fileName, dataBase64}`（ts-rs 导出，im_send 纯文本恒 None）——`send_sticker` im 通道（仅 QQ）的图片字节直传，IMLifecycle 透传 `OutboundIMMessage.media`，QQ 适配器走 files 上传 → msg_type=7；非 QQ 渠道带 media 回执明确失败。事件名计数口径不变（`grep -c "pub const EVENT" events.rs`：76 → **77**）。 |
 | 2026-11-02 | **新增三条 `im://pairing-*` 前端内部总线（IM 接入安全加固，Rust 不 emit，登记同 `im://login*` 九条先例）**：`pairing-pending`（router → settings，payload `{channel, externalUserId, expiresAt}`，配对挑战发起，设置页「主人配对」卡片据此出现）、`pairing-confirm`（settings → lifecycle，payload `{channel, code}`，本机提交配对码）、`pairing-result`（lifecycle → settings，payload `{channel, ok, externalUserId, error}`）。**单用户口径（设计前提）**：配对码只用于确认"正在发消息的这个 IM 身份是主人本人"并绑定到渠道 owner 位，**不产生任何新用户**；owner 绑定之外的消息一律静默丢弃（委托旁路 `im.delegationViaIm` 同批移除）。常量 `events.rs` 76 → 79，前端 EVENT 表同步镜像，`event-contract` 门禁绿。 |
@@ -214,6 +216,8 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 | `orchestratorListRecords` | `{limit?}` | `DelegationSessionRecord[]` | 全量档案（started_at 倒序，limit ≤500） |
 | `orchestratorReadTranscript` | `{taskId, maxBytes?}` | `string`（JSONL） | 实时记录尾部回放（默认 256KB，上限 1MB） |
 | `orchestratorOpenNative` | `{taskId}` | `OpenNativeHint` | 推导原生工作界面动作；program/args 由 Rust 白名单拼装，前端不得自拼命令 |
+| `openTaskView`（2026-12-10，ACL 仅 hub） | `{taskId, view?}` | `string`（回执说明） | 主窗委托面板定位任务：暂存请求 → show/focus Agent 空间 → 发 `orchestrator://task-view` → 等同 `request_id` 回执（15s）；与 `task` 工具 view action 同一入口 |
+| `getPendingTaskView`（2026-12-10，ACL 仅 agent-space） | — | `TaskViewRequest \| null` | 冷启动握手：Agent 空间订阅 task-view 后取走暂存请求（取走即清空，过期丢弃） |
 
 **新增事件**（events.rs ↔ src/types/events.ts 镜像）：
 

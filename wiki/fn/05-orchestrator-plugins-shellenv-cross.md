@@ -48,12 +48,14 @@ flowchart LR
 | `orchestrator_list_active(pm)` | 活动任务列表 | rpc.rs | `ProcessManager::list_active` |
 | `orchestrator_cleanup_finished(pm)` | 清理已完成任务记录 | rpc.rs | `ProcessManager::cleanup_finished` |
 | `orchestrator_list_agents(_pm)` | 列出本机 CLI 检测结果（sync `list_agents` 包 `spawn_blocking`；30s 快照） | rpc.rs（前端选择器/模型注入） | `ProcessManager::list_agents`、`agent_registry::detection` |
-| `orchestrator_get_record` / `orchestrator_list_records` / `orchestrator_read_transcript` | 委托档案、原生会话/background_id、有界 transcript | rpc.rs / `task`（get/output/view） | `session_store` / PM 内存档案 |
+| `orchestrator_get_record` / `orchestrator_list_records` / `orchestrator_read_transcript` | 委托档案（含终态 errors / diagnostic / failure_stage）、原生会话/background_id、有界 transcript（档案在而 transcript 缺失回空串） | rpc.rs / `task`（get/output/view） | `session_store` / PM 内存档案 |
 | `orchestrator_open_native` | 推导原生界面/续接动作；运行中不伪造 attach | rpc.rs / Agent 空间 | `open_native::build_hint` |
 | `run_project_command(cmd, cwd, timeout_secs)` | 白名单项目命令（构建/测试等固定集合） | rpc.rs | shell 执行 |
 | `run_simple_command(program, args, cwd, timeout_secs)` | 单程序执行（非 shell 解释） | rpc.rs | shell 执行 |
 
-> `task` 的 view action（`ai_chat/tools/task_view.rs`）不创建任务：要求 Agent 空间窗口已存在，show/focus 后带 `request_id` 发事件，只有收到同 id 的 `task-view-result` 且 `opened=true` 才确认；15s 无回执即失败。`task` 的 get/output action 运行中读与 Agent 空间同源的有界 transcript，不伪造完成。入口 `execute_task`（`task_tools.rs`），按 action 分发到 `execute_task_action`。
+> `task` 的 view action（`ai_chat/tools/task_view.rs`）不创建任务：与主窗 RPC `OpenTaskView` 共用 `open_task_view`——要求 Agent 空间窗口已存在，先暂存请求（`PENDING_TASK_VIEW`，15s 保鲜；`get_pending_task_view` 取走即清、`clear_pending` 只清同 `request_id`）再 show/focus 发事件，只有收到同 id 的 `task-view-result` 且 `opened=true` 才确认；15s 无回执即失败。`task` 的 get/output action 运行中读与 Agent 空间同源的有界 transcript，不伪造完成。入口 `execute_task`（`task_tools.rs`），按 action 分发到 `execute_task_action`。
+>
+> `process_manager/records.rs`（2026-12-10）：`preflight`（agent 白名单 → 执行器 → `validate_cwd`）、`accepted_record`（受理 running 档案）、`dispatch_failure_record` / `record_dispatch_failure`（派发前失败落盘 + 广播 task-session，不发 TaskStatusEvent）、`failure_stage`（终态 → runtime / timeout / cancelled）。`session_store::RecordOutcome` 是终态写入的唯一形状（`from_result` 取 summary / errors / diagnostic）。
 
 ### orchestrator/agent_registry.rs + detection/ — 本机 CLI 唯一真相
 
@@ -699,6 +701,7 @@ flowchart TD
 
 | 日期 | 文件 | 变更 |
 |------|------|------|
+| 2026-12-10 | yeli-protocol `DelegationSessionRecord` / session_store.rs / process_manager.rs + process_manager/records.rs（新）/ commands.rs / ai_chat/tools/task_view.rs / rpc + acl | **P0-A 失败可达可读**：档案增 errors / diagnostic / failure_stage，`SessionRecorder::finish` 改收 `RecordOutcome`（summary 与 errors 落盘前脱敏，errors ≤ 20 条）；launch 失败标 `launch`，自然终态映射 runtime / timeout / cancelled；派发前校验抽到 `records::preflight`，失败写 `dispatch` 档案并广播 task-session（不发 TaskStatusEvent）；`orchestrator_read_transcript` 档案在而 transcript 缺失回空串；`open_task_view` 抽为 LLM 与主窗共用入口 + 暂存握手（`OpenTaskView` / `GetPendingTaskView`）。`process_manager.rs` 1305 → 1303。 |
 | 2026-12-09 | detection.rs / claude_cli/background.rs + background/rules.rs / briefing.rs / ai_chat/tools/task_tools.rs / yeli-protocol `TaskBriefing` | **真机暴露的 3 个委托问题**：① DeepSeek Harness `dsh.CMD`（桌面端自定义批处理，非标准 npm shim）被 `npm_shim_targets` 的静态猜测误杀——删除「猜出的 target 非文件即判不可用」，回到 `--version` 唯一真相，target 只做自有依赖排除、存在的文件才参与缓存失效；② Claude auto 模式 `claude logs` 原样回传 ANSI/OSC 控制序列——`read_logs` 统一 `strip_ansi`，换行规范化后增量去重不破；③ 委派提示词分档：`TaskBriefing.read_only`（`#[serde(default)]`）+ `task` create `read_only` 参数，只读档省略并行提醒/禁路径列表/五段式完成门（`READ_ONLY_COMPLETION_PROMPT`），写改档与 `COMPLETION_GATE_PROMPT` 不变；`task` schema 明示宿主自动注入目标/目录/边界，`goal` 只写补充与验收点。 |
 | 2026-12-09 | agent_registry.rs / detection/ / delegation_client.rs（新）/ claude_cli.rs（新）/ claude_cli/background.rs（新）/ cli_spawn.rs（新）/ process_manager.rs / acp/client.rs / acp/frame.rs / open_native.rs / commands.rs；删 sdk_client.rs、scripts/delegation-sdk、prepare-delegation-runtime.mjs | **编排层重构**：① 白名单 8→4，`AgentEntry` 增 `transport`（`Acp { args }` / `ClaudeCli`）为全仓路由唯一真相，deepseek 解锁（`dsh --profile acp`），新增 command_code（`cmd acp`）；② Windows `cmd` 撞名：`shadows_system_command` 条目定位跳过 `%SystemRoot%`、npm 全局目录优先，`--version` 输出须含版本号且非 `Microsoft Windows` 横幅；③ `DelegationClient { Acp, Claude }` 替代 `SdkClient`，ACP 握手后上报 `session_id`，`AcpClient::spawn_agent` 去 `.cmd` 同名回退、统一走 `cli_spawn`；④ Claude ask（stream-json + `control_request(can_use_tool)` → PermissionPolicy/Asker，未知子类型 error，取消 interrupt）与 auto（`--bg` + agents/logs/stop）从 Node runner 完整移植到 Rust；⑤ `AcpTransport` 增 `close_stdin` / `stderr_tail`；⑥ `list_agents` / `open_native` 去 `resource_dir` 参数，`AgentDescriptor.kind` = `acp`/`claude_cli`；⑦ 删除 Node 打包步骤与资源条目。原 Node runner/对抗测试的核心断言迁入 Rust 单测。 |
 | 2026-11-24 | session_store.rs | 写入结果不再静默丢弃（rust-silent-write W1）：transcript 一行连同换行一次 `write_all`，失败 `tracing::warn!`（原先分两次写，第二次失败会留下没换行的半行、下一条粘到同一行）；record.json 为 rename 让路的删除改走 `fs_discard::remove_file_logged`。 |

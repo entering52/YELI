@@ -5,6 +5,7 @@
 //       接线腾行数；函数体逐字未改，仅可见性调整为 pub(crate)）。
 // 对应规则：限制.md #73（文件头注释）、#12（禁 unwrap/expect/panic）
 
+use crate::ai_chat::tools::approval::CONFIRM_TIMEOUT_SECS;
 use crate::ai_chat::types::ToolConfirmationWaiters;
 
 /// SDK 权限请求的**弹窗裁决器**（AskUser 模式的生产实现）。
@@ -48,6 +49,7 @@ impl<R: tauri::Runtime> crate::orchestrator::acp::PermissionAsker
                 session_grantable: false,
                 canonical_command: None,
                 ask_form: None,
+                timeout_secs: CONFIRM_TIMEOUT_SECS,
             },
         );
         if let Err(e) = emitted {
@@ -65,11 +67,11 @@ impl<R: tauri::Runtime> crate::orchestrator::acp::PermissionAsker
             "info",
             "SDK",
             &format!(
-                "子代理请求权限，已弹窗等待用户裁决（30s 超时按拒绝）: task_session={} title={title}",
+                "子代理请求权限，已弹窗等待用户裁决（{CONFIRM_TIMEOUT_SECS}s 超时按拒绝）: task_session={} title={title}",
                 self.session_id
             ),
         );
-        match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+        match tokio::time::timeout(std::time::Duration::from_secs(CONFIRM_TIMEOUT_SECS), rx).await {
             Ok(Ok(reply)) => reply.approved,
             _ => {
                 waiters.cleanup(tool_call_id).await;
@@ -85,10 +87,53 @@ impl<R: tauri::Runtime> crate::orchestrator::acp::PermissionAsker
                     &self.app,
                     "warn",
                     "SDK",
-                    "子代理权限请求 30s 未确认 → 按拒绝处理（fail-closed）",
+                    &format!(
+                        "子代理权限请求 {CONFIRM_TIMEOUT_SECS}s 未确认 → 按拒绝处理（fail-closed）"
+                    ),
                 );
                 false
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestrator::acp::PermissionAsker;
+    use tauri::{Listener, Manager};
+
+    /// 子代理权限弹窗：载荷带真实等待上限（与 approval 的二值确认门同一常量），
+    /// 无「会话始终允许」；用户批准 → ask 返回 true。
+    #[tokio::test]
+    async fn subagent_permission_payload_carries_real_timeout() {
+        let app = tauri::test::mock_builder()
+            .build(crate::test_support::isolated_mock_context())
+            .unwrap();
+        app.manage(ToolConfirmationWaiters::new());
+        let handle = app.handle().clone();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(4);
+        let _l = app.listen(crate::events::EVENT_TOOL_CONFIRM_REQUIRED, move |ev| {
+            let _ = tx.try_send(ev.payload().to_string());
+        });
+        let asker = ConfirmPopupPermissionAsker {
+            app: handle.clone(),
+            session_id: "s".into(),
+        };
+        let run = tokio::spawn(async move { asker.ask("perm-1", "写入 a.txt").await });
+
+        let payload = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("应广播确认请求")
+            .expect("channel closed");
+        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed["timeoutSecs"], CONFIRM_TIMEOUT_SECS, "{payload}");
+        assert_eq!(parsed["sessionGrantable"], false);
+        assert_eq!(parsed["name"], "subagent");
+        handle
+            .state::<ToolConfirmationWaiters>()
+            .notify("perm-1", true)
+            .await;
+        assert!(run.await.unwrap());
     }
 }

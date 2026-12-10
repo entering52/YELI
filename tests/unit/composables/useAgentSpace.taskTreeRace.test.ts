@@ -44,6 +44,7 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+vi.mock('@/api/orchestrator', () => ({ getPendingTaskView: vi.fn(() => Promise.resolve(null)) }))
 vi.mock('@/core/orchestrator/delegation', () => ({
   subscribeToTaskStatus: mocks.subscribeStatus,
   subscribeToTaskProgress: mocks.subscribeProgress,

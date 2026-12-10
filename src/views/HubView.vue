@@ -8,8 +8,8 @@ import { EVENT } from '@/types/events'
 import { useAuxWindows, prewarmAuxWindows } from '@/composables/useAuxWindows'
 import { runWhenIdle } from '@/core/idle'
 import { convertFileSrc } from '@tauri-apps/api/core'
-import { subscribeToTaskStatus } from '@/core/orchestrator/delegation'
-import { handleDelegationEvent, cancelActiveDelegation } from '@/core/persona/delegationBridge'
+import { subscribeToTaskStatus, subscribeToTaskSession } from '@/core/orchestrator/delegation'
+import { handleDelegationEvent, cancelActiveDelegation, inspectDelegation } from '@/core/persona/delegationBridge'
 import { useDelegationStore } from '@/stores'
 import { useRustConfig, clearConfigCache } from '@/composables/useRustConfig'
 import { useConsole } from '@/composables/useConsole'
@@ -418,12 +418,14 @@ onMounted(async () => {
           break
       }
       // Phase 4: 转发委托事件到 persona 桥接层，获取人设化响应
-      const personaMsg = await handleDelegationEvent(event, (taskId, status, summary, originThreadId) => delegationStore.updateStatus(taskId, status, summary, originThreadId))
+      const personaMsg = await handleDelegationEvent(event, delegationStore.updateStatus)
       if (personaMsg) {
         triggerSpeechBubble(personaMsg, 8000)
       }
     })
   )
+  // 派发前失败只落档案、不发 task-status：按档案登记 failed 卡，面板可见、可点进详情
+  listeners.track(subscribeToTaskSession(record => delegationStore.ingestDispatchFailure(record)))
 
   // ── 注册缺失的事件监听 (R22 审计修复) ──
 
@@ -614,6 +616,7 @@ onUnmounted(() => {
       :hud-hidden="hudPure"
       :delegations="delegationStore.activeDelegations"
       @cancel="(taskId: string) => cancelActiveDelegation(taskId, (tid, status) => delegationStore.updateStatus(tid, status))"
+      @inspect="(taskId: string) => inspectDelegation(taskId, agent.open, (msg: string) => triggerSpeechBubble(msg, 6000))"
       @clear="delegationStore.clearFinished"
     />
   </div>

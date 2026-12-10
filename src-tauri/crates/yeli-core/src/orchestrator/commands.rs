@@ -296,13 +296,16 @@ pub async fn orchestrator_list_records<R: tauri::Runtime>(
 }
 
 /// 读取某任务的实时记录（JSONL 文本，默认最多回传尾部 256KB）。
+/// 档案在而 transcript 不存在（派发前失败 / 未产生任何输出）回空串：「没有输出」不是读取错误。
 pub async fn orchestrator_read_transcript<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     task_id: String,
     max_bytes: Option<usize>,
 ) -> Result<String, String> {
-    delegation_store(&app)?
+    let store = delegation_store(&app)?;
+    store
         .read_transcript(&task_id, max_bytes.unwrap_or(256 * 1024).min(1024 * 1024))
+        .or_else(|| store.get(&task_id).map(|_| String::new()))
         .ok_or_else(|| format!("实时记录不存在: {task_id}"))
 }
 

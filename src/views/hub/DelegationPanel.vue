@@ -16,6 +16,8 @@ defineProps<{
 const emit = defineEmits<{
   cancel: [taskId: string]
   clear: []
+  /** 点击任务行：拉起 Agent 空间并定位到该任务的实时页（失败原因在那里完整展示） */
+  inspect: [taskId: string]
 }>()
 
 // ─── 辅助函数 ─────────────────────────────────────────────────────
@@ -73,6 +75,13 @@ function formatElapsed(secs: number): string {
           :key="d.taskId"
           class="task-row"
           :class="statusClass(d.status)"
+          role="button"
+          tabindex="0"
+          :title="d.summary ? `${d.objective}\n${d.summary}` : d.objective"
+          :aria-label="`查看任务详情：${agentMeta(d.adapterName).label} ${statusLabel(d.status)}`"
+          @click="emit('inspect', d.taskId)"
+          @keydown.enter.prevent="emit('inspect', d.taskId)"
+          @keydown.space.prevent="emit('inspect', d.taskId)"
         >
           <!-- 目标 agent + 摘要 -->
           <div class="task-meta">
@@ -92,7 +101,7 @@ function formatElapsed(secs: number): string {
           <div class="task-right">
             <template v-if="d.status === 'running'">
               <span class="task-elapsed">{{ formatElapsed(d.elapsedSecs) }}</span>
-              <button class="cancel-btn" @click="emit('cancel', d.taskId)" title="取消委托">
+              <button class="cancel-btn" @click.stop="emit('cancel', d.taskId)" @keydown.stop title="取消委托">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="10" height="10">
                   <rect x="6" y="5" width="12" height="2" rx="1" fill="currentColor"/>
                 </svg>
@@ -102,6 +111,7 @@ function formatElapsed(secs: number): string {
               <span v-if="d.summary" class="task-elapsed dim">{{ truncateText(d.summary, 16) }}</span>
               <span v-else class="task-elapsed dim">—</span>
             </template>
+            <span class="task-go" aria-hidden="true">详情 ›</span>
           </div>
         </div>
       </div>
@@ -194,11 +204,30 @@ function formatElapsed(secs: number): string {
   border-radius: var(--radius-md);
   background: var(--hud-control-bg);
   border: 0.5px solid transparent;
-  transition: background-color var(--duration-fast) var(--ease-smooth);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-smooth),
+    border-color var(--duration-fast) var(--ease-smooth);
 }
 .task-row:hover {
   background: var(--hud-hover-bg);
+  border-color: var(--hud-glass-border);
 }
+.task-row:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+
+/* 详情提示：失败/超时行常显（最需要点进去的），其余行 hover/聚焦时出现 */
+.task-go {
+  font-size: 8px;
+  color: var(--hud-text-label);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-smooth), color var(--duration-fast) var(--ease-smooth);
+}
+.task-row:hover .task-go,
+.task-row:focus-visible .task-go,
+.task-row.status-fail .task-go,
+.task-row.status-timeout .task-go { opacity: 1; }
+.task-row:hover .task-go { color: var(--hud-text-primary); }
 
 /* ── 目标信息 ── */
 .task-meta {

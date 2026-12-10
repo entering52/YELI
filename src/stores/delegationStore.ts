@@ -40,6 +40,9 @@ function mergeSnapshot(current: DelegationSessionRecord, incoming: DelegationSes
     native_log_path: incoming.native_log_path ?? current.native_log_path,
     transcript_path: incoming.transcript_path ?? current.transcript_path,
     summary: incoming.summary ?? current.summary,
+    errors: incoming.errors?.length ? incoming.errors : (current.errors ?? []),
+    diagnostic: incoming.diagnostic ?? current.diagnostic,
+    failure_stage: incoming.failure_stage ?? current.failure_stage,
   }
 }
 
@@ -187,7 +190,13 @@ export const useDelegationStore = defineStore('delegation', () => {
     startElapsedTimer()
   }
 
-  function updateStatus(taskId: string, status: ActiveDelegation['status'], summary?: string | null, originThreadId?: string) {
+  function updateStatus(
+    taskId: string,
+    status: ActiveDelegation['status'],
+    summary?: string | null,
+    originThreadId?: string,
+    adapterName?: string,
+  ) {
     const idx = activeDelegations.value.findIndex(d => d.taskId === taskId)
     if (idx >= 0) {
       activeDelegations.value[idx].status = status
@@ -198,12 +207,12 @@ export const useDelegationStore = defineStore('delegation', () => {
         activeDelegations.value[idx].originThreadId = originThreadId
       }
     } else if (status === 'failed') {
-      // 派发前失败（delegateTask 未成功，无 orchestrator task_id）：面板没有对应条目，
-      // 补一条 failed 记录让 spawn 失败可见（review 2026-08-03 修复"已派发却无结果"）
+      // 本窗口未登记的委托（别的窗口/回合派发）失败：补一条 failed 记录让失败可见；
+      // adapter 取事件里的真实名称，拿不到就明确写 unknown，不冒充任何一个 Agent
       activeDelegations.value.push({
         taskId,
-        adapterName: 'opencode',
-        objective: '委托任务（派发失败）',
+        adapterName: adapterName || 'unknown',
+        objective: '委托任务',
         status: 'failed',
         startedAt: Date.now(),
         elapsedSecs: 0,
@@ -212,6 +221,24 @@ export const useDelegationStore = defineStore('delegation', () => {
         originThreadId,
       })
     }
+  }
+
+  /** 派发前失败（Rust 落盘 failure_stage=dispatch，不发 TaskStatusEvent）：按档案登记一张 failed 卡，
+   *  主窗委托面板由此可见、可点进详情。已有同 id 条目时不重复登记。 */
+  function ingestDispatchFailure(record: DelegationSessionRecord) {
+    if (record.failure_stage !== 'dispatch') return
+    if (activeDelegations.value.some(d => d.taskId === record.task_id)) return
+    activeDelegations.value.push({
+      taskId: record.task_id,
+      adapterName: record.adapter_name,
+      objective: record.objective || record.task_id,
+      status: 'failed',
+      startedAt: record.started_at,
+      elapsedSecs: 0,
+      summary: record.summary,
+      progress: null,
+      originThreadId: record.origin_thread_id ?? undefined,
+    })
   }
 
   /** 更新最近进度摘要（tool_call 序列化 JSON；找不到 taskId 静默忽略） */
@@ -245,6 +272,7 @@ export const useDelegationStore = defineStore('delegation', () => {
     transcriptOf,
     addDelegation,
     updateStatus,
+    ingestDispatchFailure,
     updateProgress,
     removeDelegation,
     clearFinished,

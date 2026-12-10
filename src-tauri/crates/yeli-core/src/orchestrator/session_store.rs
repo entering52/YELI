@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use yeli_protocol::{DelegationSessionRecord, NativeSessionRef};
+use yeli_protocol::{DelegationResult, DelegationSessionRecord, NativeSessionRef};
 
 use crate::events::TaskTranscriptEvent;
 
@@ -21,6 +21,44 @@ use crate::events::TaskTranscriptEvent;
 const TRANSCRIPT_CAP_BYTES: u64 = 4 * 1024 * 1024;
 /// 单条文本/输入/输出上限，避免一条巨型事件挤爆 IPC 与记录文件。
 pub const TRANSCRIPT_FIELD_CAP: usize = 4096;
+/// 档案里保留的错误条数上限（每条另按 TRANSCRIPT_FIELD_CAP 截断）。
+const RECORD_ERRORS_CAP: usize = 20;
+
+/// 委托终态：写入档案的状态、摘要与失败归因。
+pub struct RecordOutcome<'a> {
+    pub status: &'a str,
+    pub summary: Option<&'a str>,
+    pub errors: &'a [String],
+    pub diagnostic: Option<&'a str>,
+    /// dispatch | launch | runtime | timeout | cancelled；成功为 None
+    pub failure_stage: Option<&'a str>,
+}
+
+impl<'a> RecordOutcome<'a> {
+    /// 从委托结果构造：summary / errors / diagnostic 全部取自 result。
+    pub fn from_result(
+        status: &'a str,
+        result: &'a DelegationResult,
+        failure_stage: Option<&'a str>,
+    ) -> Self {
+        Self {
+            status,
+            summary: Some(&result.summary),
+            errors: &result.errors,
+            diagnostic: result.diagnostic.as_deref(),
+            failure_stage,
+        }
+    }
+}
+
+/// 档案里的 errors：条数与单条长度都有界，且先脱敏（launch 失败的 errors 是未经脱敏的原始报错）。
+pub fn capped_errors(errors: &[String]) -> Vec<String> {
+    errors
+        .iter()
+        .take(RECORD_ERRORS_CAP)
+        .map(|e| truncate_field(&crate::redact_log_message(e)))
+        .collect()
+}
 
 /// 把外部传入的 task_id 收敛成安全文件名片段（保留可读性，拒绝穿越）。
 pub fn sanitize_task_segment(task_id: &str) -> String {
@@ -229,17 +267,21 @@ impl SessionRecorder {
         self.persist();
     }
 
-    pub fn finish(&self, status: &str, summary: Option<String>, finished_at: u64) {
+    pub fn finish(&self, outcome: &RecordOutcome<'_>, finished_at: u64) {
         {
             let mut guard = match self.record.lock() {
                 Ok(g) => g,
                 Err(poison) => poison.into_inner(),
             };
-            guard.status = status.to_string();
+            guard.status = outcome.status.to_string();
             guard.finished_at = Some(finished_at);
-            if let Some(s) = summary {
-                guard.summary = Some(truncate_field(&s));
+            if let Some(s) = outcome.summary {
+                // 正常终态的 summary 已在 delegation_report 脱敏；launch 失败传的是原始报错，这里统一兜住
+                guard.summary = Some(truncate_field(&crate::redact_log_message(s)));
             }
+            guard.errors = capped_errors(outcome.errors);
+            guard.diagnostic = outcome.diagnostic.map(truncate_field);
+            guard.failure_stage = outcome.failure_stage.map(str::to_owned);
             if guard.transcript_path.is_none() {
                 guard.transcript_path = Some(self.transcript_path.to_string_lossy().into_owned());
             }
@@ -291,6 +333,9 @@ mod tests {
             native_log_path: None,
             summary: None,
             transcript_path: None,
+            errors: vec![],
+            diagnostic: None,
+            failure_stage: None,
         }
     }
 
@@ -329,10 +374,21 @@ mod tests {
             input: None,
             output: None,
         });
-        rec.finish("completed", Some("done".into()), 2);
+        rec.finish(
+            &RecordOutcome {
+                status: "completed",
+                summary: Some("done"),
+                errors: &[],
+                diagnostic: None,
+                failure_stage: None,
+            },
+            2,
+        );
 
         let loaded = store.get("T1").unwrap();
         assert_eq!(loaded.status, "completed");
+        assert!(loaded.errors.is_empty());
+        assert_eq!(loaded.failure_stage, None);
         assert_eq!(loaded.native_session_id.as_deref(), Some("ses_123"));
         assert_eq!(loaded.native_background_id.as_deref(), Some("bg_123"));
         assert_eq!(loaded.summary.as_deref(), Some("done"));
@@ -343,6 +399,60 @@ mod tests {
         let transcript = store.read_transcript("T1", 4096).unwrap();
         assert!(transcript.contains("hello"));
         assert_eq!(store.list(10).len(), 1);
+    }
+
+    #[test]
+    fn failed_finish_persists_errors_diagnostic_and_stage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(tmp.path().to_path_buf());
+        let rec = store.start(record("T3")).unwrap();
+        let mut result = DelegationResult::failure_with_diagnostic(
+            "Claude CLI 未返回 result 即退出（exit code: 1）",
+            (0..30).map(|i| format!("err-{i}")).collect(),
+            "stderr: not logged in",
+        );
+        result
+            .errors
+            .insert(0, "x".repeat(TRANSCRIPT_FIELD_CAP + 10));
+        result
+            .errors
+            .insert(1, "auth failed: token=not-a-real-value".into());
+        rec.finish(
+            &RecordOutcome::from_result("failed", &result, Some("runtime")),
+            9,
+        );
+
+        let loaded = store.get("T3").unwrap();
+        assert_eq!(loaded.status, "failed");
+        assert_eq!(loaded.finished_at, Some(9));
+        assert_eq!(loaded.failure_stage.as_deref(), Some("runtime"));
+        assert_eq!(loaded.diagnostic.as_deref(), Some("stderr: not logged in"));
+        assert_eq!(loaded.errors.len(), RECORD_ERRORS_CAP, "错误条数有界");
+        assert!(loaded.errors[0].ends_with("…[截断]"), "单条长度有界");
+        assert!(
+            !loaded.errors[1].contains("not-a-real-value"),
+            "errors 落盘前脱敏: {}",
+            loaded.errors[1]
+        );
+        assert_eq!(loaded.errors[2], "err-0");
+        assert!(loaded.summary.unwrap().contains("exit code: 1"));
+    }
+
+    #[test]
+    fn record_without_failure_fields_still_parses() {
+        // 字段全部 serde default：本版本之前落盘的 record.json 仍能列出。
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(tmp.path().to_path_buf());
+        std::fs::create_dir_all(store.task_dir("old")).unwrap();
+        std::fs::write(
+            store.task_dir("old").join("record.json"),
+            r#"{"task_id":"old","session_id":"s","adapter_name":"claude","objective":"o","workspace_root":"D:/w","status":"failed","started_at":1}"#,
+        )
+        .unwrap();
+        let loaded = store.get("old").unwrap();
+        assert!(loaded.errors.is_empty());
+        assert_eq!(loaded.diagnostic, None);
+        assert_eq!(loaded.failure_stage, None);
     }
 
     #[test]

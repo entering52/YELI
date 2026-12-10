@@ -129,7 +129,7 @@ export function drawNode(
 const EDGE_BUCKETS = 16
 const EDGE_ALPHA_MIN = 0.25
 const EDGE_ALPHA_RANGE = 0.75
-const EDGE_CULL_PAD = 40 // 屏幕坐标剔除余量（对齐 useStarMap CULL_MARGIN）
+const EDGE_CULL_PAD = 40 // 屏幕坐标剔除余量（对齐 core/starMapHitGrid.ts 的 CULL_MARGIN）
 
 interface PreparedEdges {
   /** 边下标按 strength 桶分组后的扁平顺序 */

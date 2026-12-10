@@ -73,6 +73,52 @@ describe('delegationStore', () => {
     expect(store.activeDelegations[0].status).toBe('running')
   })
 
+  it('本窗口未登记的任务失败：补卡用事件里的真实 adapter，拿不到就是 unknown（不再冒充 opencode）', () => {
+    const store = useDelegationStore()
+    store.updateStatus('t-claude', 'failed', 'Claude CLI 未登录', undefined, 'claude')
+    store.updateStatus('t-anon', 'failed', 'boom')
+
+    expect(store.activeDelegations.map(d => [d.taskId, d.adapterName, d.summary])).toEqual([
+      ['t-claude', 'claude', 'Claude CLI 未登录'],
+      ['t-anon', 'unknown', 'boom'],
+    ])
+    expect(store.activeDelegations.every(d => d.status === 'failed')).toBe(true)
+  })
+
+  it('ingestDispatchFailure 按档案登记派发前失败：真实 adapter/目标/原因；非 dispatch 或已登记的不重复', () => {
+    const store = useDelegationStore()
+    const record = {
+      task_id: 'd-1', session_id: 's', origin_thread_id: 'th-1', adapter_name: 'deepseek', objective: '整理依赖',
+      workspace_root: 'D:/nope', status: 'failed', started_at: 42, finished_at: 42, native_session_id: null,
+      native_background_id: null, native_log_path: null, summary: 'cwd 不存在: D:/nope', transcript_path: null,
+      errors: ['cwd 不存在: D:/nope'], failure_stage: 'dispatch',
+    }
+    store.ingestDispatchFailure(record)
+    store.ingestDispatchFailure(record)
+    store.ingestDispatchFailure({ ...record, task_id: 'r-1', failure_stage: 'runtime' })
+
+    expect(store.activeDelegations).toHaveLength(1)
+    expect(store.activeDelegations[0]).toMatchObject({
+      taskId: 'd-1', adapterName: 'deepseek', objective: '整理依赖', status: 'failed',
+      summary: 'cwd 不存在: D:/nope', startedAt: 42, originThreadId: 'th-1',
+    })
+  })
+
+  it('磁盘快照推进终态时带上 errors / diagnostic / failure_stage，且不用空值抹掉已有诊断', () => {
+    const store = useDelegationStore()
+    const base = {
+      task_id: 'm-1', session_id: 's', origin_thread_id: null, adapter_name: 'claude', objective: 'o',
+      workspace_root: 'D:/w', started_at: 1, native_session_id: null, native_background_id: null,
+      native_log_path: null, summary: null, transcript_path: null, errors: [] as string[],
+    }
+    store.upsertRecord({ ...base, status: 'running' })
+    store.setRecords([{ ...base, status: 'failed', finished_at: 5, summary: 'exit 1', errors: ['exit 1', 'stderr: x'], diagnostic: 'tail', failure_stage: 'launch' }])
+    expect(store.sessionRecords['m-1']).toMatchObject({ status: 'failed', errors: ['exit 1', 'stderr: x'], diagnostic: 'tail', failure_stage: 'launch' })
+
+    store.setRecords([{ ...base, status: 'failed', finished_at: 9, summary: 'exit 1' }])
+    expect(store.sessionRecords['m-1']).toMatchObject({ errors: ['exit 1', 'stderr: x'], diagnostic: 'tail', failure_stage: 'launch' })
+  })
+
   it('updateProgress 存在任务时写入 progress', () => {
     const store = useDelegationStore()
     store.addDelegation(makeDelegation())

@@ -79,6 +79,14 @@ RuntimeState（app_server.rs，Tauri managed 全局状态）
 
 ## session.rs — Session（submission_loop）
 
+文件布局（2026-12-09 大文件拆分 Step 1 起）：`session.rs` 保留 Session 结构与生命周期、submission_loop / Op 分发 / `start_or_steer` / 中断 / 回滚、心跳泵 `pump`、`start_turn`、`handle_turn_end`，以及子模块共用的 `enqueue_goal_report` / `emit_goal_state` / `save_goal_checkpoint` / `sync_goal_steps_to_todo` / `from_legacy_turn`。Goal 相关两块拆到 `session/` 下（均 `use super::*;`，函数 `pub(super)`，由 `session.rs` 按需 `use`，无转发壳）：
+
+| 子模块 | 内容 |
+|--------|------|
+| `session/goal_ops.rs` | Goal 用户控制面：`handle_goal_op`（Op::Goal 分发）、`handle_goal_confirm` / `handle_goal_confirm_steps` / `handle_goal_cancel` / `handle_goal_pause` / `handle_goal_resume` / `handle_goal_skip_step`、`preempt_goal_step_for_user`（用户消息抢占）；任务拆解：`spawn_decomposition`、`build_decomposition_request`、`parse_decomposition_steps`、`MAX_DECOMPOSITION_ATTEMPTS` |
+| `session/goal_runner.rs` | GoalStep 回合完成与推进：`goal_step_turn_limits`、`repair_turn_timed_out`、`handle_goal_step_completed`、`todo_signal_for_turn_kind`、`classify_step_outcome`、`current_step_todo_status`、`handle_step_result`；stationarity 输入（`hash_tool_sequence`、`non_readonly_tool_names`、`STATIONARITY_READONLY_TOOLS`）；心跳钩子 `maybe_continue_goal` / `maybe_resume_preempted_active` / `maybe_auto_resume_paused_goal` |
+| `session/cua_recovery.rs` / `session/listeners.rs` | CUA 目标恢复归属 / 会话监听生命周期（见下） |
+
 | 函数 | 作用 | 上游 | 下游 |
 |------|------|------|------|
 | `Session::spawn(app, store, params, initial_history)` | 构建线程运行时并 spawn submission_loop（建档责任在调用方） | `start_thread`/`spawn_subagent` | submission_loop 任务、`run_turn` |
@@ -93,12 +101,13 @@ RuntimeState（app_server.rs，Tauri managed 全局状态）
 | `release_claims_for_window(label)` | 窗口销毁释放该窗口全部认领 | RuntimeState | 认领表 |
 | `handle_turn_end(sess, app, running_turn, completion)` | 回合完成收尾（清 token 账、清活动回合槽、retrofill `full_text`、按 source 广播/不广播 `turn://completed`、GoalStep 交 `handle_goal_step_completed`）。**2026-09-19**：新增 `TurnOutcome.warnings` 的**唯一读点**——非空时逐条 `tracing::warn!`。⚠️ 用 `tracing`（落 `%TEMP%/yeli_logs`，**不广播**）而**不是** `emit_log`（后者 `app.emit` 全局广播进前端 Console，不是零行为；`MUTOBS` 已立同款先例）；且**只记录不做判定**（接进 GoalEngine 步骤判定 = 独立决策 D6，未拍板禁止） | submission_loop | `EventStream`、GoalEngine |
 
-| `classify_step_outcome(outcome, todo_signal)` | **GoalStep 回合结果 → `StepOutcome` 的分类表**（纯函数，2026-09-25 自 `handle_goal_step_completed` 逐字抽出）。优先级即语义：`turn_error`（有 error **或** 被取消；取消路径无 error 时给固定兜底文案）→ `todo_signal` 的 `failed` → `todo_signal` 的 `completed`（**排在 llm_reported 之前**：显式标记胜过总结措辞）→ `llm_reported`（「无法完成」前缀，error 截 500 **char**）→ Success。`todo_signal=None`（TodoStore 未注册 / 步骤不在快照）= 无信号，**不等于**失败 | `handle_goal_step_completed` | `GoalEngine::step_turn_done` |
+| `classify_step_outcome(outcome, todo_signal)`（`session/goal_runner.rs`） | **GoalStep 回合结果 → `StepOutcome` 的分类表**（纯函数，2026-09-25 自 `handle_goal_step_completed` 逐字抽出）。优先级即语义：`turn_error`（有 error **或** 被取消；取消路径无 error 时给固定兜底文案）→ `todo_signal` 的 `failed` → `todo_signal` 的 `completed`（**排在 llm_reported 之前**：显式标记胜过总结措辞）→ `llm_reported`（「无法完成」前缀，error 截 500 **char**）→ Success。`todo_signal=None`（TodoStore 未注册 / 步骤不在快照）= 无信号，**不等于**失败 | `handle_goal_step_completed` | `GoalEngine::step_turn_done` |
 
 ### 修改记录（session.rs）
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-09 | **大文件拆分 Step 1**：Goal 控制面与任务拆解迁至 `session/goal_ops.rs`（652 行），GoalStep 结果分类、stationarity 输入过滤与三个推进/恢复钩子迁至 `session/goal_runner.rs`（563 行）；`session.rs` 2583 → 1405（`file-size` 基线同步下调，两个新文件 <800 不入基线）。按行整块搬移、零行为改动；搬出的函数改 `pub(super)`，常量保持私有，Session 字段可见性不变（子模块本就可访问父模块私有项）；测试所需函数在 `session.rs` 以 `#[cfg(test)] use` 引入，`tests.rs` / `cua_recovery_tests.rs` 未改。`goal_engine.rs::llm_reported_failure` 注释的消费方指针同步改为 `runtime/session/goal_runner.rs`。 |
 | 2026-09-25 | **评审 R6 补测**：本文件此前 `#[test]` 计数为 **0**（同目录 `agent_loop.rs` 112 个），而它是「回合结果 → 目标状态机」的唯一接线层。做法是**先把纯判定抽成函数、再测它**——从 `handle_goal_step_completed` 里逐字搬出 `classify_step_outcome`（形参替 `todo_signal.as_deref()`，**零行为变化**），新增 20 个测试覆盖四块纯逻辑：① 上述分类表的优先级与文案（8 个）；② stationarity 的输入侧（`non_readonly_tool_names` 只读名单**按名字精确匹配**，`fs_read`/`Read` 一律算改动型；`hash_tool_sequence` 与顺序相关、与只读工具多少无关）；③ `parse_decomposition_steps`（```json 与裸 ``` 两种围栏都容错，**围栏前的散文不容错**——直接报「不是合法 JSON」；order/status/id 赋值规则；6 类畸形输出的错误文案必须含可回喂给拆解模型的关键词）；④ `InputQueue`（优先级 + 同优 FIFO、全 0 级时队满**拒绝**而非挤掉一条 goal 汇报（`PRIORITY_GOAL_REPORT == PRIORITY_USER` 的连带后果）、溢出逐出最老非用户项、`cancel_by_turn_id` 命中数与原序保持）。另 pin 住 `from_legacy_turn` 的 Instruction 分支映射。<br>**变异自证（两条都验证过会拦）**：把分类条件降成 `if outcome.cancelled` → `classify_turn_error_beats_every_other_signal` 红；把 `Some("completed")` 改成永不匹配 → `classify_todo_completed_beats_failure_wording` 红。第一轮变异**暴露出我自己的测试缺口**——原先唯一的 turn_error 用例同时置了 `cancelled=true`，于是「有 error 但未被取消」（生产上最常见的一支）从未被真正构造过，已补该形状并写进注释。失败链与 Paused 压栈不在这里重复（`goal_engine.rs` 已有 37 个）。<br>顺带更正一处失效指针：`goal_engine.rs` 的 `llm_reported_failure` 注释仍写「`session_loop/mod.rs` 判定共用」，该模块 2026-08-27 已迁到 `runtime/session.rs`。 |
 
 ### session/listeners.rs — 会话监听生命周期

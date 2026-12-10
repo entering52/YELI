@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 历史 Tab：项目 Git 任务树 / 委托会话记录 / 本窗口执行记录 / 自我进化（Harness²：harvest→INV/DOM 提案→计划探针→合成→反思→gate→stage→adopt，Rust 侧执行）。
-import { agentMeta, delegationStatusLabel } from '@/core/delegation/agentMeta'
+import { ref } from 'vue'
+import { agentMeta, canOpenNative, delegationStatusLabel } from '@/core/delegation/agentMeta'
 import { truncateText } from '@/core/text'
 import type { useEvolution } from '@/composables/useEvolution'
 import type { DelegationRecord, GitProjectTree, WindowHistoryItem } from './types'
@@ -17,7 +18,21 @@ defineProps<{
   evo: ReturnType<typeof useEvolution>
 }>()
 
-const emit = defineEmits<{ openNative: [taskId: string] }>()
+const emit = defineEmits<{
+  openNative: [taskId: string]
+  /** 切到实时页并选中该任务（失败诊断卡在那里） */
+  inspect: [taskId: string]
+}>()
+
+/** 失败/超时条目的原因可点击展开全文（key = 列表前缀 + taskId，两个列表互不影响） */
+const expanded = ref(new Set<string>())
+function toggleSummary(key: string) {
+  const next = new Set(expanded.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expanded.value = next
+}
+const isProblem = (status: string) => ['failed', 'timeout', '失败', '超时'].includes(status)
 </script>
 
 <template>
@@ -72,8 +87,17 @@ const emit = defineEmits<{ openNative: [taskId: string] }>()
         <span class="hist-status" :class="r.status === 'completed' ? 'ok' : r.status === 'failed' || r.status === 'timeout' ? 'bad' : 'dim'">{{ delegationStatusLabel(r.status) }}</span>
         <span class="hist-time">{{ formatTime(r.started_at) }}</span>
         <span class="record-acts">
-          <button class="dele-act" @click="emit('openNative', r.task_id)">原生界面</button>
+          <button class="dele-act" title="在实时页查看记录与失败原因" @click="emit('inspect', r.task_id)">详情</button>
+          <button v-if="canOpenNative(r)" class="dele-act" @click="emit('openNative', r.task_id)">原生界面</button>
         </span>
+        <button
+          v-if="isProblem(r.status) && r.summary"
+          type="button"
+          class="hist-summary"
+          :class="{ open: expanded.has('r:' + r.task_id) }"
+          :aria-expanded="expanded.has('r:' + r.task_id)"
+          @click="toggleSummary('r:' + r.task_id)"
+        >{{ r.summary }}</button>
       </div>
     </div>
 
@@ -91,6 +115,17 @@ const emit = defineEmits<{ openNative: [taskId: string] }>()
         <span class="hist-agent">{{ item.adapterName }}</span>
         <span class="hist-status" :class="item.status === '已完成' ? 'ok' : item.status === '失败' || item.status === '超时' ? 'bad' : 'dim'">{{ item.status }}</span>
         <span class="hist-time">{{ formatTime(item.finishedAt) }}</span>
+        <span class="record-acts">
+          <button class="dele-act" title="在实时页查看记录与失败原因" @click="emit('inspect', item.id)">详情</button>
+        </span>
+        <button
+          v-if="isProblem(item.status) && item.summary"
+          type="button"
+          class="hist-summary"
+          :class="{ open: expanded.has('w:' + item.id) }"
+          :aria-expanded="expanded.has('w:' + item.id)"
+          @click="toggleSummary('w:' + item.id)"
+        >{{ item.summary }}</button>
       </div>
     </div>
 
@@ -298,6 +333,21 @@ const emit = defineEmits<{ openNative: [taskId: string] }>()
 .hist-card .hist-status { grid-column: 3; grid-row: 2; }
 
 .hist-card .record-acts { grid-column: 2 / -1; grid-row: 3; justify-content: flex-end; }
+
+/* 失败原因：默认两行截断，点击展开全文（长路径自动换行、可选中复制） */
+.hist-summary {
+  grid-column: 1 / -1; grid-row: 4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  padding: 6px 8px; text-align: left;
+  font: inherit; font-size: 10.5px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  color: var(--clr-error);
+  background: color-mix(in srgb, var(--clr-error) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--clr-error) 18%, transparent);
+  border-radius: 6px; cursor: pointer;
+}
+
+.hist-summary.open { display: block; -webkit-line-clamp: unset; }
 
 .hist-obj {
   flex: 1; min-width: 0;

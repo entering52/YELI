@@ -146,6 +146,18 @@ pub struct DelegationSessionRecord {
     /// YELI 侧结构化实时记录（JSONL）绝对路径
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
+    /// 终态错误列表（`DelegationResult.errors`）；运行中/成功为空
+    #[serde(default)]
+    pub errors: Vec<String>,
+    /// 运行时失败归因（`DelegationResult.diagnostic`，已脱敏、≤4KB）；正常完成为 None
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnostic: Option<String>,
+    /// 终止阶段：dispatch（派发前校验失败，未拉起进程）| launch（进程/握手失败）|
+    /// runtime（执行中失败）| timeout | cancelled；运行中/成功为 None
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure_stage: Option<String>,
 }
 
 /// “打开原生界面”动作描述。kind:
@@ -588,6 +600,9 @@ mod tests {
             native_log_path: None,
             summary: None,
             transcript_path: None,
+            errors: vec![],
+            diagnostic: None,
+            failure_stage: None,
         };
         let json = serde_json::to_string(&record).unwrap();
         assert!(!json.contains("live_url"));

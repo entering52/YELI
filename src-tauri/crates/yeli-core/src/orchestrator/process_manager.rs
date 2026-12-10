@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -29,10 +29,9 @@ use super::agent_registry::{resolved_executable, validate_agent, AGENT_WHITELIST
 use super::briefing::build_delegation_prompt;
 #[cfg(test)]
 use super::briefing::{COMPLETION_GATE_PROMPT, READ_ONLY_COMPLETION_PROMPT};
-use super::commands::validate_cwd;
 use super::delegation_client::{DelegationClient, DelegationEvent};
 use super::delegation_report::{map_stop_reason, redact_diagnostic};
-use super::session_store::{SessionRecorder, SessionStore};
+use super::session_store::{RecordOutcome, SessionRecorder};
 use super::transcript::transcript_event;
 use super::worker::{
     DelegationResult, DelegationStatus, ExternalTaskHandle, TaskBriefing, TaskStatusEvent,
@@ -194,18 +193,20 @@ impl ProcessManager {
         let task_id = briefing.task_id.clone();
         let session_id = briefing.session_id.clone();
 
-        let entry = validate_agent(&adapter_name, briefing.adapter_cmd.as_deref())?;
-        let executable = tokio::task::spawn_blocking(move || resolved_executable(entry))
-            .await
-            .map_err(|e| format!("检测本机执行器失败: {e}"))??;
+        let (entry, executable) = match records::preflight(&adapter_name, &briefing).await {
+            Ok(ok) => ok,
+            Err(error) => {
+                records::record_dispatch_failure(
+                    &app,
+                    &briefing,
+                    &adapter_name,
+                    origin_thread_id,
+                    &error,
+                );
+                return Err(error);
+            }
+        };
         let base = entry.name.to_string();
-
-        // 1.1 工作区根校验（L4-3，R4.4.4）：workspace_root 可能来自 LLM 工具参数
-        // （task action=create）或前端 TaskBriefing（orchestrator_spawn），两个入口都未经校验。
-        // 与 run_project_command 同款 validate_cwd：必须是存在的绝对路径目录，
-        // 且不得指向系统关键目录（否则 AutoApprove 策略下 prompt 注入 C:\Windows 即获写权限）。
-        // spawn 内统一校验，一次覆盖两个调用入口。
-        validate_cwd(&briefing.workspace_root.to_string_lossy())?;
 
         // 2. 组装权限策略：AutoApprove + 工作区根 + 禁止路径
         // L4-6: forbidden_paths 统一绝对化 —— 调用方可传相对路径（前端 TaskBriefing /
@@ -267,28 +268,14 @@ impl ProcessManager {
 
         // 委托会话档案：受理即落 record.json（running），任务执行中持续追加 transcript。
         // app_data_dir 不可用只降级观测，不阻断委托。
-        let recorder = app
-            .path()
-            .app_data_dir()
-            .ok()
-            .map(|dir| SessionStore::new(dir.join("delegations")))
+        let recorder = records::delegation_store(&app)
             .and_then(|store| {
-                store.start(DelegationSessionRecord {
-                    task_id: task_id.clone(),
-                    session_id: session_id.clone(),
-                    origin_thread_id: origin_thread_id.clone(),
-                    adapter_name: base.clone(),
-                    objective: briefing.objective.trim().chars().take(200).collect(),
-                    workspace_root: briefing.workspace_root.to_string_lossy().into_owned(),
-                    status: "running".into(),
-                    started_at: now_ms,
-                    finished_at: None,
-                    native_session_id: None,
-                    native_background_id: None,
-                    native_log_path: None,
-                    summary: None,
-                    transcript_path: None,
-                })
+                store.start(records::accepted_record(
+                    &briefing,
+                    &base,
+                    origin_thread_id.clone(),
+                    now_ms,
+                ))
             })
             .map(Arc::new);
 
@@ -550,15 +537,19 @@ impl ProcessManager {
                 origin_thread_id: origin_thread_id.map(str::to_owned),
                 status: if cancelled { "cancelled" } else { "failed" }.to_string(),
                 summary: Some(result.summary.clone()),
-                result: Some(result),
+                result: Some(result.clone()),
                 cancel_source: cancelled.then(|| "user".to_string()),
             },
         )
         .await;
         if let Some(recorder) = recorder {
+            let (status, stage) = if cancelled {
+                ("cancelled", "cancelled")
+            } else {
+                ("failed", "launch")
+            };
             recorder.finish(
-                if cancelled { "cancelled" } else { "failed" },
-                Some(msg.to_string()),
+                &RecordOutcome::from_result(status, &result, Some(stage)),
                 now_millis(),
             );
             let _ = app.emit(EVENT_TASK_SESSION, recorder.snapshot());
@@ -858,7 +849,6 @@ impl ProcessManager {
         }
 
         let result = Self::commit_terminal(&result_store, &status_store, result).await;
-        let record_summary = result.summary.clone();
         if result.status == DelegationStatus::Cancelled {
             notify.notify_waiters();
             notify.notify_one();
@@ -884,13 +874,16 @@ impl ProcessManager {
                     origin_thread_id,
                     status: "cancelled".to_string(),
                     summary: Some(result.summary.clone()),
-                    result: Some(result),
+                    result: Some(result.clone()),
                     cancel_source,
                 },
             )
             .await;
             if let Some(recorder) = &recorder {
-                recorder.finish("cancelled", Some(record_summary), now_millis());
+                recorder.finish(
+                    &RecordOutcome::from_result("cancelled", &result, Some("cancelled")),
+                    now_millis(),
+                );
                 let _ = app.emit(EVENT_TASK_SESSION, recorder.snapshot());
             }
             return MonitorOutcome::Done;
@@ -923,7 +916,11 @@ impl ProcessManager {
         )
         .await;
         if let Some(recorder) = &recorder {
-            recorder.finish(status_str, Some(result.summary.clone()), now_millis());
+            let stage = records::failure_stage(&result.status);
+            recorder.finish(
+                &RecordOutcome::from_result(status_str, &result, stage),
+                now_millis(),
+            );
             let _ = app.emit(EVENT_TASK_SESSION, recorder.snapshot());
         }
         // P1 监控（2026-08-22）：终态事件落盘（µs 级 JSON 日志），供通知延迟事后归因
@@ -1303,3 +1300,4 @@ mod tests;
 
 mod facts;
 pub(crate) use facts::{TaskFactState, ThreadTaskFact};
+mod records;

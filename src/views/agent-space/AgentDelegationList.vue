@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // 委托执行（ProcessManager 子代理；绑定 todo 的行直接显示 todo 标题，running 优先）。
-import { computed } from 'vue'
-import { agentMeta, delegationStatusLabel } from '@/core/delegation/agentMeta'
+import { computed, ref } from 'vue'
+import { agentMeta, canOpenNative, delegationStatusLabel } from '@/core/delegation/agentMeta'
 import { truncateText } from '@/core/text'
-import type { DelegationItem, TodoState } from './types'
+import type { DelegationItem, DelegationRecord, TodoState } from './types'
 import { UI_SPARKLES, UI_BOT, UI_TERMINAL } from './icons'
 import { fmtClock, deleStatusClass, progressSummary } from './format'
 
@@ -11,15 +11,33 @@ const props = defineProps<{
   delegations: DelegationItem[]
   /** 用来给绑定了 todo 的委托显示 todo 标题（todo.exec_task_id === taskId，打通 todo ↔ 委托栏） */
   todoState: TodoState | null
+  /** 落盘档案：决定「原生界面」是否可用（按 Agent 能力 + 原生会话指针） */
+  records: DelegationRecord[]
 }>()
 
 const emit = defineEmits<{
   openNative: [taskId: string]
+  /** 切到实时页并选中该任务（失败原因、errors、诊断在那里完整展示） */
+  inspect: [taskId: string]
   /** 外壳负责二次确认 + 真正停止（实时 Tab 也共用那一条） */
   stop: [taskId: string]
 }>()
 
 const activeCount = computed(() => props.delegations.filter(d => d.status === 'running').length)
+
+function nativeAvailable(taskId: string): boolean {
+  return canOpenNative(props.records.find(r => r.task_id === taskId))
+}
+
+/** 失败/超时卡的结果摘要可点击展开全文（按 taskId 独立记录） */
+const expanded = ref(new Set<string>())
+function toggleSummary(taskId: string) {
+  const next = new Set(expanded.value)
+  if (next.has(taskId)) next.delete(taskId)
+  else next.add(taskId)
+  expanded.value = next
+}
+const isProblem = (status: string) => status === 'failed' || status === 'timeout'
 
 /** 委托排序：running 优先，其余按开始时间降序（最新的在上面） */
 const sortedDelegations = computed(() => {
@@ -73,11 +91,21 @@ function boundTodoTitle(taskId: string): string | null {
         </template>
         <template v-else>
           <span class="prompt dim">·</span>
-          <span class="act-text">来自线程：{{ d.originThreadId || '未绑定' }} · {{ d.summary ? truncateText(d.summary, 44) : '已结束 · 输出已保留' }}</span>
+          <span class="act-text">来自线程：{{ d.originThreadId || '未绑定' }} · {{ isProblem(d.status) && d.summary ? '原因见下方' : d.summary ? truncateText(d.summary, 44) : '已结束 · 输出已保留' }}</span>
         </template>
       </div>
+      <button
+        v-if="isProblem(d.status) && d.summary"
+        type="button"
+        class="dele-summary"
+        :class="{ open: expanded.has(d.taskId) }"
+        :aria-expanded="expanded.has(d.taskId)"
+        :title="expanded.has(d.taskId) ? '收起' : '展开完整原因'"
+        @click="toggleSummary(d.taskId)"
+      >{{ d.summary }}</button>
       <div class="dele-actions">
-        <button class="dele-act" title="打开该 Agent 的原生工作界面" @click="emit('openNative', d.taskId)">原生界面</button>
+        <button class="dele-act" title="在实时页查看该任务的记录与失败原因" @click="emit('inspect', d.taskId)">详情</button>
+        <button v-if="nativeAvailable(d.taskId)" class="dele-act" title="打开该 Agent 的原生工作界面" @click="emit('openNative', d.taskId)">原生界面</button>
         <button v-if="d.status === 'running'" class="dele-stop" title="停止此委托" @click="emit('stop', d.taskId)">停止</button>
       </div>
     </div>
@@ -204,6 +232,31 @@ function boundTodoTitle(taskId: string): string | null {
 .dele-activity .act-text { overflow: hidden; text-overflow: ellipsis; }
 
 .dele-card.stopped .dele-activity { color: var(--text-tertiary); }
+
+/* 失败原因：默认两行截断，点击展开全文（长路径自动换行、可选中复制） */
+.dele-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  text-align: left;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  color: var(--clr-error);
+  background: color-mix(in srgb, var(--clr-error) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--clr-error) 18%, transparent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.dele-summary.open { display: block; -webkit-line-clamp: unset; }
 
 .dele-stop {
   position: absolute;

@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => {
     ptyList: vi.fn(() => Promise.resolve([])),
     openUrl: vi.fn(() => Promise.resolve()),
     notify: vi.fn(() => Promise.resolve()),
+    getPendingTaskView: vi.fn(() => Promise.resolve(null as null | { request_id: string; task_id: string; view: 'live' | 'native' })),
   }
 })
 
@@ -51,6 +52,7 @@ vi.mock('@/core/task/tree', () => ({ listTasks: mocks.listTasks }))
 vi.mock('@/composables/useRustConfig', () => ({ useRustConfig: vi.fn(() => ({ get: mocks.rcGet })) }))
 vi.mock('@/core/delegation/agentMeta', () => ({ loadAvailableAgents: mocks.loadAgents }))
 vi.mock('@/api/tools', () => ({ getTodoState: mocks.getTodoState, todoEdit: mocks.todoEdit }))
+vi.mock('@/api/orchestrator', () => ({ getPendingTaskView: mocks.getPendingTaskView }))
 vi.mock('@/api/goal', () => ({
   goalConfirmSteps: vi.fn(),
   goalPause: vi.fn(),
@@ -128,6 +130,7 @@ describe('useAgentSpace 记录合并与原生入口', () => {
     mocks.ptyList.mockReset().mockResolvedValue([])
     mocks.openUrl.mockReset().mockResolvedValue(undefined)
     mocks.notify.mockReset().mockResolvedValue(undefined)
+    mocks.getPendingTaskView.mockReset().mockResolvedValue(null)
   })
 
   afterEach(() => {
@@ -339,6 +342,35 @@ describe('useAgentSpace 记录合并与原生入口', () => {
     expect(mockEmit).toHaveBeenCalledWith('orchestrator://task-view-result', expect.objectContaining({
       request_id: 'r4', opened: false, note: expect.stringContaining('实时记录加载失败'),
     }))
+  })
+
+  it('task_view 冷启动握手：订阅 task-view 之后才拉 Rust 暂存，拉到就跳过去并回执', async () => {
+    let listenedBeforePull: boolean | null = null
+    mocks.getPendingTaskView.mockImplementation(() => {
+      listenedBeforePull = mockListen.mock.calls.some(c => c[0] === 'orchestrator://task-view')
+      return Promise.resolve({ request_id: 'cold-1', task_id: 't-cold', view: 'live' })
+    })
+    const api = mountHost()
+    await flushPromises()
+
+    expect(listenedBeforePull, '必须先订阅再拉取：反过来会把挂载过程中到达的事件漏掉').toBe(true)
+    expect(mocks.getPendingTaskView).toHaveBeenCalledTimes(1)
+    expect(api.activeTab.value).toBe('live')
+    expect(api.liveTaskId.value).toBe('t-cold')
+    expect(mockEmit).toHaveBeenCalledWith('orchestrator://task-view-result', expect.objectContaining({ request_id: 'cold-1', opened: true }))
+  })
+
+  it('task_view 同一 request_id 经暂存与事件各到一次：只处理、只回执一次', async () => {
+    mocks.getPendingTaskView.mockResolvedValue({ request_id: 'dup-1', task_id: 't1', view: 'live' })
+    mountHost()
+    await flushPromises()
+    const { handler } = taskViewChannel()
+
+    handler({ payload: { request_id: 'dup-1', task_id: 't1', view: 'live' } })
+    await flushPromises()
+
+    const receipts = mockEmit.mock.calls.filter(c => c[0] === 'orchestrator://task-view-result')
+    expect(receipts).toHaveLength(1)
   })
 
   it('task_view 订阅随窗口卸载', async () => {

@@ -1,5 +1,6 @@
 import { invokeRpc } from '@/api/rpc'
 import type { ChatMessage } from '@/types/chat'
+import type { TaskViewRequest } from '@/types/events'
 
 export interface CheckpointRequest {
   sessionId: string
@@ -41,6 +42,16 @@ export function orchestratorReadTranscript(taskId: string, maxBytes?: number): P
 
 export function orchestratorOpenNative(taskId: string): Promise<unknown> {
   return invokeRpc<unknown>({ type: 'orchestratorOpenNative', taskId })
+}
+
+/** 主窗口：拉起并聚焦 Agent 空间，定位到该任务（等窗口回执，返回说明文案） */
+export function openTaskView(taskId: string, view: 'live' | 'native' = 'live'): Promise<string> {
+  return invokeRpc<string>({ type: 'openTaskView', taskId, view })
+}
+
+/** Agent 空间挂载握手：取走冷启动期间暂存的查看请求（必须在已订阅 task-view 之后调用） */
+export function getPendingTaskView(): Promise<TaskViewRequest | null> {
+  return invokeRpc<TaskViewRequest | null>({ type: 'getPendingTaskView' })
 }
 
 export function tryAcquireWriter(sessionId: string): Promise<string> {

@@ -90,6 +90,11 @@ async fn test_dispatch_bash_allowlist_miss_prompts_with_canonical_command() {
         Some("yeli-gate-probe --x"),
         "payload 应带规范化命令行供弹窗展示: {payload}"
     );
+    assert_eq!(
+        parsed["timeoutSecs"],
+        crate::ai_chat::tools::approval::CONFIRM_TIMEOUT_SECS,
+        "二值确认门下发真实等待上限: {payload}"
+    );
     let tool_call_id = parsed["toolCallId"]
         .as_str()
         .expect("含 toolCallId")
@@ -556,6 +561,11 @@ async fn test_dispatch_ask_form_answers_formatted() {
         .expect("应收到 ToolConfirmRequired 事件")
         .expect("channel closed");
     let parsed: Value = serde_json::from_str(&payload).expect("payload 应为 JSON");
+    assert_eq!(
+        parsed["timeoutSecs"],
+        crate::ai_chat::tools::ask_tools::ASK_FORM_TIMEOUT_SECS,
+        "表单态下发放宽后的等待上限: {payload}"
+    );
     // 表单随 payload 下发且已归一化（header 缺省截问题首段）
     let form = &parsed["askForm"];
     assert_eq!(

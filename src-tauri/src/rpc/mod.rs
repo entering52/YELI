@@ -221,6 +221,13 @@ pub enum FrontendCmd {
     OrchestratorOpenNative {
         task_id: String,
     },
+    /// 主窗口委托面板点击：拉起 Agent 空间并定位到任务（view 缺省 live）
+    OpenTaskView {
+        task_id: String,
+        view: Option<String>,
+    },
+    /// Agent 空间挂载握手：取走冷启动期间暂存的查看请求
+    GetPendingTaskView,
     TryAcquireWriter {
         session_id: String,
     },
@@ -627,6 +634,8 @@ async fn rpc_handler_impl<R: tauri::Runtime>(
         | FrontendCmd::OrchestratorListRecords { .. }
         | FrontendCmd::OrchestratorReadTranscript { .. }
         | FrontendCmd::OrchestratorOpenNative { .. }
+        | FrontendCmd::OpenTaskView { .. }
+        | FrontendCmd::GetPendingTaskView
         | FrontendCmd::TryAcquireWriter { .. }
         | FrontendCmd::SetPending { .. }
         | FrontendCmd::ReleaseWriter { .. }

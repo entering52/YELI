@@ -3,7 +3,7 @@
 // 且 tab 变 ☑；多选 toggle；未答完 Submit 禁用；Submit 整卷答案经
 // submitToolConfirmation(id, true, false, answers) 回传；备注随 answers.notes；
 // 取消发 approved=false；resolved 事件按 toolCallId 清空。
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { mockListen } from '../../mocks/tauri-event'
@@ -48,6 +48,7 @@ const formRequest = {
   args: '{}',
   riskTier: 'confirm',
   sessionGrantable: false,
+  timeoutSecs: 600,
   askForm: {
     questions: [
       {
@@ -76,6 +77,7 @@ const confirmRequest = {
   args: '{"path":"a.txt"}',
   riskTier: 'confirm',
   sessionGrantable: true,
+  timeoutSecs: 30,
 }
 
 async function emitForm(): Promise<{ wrapper: VueWrapper; emitEvent: (e: string, p: unknown) => Promise<void> }> {
@@ -219,6 +221,47 @@ describe('AskQuestionPopup', () => {
     expect(wrapper.find('.ask-card').exists()).toBe(false)
   })
 
+  // ── 并发排队（2026-12-10，P0-B）──
+
+  const secondForm = {
+    ...formRequest,
+    toolCallId: 'ask-2',
+    askForm: { questions: [{ question: '部署到哪里？', header: '部署', multiSelect: false, options: [{ label: '本机' }, { label: '服务器' }] }] },
+  }
+
+  it('第二份表单排队不覆盖：正在填的答案保留；提交后切到第二份且作答状态重置', async () => {
+    const { wrapper, emitEvent } = await emitForm()
+    await wrapper.findAll('.ask-option')[0].trigger('click') // Q1 答完，跳到 Q2
+    await flushPromises()
+
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, secondForm)
+    expect(wrapper.text()).toContain('Q2 · 主题要素选哪些？')
+    expect(wrapper.findAll('.ask-tab')[0].text(), '后到的表单不得清掉正在填的作答').toContain('☑')
+    expect(wrapper.get('.ask-queue').text()).toBe('还有 1 个待确认')
+
+    await wrapper.findAll('.ask-option')[0].trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text().includes('Submit'))!.trigger('click')
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledWith('ask-1', true, false, expect.anything())
+
+    expect(wrapper.text()).toContain('Q1 · 部署到哪里？')
+    expect(wrapper.findAll('.ask-tab')[0].text()).toContain('□')
+    expect(wrapper.find('.ask-queue').exists()).toBe(false)
+  })
+
+  it('resolved 移除队中表单不影响当前表单；队头被移除则切到下一份', async () => {
+    const { wrapper, emitEvent } = await emitForm()
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, secondForm)
+    await emitEvent(EVENT.TOOL_CONFIRM_RESOLVED, { toolCallId: 'ask-2', approved: false, reason: 'timeout' })
+    expect(wrapper.text()).toContain('Q1 · 界面布局选哪种？')
+    expect(wrapper.find('.ask-queue').exists()).toBe(false)
+
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, secondForm)
+    await emitEvent(EVENT.TOOL_CONFIRM_RESOLVED, { toolCallId: 'ask-1', approved: true, reason: 'answered' })
+    expect(wrapper.text()).toContain('Q1 · 部署到哪里？')
+  })
+
   // ── 监听器生命周期（2026-09-16，X-1 竞态修复；R47 卸载必须 unlisten）──
 
   it('正常路径：卸载时释放所有已注册监听器', async () => {
@@ -251,5 +294,31 @@ describe('AskQuestionPopup', () => {
 
     expect(unlistens[0]).toHaveBeenCalledTimes(1)
     expect(unlistens[1]).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AskQuestionPopup · 倒计时（2026-12-10，P0-B）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.submitToolConfirmation.mockImplementation(() => Promise.resolve())
+    // 只假装计时器与时钟：flushPromises 依赖的 setImmediate 保持真实
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.setSystemTime(new Date('2026-12-10T10:00:00Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('表单态按 Rust 下发的 600s 倒计时，分钟格式展示并随时间流逝', async () => {
+    const { wrapper } = await emitForm()
+    const cd = () => wrapper.get('.confirm-countdown')
+    expect(cd().text()).toBe('剩余 10m 0s')
+    vi.advanceTimersByTime(65_000)
+    await flushPromises()
+    expect(cd().text()).toBe('剩余 8m 55s')
+    expect(cd().classes()).toContain('tone-normal')
+    vi.advanceTimersByTime(527_000)
+    await flushPromises()
+    expect(cd().text()).toBe('剩余 8s')
+    expect(cd().classes()).toContain('tone-warning')
+    wrapper.unmount()
   })
 })

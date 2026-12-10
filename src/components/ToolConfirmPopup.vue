@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // L6 表现层 — 工具确认弹窗（tool://confirm-required 的唯一前端消费者）
-// 职责：Rust dispatch_tool 对 Confirm 级工具 emit tool://confirm-required（30s 等待，
-//       超时 fail-closed 拒绝）后，本组件自管理 listen 生命周期，呈现四选回应
+// 职责：Rust dispatch_tool 对 Confirm 级工具 emit tool://confirm-required（等待上限随 payload.timeoutSecs
+//       下发，超时 fail-closed 拒绝）后，本组件自管理 listen 生命周期，呈现四选回应
 //       （拒绝 / 允许一次 / 会话始终允许 / 始终允许此命令），后两个按 Rust 下发的
 //       payload 字段决定是否渲染。
 // 数据流：payload ToolConfirmRequiredPayload { toolCallId, name, args, riskTier,
-//       sessionGrantable, canonicalCommand? }（camelCase）→ 回应路径唯一
+//       sessionGrantable, canonicalCommand?, timeoutSecs }（camelCase）→ 回应路径唯一
 //       submitToolConfirmation { type, toolCallId, approved, rememberCommand }（rpc_handler）
 // 按钮可用性策略**全部由 Rust 决定，前端不复刻**：
 //       sessionGrantable=false → 不渲染「会话始终允许」（ask/im_send/bash）；
@@ -15,15 +15,20 @@
 // resolve 时迟到监听器立即释放，不再泄漏（R47）。
 // 掩码纪律：args 仅展示摘要（截断带 … 标记），**永不回写**——回写只有 approved/remember 布尔量；
 //       canonicalCommand 同样只读展示（Rust 是规范形唯一来源，前端不传也不复刻）。
-import { ref, computed, watch, nextTick } from 'vue'
+// 排队（2026-12-10）：并发请求按 toolCallId FIFO 排队（useConfirmQueue），不再新到覆盖旧到；
+//       倒计时按 payload.timeoutSecs（Rust 真实等待上限）从收到时刻起算，排队期间同样流逝。
+import { computed, watch, nextTick, ref } from 'vue'
 import { listen } from '@tauri-apps/api/event'
 import { EVENT, type ToolConfirmRequiredPayload, type ToolConfirmResolvedPayload } from '@/types/events'
 import { grantToolApproval, submitToolConfirmation } from '@/api/tools'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { useTauriEvents } from '@/composables/useTauriEvents'
+import { useConfirmQueue } from '@/composables/useConfirmQueue'
+import ConfirmCountdown from '@/components/ConfirmCountdown.vue'
 
-// 单槽：新到覆盖旧的；被覆盖的旧请求由 Rust 侧 30s 超时 fail-closed 拒绝（安全兜底）
-const pending = ref<ToolConfirmRequiredPayload | null>(null)
+const { current, waitingCount, remaining, totalMs, enqueue, remove } = useConfirmQueue()
+/** 当前展示的请求（队头）；其余在队列里等，但 Rust 侧已经在计时 */
+const pending = computed<ToolConfirmRequiredPayload | null>(() => current.value?.payload ?? null)
 const deciding = ref(false)
 
 // ── 参数摘要（掩码纪律：只展示不回写）──
@@ -59,13 +64,13 @@ const canRememberCommand = computed(() => !!pending.value?.canonicalCommand)
 // ── 键盘可达性 ──
 // 本弹窗是**工具执行确认门**（决定外部/内置工具能否写文件、跑命令）。此前只有
 // role=dialog + aria-modal，却既无聚焦也无按键处理 ⇒ 只用键盘或读屏的用户
-// 完全无法回应，只能等 Rust 侧 30s 超时。同目录 AppConfirmDialog /
+// 完全无法回应，只能等 Rust 侧超时。同目录 AppConfirmDialog /
 // AskQuestionPopup 早已实现该模式，此处对齐而非自造。
 const cardRef = ref<HTMLElement | null>(null)
 
-// 弹窗出现即把焦点移进卡片：焦点环可见，且方向键/回车后续都在弹窗内发生
-watch(pending, async (req) => {
-  if (!req) return
+// 弹窗出现 / 队头切到下一条，都把焦点移进卡片：焦点环可见，且方向键/回车后续都在弹窗内发生
+watch(() => pending.value?.toolCallId, async (id) => {
+  if (!id) return
   await nextTick()
   cardRef.value?.focus()
 })
@@ -89,15 +94,14 @@ useTauriEvents(() => [
     // ask 表单态（2026-09-13）：payload 带 askForm 的结构化提问由 AskQuestionPopup
     // 渲染，本组件忽略——两弹窗只按 payload 字段分流，不按工具名硬编码
     if (e.payload.askForm?.questions?.length) return
-    pending.value = e.payload
+    // 入队不覆盖：正在处理的请求保持在队头，同 id 重复广播不重复入队
+    enqueue(e.payload)
   }),
   // 跨窗口收尾：confirm-required 广播到所有窗口（hub/chat-room 弹窗同时出现），
-  // 任一窗口应答或 30s 超时后 Rust 回播 resolved——本窗口按 toolCallId 匹配清空
-  // pending，否则弹窗永远挂着（2026-08-15 实测：聊天室同意后主界面仍显示）
+  // 任一窗口应答或 Rust 超时后回播 resolved——本窗口按 toolCallId 从队列里精确移除
+  //（队头被移除就自动展示下一条；队中项被移除不影响当前弹窗）
   listen<ToolConfirmResolvedPayload>(EVENT.TOOL_CONFIRM_RESOLVED, (e) => {
-    if (pending.value && pending.value.toolCallId === e.payload.toolCallId) {
-      pending.value = null
-    }
+    remove(e.payload.toolCallId)
   }),
 ])
 
@@ -110,7 +114,7 @@ async function respond(approved: boolean): Promise<void> {
     await submitToolConfirmation(req.toolCallId, approved)
   } finally {
     deciding.value = false
-    pending.value = null
+    remove(req.toolCallId)
   }
 }
 
@@ -135,7 +139,7 @@ async function respondAlwaysAllow(): Promise<void> {
     await submitToolConfirmation(req.toolCallId, true)
   } finally {
     deciding.value = false
-    pending.value = null
+    remove(req.toolCallId)
   }
 }
 
@@ -153,7 +157,7 @@ async function respondRememberCommand(): Promise<void> {
     await submitToolConfirmation(req.toolCallId, true, true)
   } finally {
     deciding.value = false
-    pending.value = null
+    remove(req.toolCallId)
   }
 }
 </script>
@@ -165,8 +169,13 @@ async function respondRememberCommand(): Promise<void> {
         <div ref="cardRef" class="confirm-card" tabindex="-1" @keydown="onKeydown">
           <header class="confirm-header">
             <span class="confirm-title">工具确认</span>
-            <span class="risk-badge">{{ pending?.riskTier || 'confirm' }}</span>
+            <span class="header-badges">
+              <span v-if="waitingCount > 0" class="queue-badge" role="status">还有 {{ waitingCount }} 个待确认</span>
+              <span class="risk-badge">{{ pending?.riskTier || 'confirm' }}</span>
+            </span>
           </header>
+
+          <ConfirmCountdown :remaining-ms="remaining" :total-ms="totalMs" />
 
           <p class="confirm-tool">
             <span class="tool-name">{{ pending?.name }}</span>
@@ -260,6 +269,21 @@ async function respondRememberCommand(): Promise<void> {
   background: color-mix(in srgb, var(--status-warning) 12%, transparent);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.header-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.queue-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  color: var(--status-info);
+  background: color-mix(in srgb, var(--status-info) 14%, transparent);
+  white-space: nowrap;
 }
 
 .confirm-tool {

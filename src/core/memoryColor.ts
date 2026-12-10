@@ -77,5 +77,5 @@ export function memoryOrbBorder(color: MemoryOrbColor): string {
   return `4px solid hsl(${color.hue}, ${color.sat}%, ${color.light}%)`
 }
 
-/// 供渲染/命中/涟漪共用的色相锚点（`useStarMap` 涟漪描边按 valence 极性取色，不逐节点算）
+/// 供渲染/命中/涟漪共用的色相锚点（`core/starMapCanvas.ts` 涟漪描边按 valence 极性取色，不逐节点算）
 export { CB_POS_HUE, CB_NEG_HUE, HUE_POS_BASE, HUE_NEG_BASE, SAT_BASE, SAT_RANGE, ALPHA_MIN, ALPHA_RANGE, LIGHT_BASE }
