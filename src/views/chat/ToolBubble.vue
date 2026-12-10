@@ -3,7 +3,7 @@
   位置：用户气泡之后、AI 文本气泡之前；连续工具调用由 MessageList 归并为一组传入。
   头部单行摘要（状态图标 + 标签 + 结果首行 + 步数）；running 期间实时展开时间线，
   用户能看到每步 spinner→✓ 的推进；结束后自动收起（大段工具输出不直接铺开），
-  点击头部可再展开完整时间线 / 错误详情。
+  点击头部可再展开完整时间线；每步的完整输出（成功）/ 错误详情（失败）按需再展开。
 -->
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
@@ -33,12 +33,29 @@ const headSummary = computed(() => {
 })
 
 /** 每工具行摘要：结果首行（≤60 字符省略） */
+const SUMMARY_MAX = 60
 const lineSummary = (t: ToolEntry): string => {
   if (t.status === 'running') return ''
   const d = t.detail.trim()
   if (!d) return t.status === 'failed' ? '失败' : '完成'
   const line = d.split('\n')[0].trim()
-  return line.length > 60 ? `${line.slice(0, 60)}…` : line
+  return line.length > SUMMARY_MAX ? `${line.slice(0, SUMMARY_MAX)}…` : line
+}
+
+/** 结果是否有「摘要行装不下」的部分：多行，或首行超长。成功 / 失败一视同仁——
+ *  成功工具的大段输出同样要能展开看，而不是只留一行 */
+const hasMoreDetail = (t: ToolEntry): boolean => {
+  if (t.status === 'running') return false
+  const d = t.detail.trim()
+  if (!d) return false
+  // 失败详情哪怕只有一行也保留入口（此前行为）；成功输出只在摘要装不下时给入口
+  if (t.status === 'failed') return true
+  return d.includes('\n') || d.length > SUMMARY_MAX
+}
+const detailToggleText = (t: ToolEntry): string => {
+  const open = detailShown.value.has(t.id)
+  if (t.status === 'failed') return open ? '收起错误详情' : '查看错误详情'
+  return open ? '收起输出' : '查看输出'
 }
 
 // ── 展开/收起 ──
@@ -54,13 +71,13 @@ const toggle = () => {
   if (!anyRunning.value) expanded.value = !expanded.value
 }
 
-/** 错误详情展开状态（按工具 id 独立记录） */
-const errorShown = ref<Set<string>>(new Set())
-const toggleError = (id: string) => {
-  const next = new Set(errorShown.value)
+/** 详情（成功输出 / 错误详情）展开状态（按工具 id 独立记录） */
+const detailShown = ref<Set<string>>(new Set())
+const toggleDetail = (id: string) => {
+  const next = new Set(detailShown.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
-  errorShown.value = next
+  detailShown.value = next
 }
 
 // ── 图标（lucide 风格内联 SVG）──
@@ -107,11 +124,11 @@ const UI_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
             <div v-if="lineSummary(t)" class="tl-summary" :class="{ 'is-error': t.status === 'failed' }">
               {{ lineSummary(t) }}
             </div>
-            <div v-if="t.status === 'failed' && t.detail.trim()" class="tl-error">
-              <button class="tl-error-toggle" @click="toggleError(t.id)">
-                {{ errorShown.has(t.id) ? '收起错误详情' : '查看错误详情' }}
+            <div v-if="hasMoreDetail(t)" class="tl-detail" :class="t.status === 'failed' ? 'is-error' : 'is-ok'">
+              <button class="tl-detail-toggle" :aria-expanded="detailShown.has(t.id)" @click="toggleDetail(t.id)">
+                {{ detailToggleText(t) }}
               </button>
-              <CollapseReveal :open="errorShown.has(t.id)">
+              <CollapseReveal :open="detailShown.has(t.id)">
                 <pre class="code-block">{{ t.detail }}</pre>
               </CollapseReveal>
             </div>
@@ -227,22 +244,27 @@ const UI_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
   font-size: 11px; color: var(--text-tertiary);
 }
 
-/* ── 错误详情（失败工具独有：toggle + code-block）── */
-.tl-error-toggle {
+/* ── 详情（成功输出 / 失败错误：toggle + code-block；仅失败态用错误色）── */
+.tl-detail-toggle {
   margin-top: 4px; padding: 0;
   background: none; border: none;
   font-size: 10.5px; color: var(--text-tertiary);
   cursor: pointer; text-underline-offset: 2px;
 }
-.tl-error-toggle:hover { color: var(--clr-error); text-decoration: underline; }
+.tl-detail-toggle:hover { text-decoration: underline; color: var(--text-secondary); }
+.tl-detail.is-error .tl-detail-toggle:hover { color: var(--clr-error); }
 .code-block {
   margin: 4px 0 0; padding: 10px 12px;
   background: var(--surface-1);
   border: 0.5px solid var(--border-subtle);
   border-radius: 10px;
   font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6;
-  color: var(--clr-error);
+  color: var(--text-primary);
   white-space: pre; overflow-x: auto;
   max-height: 240px; overflow-y: auto;
+}
+.tl-detail.is-error .code-block { color: var(--clr-error); }
+@media (prefers-reduced-motion: reduce) {
+  .tg-chevron { transition: none; }
 }
 </style>

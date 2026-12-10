@@ -152,3 +152,25 @@ pub(crate) async fn try_goal_control<R: tauri::Runtime>(
     }
     state.try_goal_control(app, req).await
 }
+
+/// 只读：全线程中正在执行的目标数（`active` 槽且状态为 Active / Running）。
+/// 暂停栈里的目标不计——它们没有正在跑的回合。退出前二次确认用：不创建线程、不改任何状态。
+pub async fn active_goal_count(state: &RuntimeState) -> usize {
+    use crate::session_loop::goal_engine::GoalStatus;
+    let manager = state.manager();
+    let mut count = 0;
+    for thread_id in manager.list_thread_ids().await {
+        let Ok(thread) = manager.get_thread(&thread_id).await else {
+            continue;
+        };
+        let ge = thread.session().goal_engine.lock().await;
+        if ge
+            .active
+            .as_ref()
+            .is_some_and(|g| matches!(g.status, GoalStatus::Active | GoalStatus::Running))
+        {
+            count += 1;
+        }
+    }
+    count
+}

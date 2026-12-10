@@ -4,7 +4,7 @@
 // （TextDelta→text part 追加；ReasoningDelta→reasoning part；ToolCall/Result→tool part
 // 状态机），**无 offset 切片**（旧「全文+offset」模型的全部衍生问题——空气泡/切片切坏
 // markdown/双路径分歧——随模型删除）。固化只是「停止变化」，DB 存 parts + content 全文。
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import { insertMessage } from '@/core/Database'
 import { getErrorMessage } from '@/core/errors'
 import { startChatStream, cancelChatStream } from '@/api/chat'
@@ -64,6 +64,16 @@ function snapshotParts(parts: ChatPart[], prev?: ChatPart[]): ChatPart[] {
  * 薄包装零参，把 `'voice'` 吞掉了，类型检查一红才发现）。必填后漏传 = 编译错。
  */
 export type SendSource = 'text' | 'voice' | 'forwarded'
+
+/**
+ * 本窗口发起的用户回合终态（2026-12-10 桌宠转发回流用）：seq 单调递增，消费方记下发起时的 seq，
+ * 只认大于它的那一条。涵盖正常完成、流错误、取消，以及发起前就失败的各条路径（message = 当时给用户的提示）。
+ */
+export interface TurnEnd {
+  seq: number
+  kind: 'done' | 'error' | 'cancelled'
+  message: string
+}
 
 export function useChat() {
   const cfg = useChatConfig()
@@ -199,6 +209,11 @@ export function useChat() {
   let ready = false
   let emotionTimer: ReturnType<typeof setTimeout> | null = null
   let unlistenConfigChanged: UnlistenFn | null = null
+  const turnEnd = shallowRef<TurnEnd | null>(null)
+  let turnEndSeq = 0
+  const markTurnEnd = (kind: TurnEnd['kind'], message = '') => {
+    turnEnd.value = { seq: ++turnEndSeq, kind, message }
+  }
 
   const buildChatRequest = async (text: string) => {
     const request = await buildRequest({
@@ -262,6 +277,7 @@ export function useChat() {
     // 引擎回合的错误由 claimed 处理（finalizeTurn）；此处仅恢复 UI 状态
     if (_code === 'Cancelled') {
       resetTurnState()
+      markTurnEnd('cancelled')
       return
     }
     resetTurnState()
@@ -276,12 +292,14 @@ export function useChat() {
       : _code === 'InvalidRequest' ? `唔... 请求格式有问题（${_message.slice(0, 40)}）`
       : `唔... 感觉大脑断网了（${_code}）`
     msg.triggerSpeechBubble(bubbleText, 6000)
+    markTurnEnd('error', bubbleText)
     if (emotionTimer) clearTimeout(emotionTimer)
   }
 
   const handleStreamFinish = () => {
     // 引擎回合的收尾由 claimed 处理（onCompletedText 落库）；此处仅恢复 UI 状态
     resetTurnState()
+    markTurnEnd('done')
     stream.currentEmotion.value = 'normal'
     msg.isSpeaking.value = false
     emotionTimer = setTimeout(() => {
@@ -311,6 +329,7 @@ export function useChat() {
     if (!cfg.activeAiId.value) {
       addLog('error', 'Chat_Send', '无法发送：未配置 AI 引擎，请前往设置 → AI 引擎管理配置')
       msg.showError('还没有配置 AI 引擎哦，去设置里添加一个吧？', 8000)
+      markTurnEnd('error', '还没有配置 AI 引擎哦，去设置里添加一个吧？')
       return
     }
     stopTTS()
@@ -334,6 +353,7 @@ export function useChat() {
       stream.currentEmotion.value = 'shame'
       addLog('error', 'Chat_Request', getErrorMessage(err))
       msg.triggerSpeechBubble('唔... 启动对话失败了，主人检查一下配置吧？', 6000)
+      markTurnEnd('error', '唔... 启动对话失败了，主人检查一下配置吧？')
       return
     }
     if (!isCurrent()) return
@@ -342,6 +362,7 @@ export function useChat() {
       stream.currentEmotion.value = 'normal'
       addLog('error', 'Chat_Request', `AI config not found: activeId='${cfg.activeAiId.value}', list=[${cfg.aiList.value.map(a => a.id).join(',')}]`)
       msg.showError('未找到可用的 AI 引擎。请前往 设置 → AI 引擎管理 检查配置。', 6000)
+      markTurnEnd('error', '未找到可用的 AI 引擎。请前往 设置 → AI 引擎管理 检查配置。')
       return
     }
 
@@ -369,6 +390,7 @@ export function useChat() {
       resetTurnState(generation)
       stream.currentEmotion.value = 'shame'
       msg.triggerSpeechBubble('消息保存失败了，请重试。', 5000)
+      markTurnEnd('error', '消息保存失败了，请重试。')
       return
     }
     // 旧会话落库可完成，但不得交付到新会话或启动已取消的回合。
@@ -405,6 +427,7 @@ export function useChat() {
       resetTurnState(generation)
       addLog('error', 'Chat_Start', getErrorMessage(err))
       msg.triggerSpeechBubble('唔... 启动对话失败了，主人检查一下配置吧？', 6000)
+      markTurnEnd('error', '唔... 启动对话失败了，主人检查一下配置吧？')
       stream.currentEmotion.value = 'shame'
     }
   }
@@ -425,6 +448,7 @@ export function useChat() {
     turnGeneration++
     resetTurnState()
     claimed.cancel()
+    markTurnEnd('cancelled')
     if (taskId) {
       try {
         await cancelChatStream(taskId)
@@ -543,7 +567,7 @@ export function useChat() {
   return {
     chatInputText,
     isChatInputOpen, isChatHistoryOpen,
-    isSending, cancelChat, sendMessage,
+    isSending, cancelChat, sendMessage, turnEnd,
     isSpeaking: msg.isSpeaking, bubbleMessage: msg.bubbleMessage,
     chatHistory: msg.chatHistory, bubbleScrollRef: msg.bubbleScrollRef,
     historyScrollRef: msg.historyScrollRef,

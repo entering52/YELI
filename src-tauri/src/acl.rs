@@ -153,6 +153,9 @@ fn allowed_windows(cmd: &FrontendCmd) -> &'static [&'static str] {
         FrontendCmd::OpenTaskView { .. } => &["hub"],
         FrontendCmd::GetPendingTaskView => &["agent-space"],
 
+        // 仅 settings ——「退出夜璃」前的只读计数（运行中委托 / 正在执行的目标），无写入面
+        FrontendCmd::RunningWorkSummary => &["settings"],
+
         // hub + settings —— 项目命令执行
         FrontendCmd::RunProjectCommand { .. } => &["hub", "settings"],
 

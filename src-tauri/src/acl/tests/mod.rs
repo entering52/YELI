@@ -351,6 +351,7 @@ fn matrix() -> Vec<(FrontendCmd, &'static [&'static str])> {
             &["hub"],
         ),
         (FrontendCmd::GetPendingTaskView, &["agent-space"]),
+        (FrontendCmd::RunningWorkSummary, &["settings"]),
         (
             FrontendCmd::TryAcquireWriter {
                 session_id: "s".into(),

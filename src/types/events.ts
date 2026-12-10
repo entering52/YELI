@@ -63,6 +63,7 @@ export const EVENT = {
   REQUEST_CURRENT_MOTIONS: 'motion://request-current',
   REPLY_CURRENT_MOTIONS: 'motion://reply-current',
   DESKPET_CHAT_MESSAGE: 'deskpet://chat-message',
+  DESKPET_CHAT_REPLY: 'deskpet://chat-reply',
   IM_MESSAGE: 'im://message',
   IM_STATUS_CHANGED: 'im://status-changed',
   IM_LOGIN_PROMPT: 'im://login-prompt',

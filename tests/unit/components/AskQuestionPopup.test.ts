@@ -4,9 +4,12 @@
 // submitToolConfirmation(id, true, false, answers) 回传；备注随 answers.notes；
 // 取消发 approved=false；resolved 事件按 toolCallId 清空。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { mockListen } from '../../mocks/tauri-event'
+
+// 弹窗在可见期间挂 window 级 Escape 监听：用例间不卸载就会有前一个用例的弹窗抢答
+enableAutoUnmount(afterEach)
 
 const mocks = vi.hoisted(() => ({
   submitToolConfirmation: vi.fn(() => Promise.resolve()),
@@ -200,6 +203,51 @@ describe('AskQuestionPopup', () => {
     await flushPromises()
     expect(mocks.submitToolConfirmation).toHaveBeenCalledWith('ask-1', false)
     expect(mocks.submitToolConfirmation.mock.calls[0]).toHaveLength(2)
+  })
+
+  // ── 2026-12-10 P1：防重入 + 窗口级 Escape 兜底 + IME ──
+  it('防重入：取消的异步往返未返回前连按 Escape / Enter，只发一次回应', async () => {
+    let release!: () => void
+    mocks.submitToolConfirmation.mockImplementationOnce(() => new Promise<void>(r => { release = r }))
+    const { wrapper } = await emitForm()
+    const card = wrapper.find('.ask-card')
+    await card.trigger('keydown', { key: 'Escape' })
+    await card.trigger('keydown', { key: 'Escape' })
+    await card.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledTimes(1)
+    release()
+    await flushPromises()
+  })
+
+  it('焦点不在卡片内（点了遮罩）按 Escape 仍然 = 取消；IME 合成态的 Escape 不取消', async () => {
+    const { wrapper } = await emitForm()
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true }))
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).not.toHaveBeenCalled()
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledTimes(1)
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledWith('ask-1', false)
+    wrapper.unmount()
+  })
+
+  it('备注框内：普通按键不驱动表单，非合成态 Escape = 取消，合成态 Escape 只是在取消候选词', async () => {
+    const { wrapper } = await emitForm()
+    await wrapper.find('.ask-card').trigger('keydown', { key: 'n' })
+    const ta = wrapper.find('textarea')
+    expect(ta.exists()).toBe(true)
+    await ta.trigger('keydown', { key: 'Enter' })
+    await ta.trigger('keydown', { key: 'Escape', isComposing: true })
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).not.toHaveBeenCalled()
+
+    await ta.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledTimes(1)
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledWith('ask-1', false)
   })
 
   it('tool://confirm-resolved 按 toolCallId 匹配清空（跨窗口收尾）', async () => {

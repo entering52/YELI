@@ -4,9 +4,12 @@
 // 「始终允许此命令」只发 rememberCommand 布尔量（不传命令文本）；
 // 「会话始终允许」仍走 grantToolApproval；resolved 事件按 toolCallId 清空 pending。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { mockListen } from '../../mocks/tauri-event'
+
+// 弹窗在可见期间挂 window 级 Escape 监听：用例间不卸载就会有前一个用例的弹窗抢答
+enableAutoUnmount(afterEach)
 
 const mocks = vi.hoisted(() => ({
   submitToolConfirmation: vi.fn(() => Promise.resolve()),
@@ -371,6 +374,48 @@ describe('ToolConfirmPopup · 键盘可达性', () => {
     await flushPromises()
 
     expect(mocks.submitToolConfirmation).not.toHaveBeenCalled()
+  })
+
+  // ── 2026-12-10 P1：窗口级 Escape 兜底 + IME 合成态 ──
+  it('点了遮罩、焦点离开卡片后按 Escape 仍然 = 拒绝；卡片内的 Escape 不会被窗口级再触发一次', async () => {
+    const { wrapper, emitEvent } = await mountPopup(true)
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, bashRequest)
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledTimes(1)
+    expect(mocks.submitToolConfirmation).toHaveBeenCalledWith('tc-1', false)
+
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, { ...bashRequest, toolCallId: 'tc-2' })
+    wrapper.find('.confirm-card').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(mocks.submitToolConfirmation, '卡片内 Escape 冒泡到 window 又拒绝了一次').toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('输入法合成态的 Escape（isComposing / keyCode 229）不触发拒绝', async () => {
+    const { wrapper, emitEvent } = await mountPopup(true)
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, bashRequest)
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true }))
+    wrapper.find('.confirm-card').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('弹窗关闭后窗口级监听已移除：再按 Escape 不会有任何回应；卸载后同样', async () => {
+    const { wrapper, emitEvent } = await mountPopup(true)
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, bashRequest)
+    await emitEvent(EVENT.TOOL_CONFIRM_RESOLVED, { toolCallId: 'tc-1', approved: false, reason: 'timeout' })
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(mocks.submitToolConfirmation).not.toHaveBeenCalled()
+
+    await emitEvent(EVENT.TOOL_CONFIRM_REQUIRED, bashRequest)
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+    wrapper.unmount()
+    expect(removeSpy.mock.calls.some(c => c[0] === 'keydown')).toBe(true)
   })
 })
 

@@ -23,6 +23,7 @@ import type { AskQuestion } from '@bindings/AskQuestion'
 import { submitToolConfirmation, type AskAnswers } from '@/api/tools'
 import { useTauriEvents } from '@/composables/useTauriEvents'
 import { useConfirmQueue } from '@/composables/useConfirmQueue'
+import { isPlainEscape, useEscapeKey } from '@/composables/useEscapeKey'
 import ConfirmCountdown from '@/components/ConfirmCountdown.vue'
 
 const { current: head, waitingCount, remaining, totalMs, enqueue, remove } = useConfirmQueue()
@@ -90,8 +91,11 @@ function pick(optIndex: number): void {
   }
 }
 
-// ── 键盘导航（textarea 内按键已 stop 冒泡，互不干扰）──
+// ── 键盘导航（textarea 内按键只放行 Escape，其余 stop 冒泡，互不干扰）──
 function onKeydown(e: KeyboardEvent): void {
+  // 防重入：提交/取消的异步往返未返回前，连按 Enter / Escape 不得再发第二次回应；
+  // 输入法合成态的按键属于候选词操作，不是表单操作
+  if (deciding.value || e.isComposing || e.keyCode === 229) return
   const q = current.value
   if (!q) return
   switch (e.key) {
@@ -135,15 +139,24 @@ function onKeydown(e: KeyboardEvent): void {
     case 'Escape':
       void cancel()
       e.preventDefault()
+      e.stopPropagation()
       break
   }
+}
+
+/** 备注框：打字不驱动表单导航（stop 冒泡），但非合成态的 Escape 仍然是「取消」 */
+function onNotesKeydown(e: KeyboardEvent): void {
+  e.stopPropagation()
+  if (!isPlainEscape(e) || deciding.value) return
+  e.preventDefault()
+  void cancel()
 }
 
 // ── 回应路径（与 ToolConfirmPopup 同一命令，answers 为本组件专属载荷）──
 async function submit(): Promise<void> {
   const req = pending.value
   const f = form.value
-  if (!req || !f || !allAnswered.value) return
+  if (!req || !f || !allAnswered.value || deciding.value) return
   deciding.value = true
   const answers: AskAnswers = {
     answers: f.questions.map((q, i) => ({
@@ -163,7 +176,7 @@ async function submit(): Promise<void> {
 
 async function cancel(): Promise<void> {
   const req = pending.value
-  if (!req) return
+  if (!req || deciding.value) return
   deciding.value = true
   try {
     await submitToolConfirmation(req.toolCallId, false)
@@ -183,6 +196,9 @@ watch(() => pending.value?.toolCallId, async id => {
   await nextTick()
   cardRef.value?.focus()
 })
+
+// 焦点离开卡片（点了遮罩）后的 Escape 由 window 级监听接住：语义同卡片内 Escape = 取消
+useEscapeKey(() => pending.value !== null, () => { void cancel() })
 
 // ── 生命周期（useTauriEvents：onMounted 注册 / onUnmounted 释放，竞态安全）──
 useTauriEvents(() => [
@@ -272,7 +288,7 @@ useTauriEvents(() => [
               v-model="notes"
               rows="2"
               placeholder="补充说明（可选）…"
-              @keydown.stop
+              @keydown="onNotesKeydown"
             ></textarea>
           </div>
 

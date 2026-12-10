@@ -21,7 +21,7 @@ import { ref, nextTick } from 'vue'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import DeskPetView from '@/views/deskpet/DeskPetView.vue'
 import { EVENT } from '@/types/events'
-import { mockListen } from '../../../mocks/tauri-event'
+import { mockEmit, mockListen } from '../../../mocks/tauri-event'
 import { mockGetCurrentWindow } from '../../../mocks/tauri-window'
 
 const ok = () => Promise.resolve(vi.fn())
@@ -69,7 +69,10 @@ vi.mock('@/composables/useLive2D', () => ({
   })),
 }))
 vi.mock('@/composables/useChat', () => ({
-  useChat: vi.fn(() => ({ chatInputText: ref(''), sendMessage: vi.fn(), triggerSpeechBubble: mocks.triggerSpeechBubble })),
+  useChat: vi.fn(() => ({
+    chatInputText: ref(''), sendMessage: vi.fn(), triggerSpeechBubble: mocks.triggerSpeechBubble,
+    liveText: ref(''), liveEntryId: ref(null), bubbleMessage: ref(''), clearBubbleMessage: vi.fn(),
+  })),
 }))
 vi.mock('@/composables/useTTS', () => ({
   useTTS: vi.fn(() => ({ loadTtsConfig: mocks.loadTtsConfig, stopTTS: vi.fn(), isPlayingTTS: ref(false) })),
@@ -89,9 +92,11 @@ vi.mock('@/api/rpc', () => ({ isConfigDegradedError: vi.fn(() => false) }))
 vi.mock('@/core/ipc', () => ({ getIpcBridge: vi.fn(() => ({ transcribeAudio: vi.fn(() => Promise.resolve({ text: '', emotion: '' })) })) }))
 vi.mock('@/live2d/hit-test', () => ({ testModelHitCss: mocks.testModelHitCss }))
 
-/** 链上三路 `listen()` 的**发起顺序**（另两路是 `appWindow.onMoved` 与 `onDpiChanged`） */
+/** 链上四路 `listen()` 的**发起顺序**（另两路是 `appWindow.onMoved` 与 `onDpiChanged`）；
+ *  2026-12-10 P1：hub 转发回合的回流 `deskpet://chat-reply` 在 initEngine 之前发起（不 await） */
 const LISTEN_CHAIN: string[] = [
   EVENT.MODEL_LOADED,
+  EVENT.DESKPET_CHAT_REPLY,
   'tauri://minimized',
   'tauri://unminimized',
 ]
@@ -267,14 +272,14 @@ describe('桌宠窗挂载链：一处订阅注册失败只作废那一订阅', (
     expect(chainFacts()).toEqual({ engine: 1, modelChange: 1, ticker: 1, shadow: 1, moved: 1, dpi: 1 })
   })
 
-  it('⑥ 注册比卸载慢 ⇒ 五路迟到的监听立即释放（X-1 竞态）', async () => {
-    const gates = Array.from({ length: 5 }, () => deferred())
-    // 前三路是 `listen()`（MODEL_LOADED / minimized / unminimized），
+  it('⑥ 注册比卸载慢 ⇒ 六路迟到的监听立即释放（X-1 竞态）', async () => {
+    const gates = Array.from({ length: 6 }, () => deferred())
+    // 前四路是 `listen()`（MODEL_LOADED / chat-reply / minimized / unminimized），
     // 后两路各是 `appWindow.onMoved`、`onDpiChanged` —— 三样入口一视同仁，都要走登记器
     let i = 0
     mockListen.mockImplementation(() => gates[i++].promise)
-    mocks.onMoved.mockImplementation(() => gates[3].promise)
-    mocks.onDpiChanged.mockImplementation(() => gates[4].promise)
+    mocks.onMoved.mockImplementation(() => gates[4].promise)
+    mocks.onDpiChanged.mockImplementation(() => gates[5].promise)
 
     const host = await mountPet()
     host.unmount()
@@ -287,5 +292,54 @@ describe('桌宠窗挂载链：一处订阅注册失败只作废那一订阅', (
     unlisteners.forEach((unlisten, n) => {
       expect(unlisten, `第 ${n} 路迟到的监听没有立即释放 ⇒ 每次重挂载叠一份泄漏`).toHaveBeenCalledTimes(1)
     })
+  })
+
+  // ── 2026-12-10 P1：共用气泡 + 转发回流 + 悬停接管鼠标 ──
+
+  it('⑦ 挂载共用 SpeechBubble；指针停在气泡上临时关闭穿透，离开后按模型未命中恢复穿透', async () => {
+    mocks.testModelHitCss.mockReturnValue({ isHit: false, hitAreaName: '' })
+    const host = await mountPet()
+    const bubble = host.findComponent({ name: 'SpeechBubble' })
+    expect(bubble.exists(), '桌宠模板里没挂气泡 ⇒ triggerSpeechBubble 永远没人看见').toBe(true)
+
+    expect(await hitTestFires(host), '未命中且本就在穿透 ⇒ 不应重复打 IPC').toBe(false)
+    bubble.vm.$emit('hover', true)
+    await flushPromises()
+    expect(mocks.setClickThrough).toHaveBeenLastCalledWith(false)
+    bubble.vm.$emit('hover', false)
+    await flushPromises()
+    expect(mocks.setClickThrough).toHaveBeenLastCalledWith(true)
+  })
+
+  it('⑧ 发送 → 立即「正在思考...」→ hub 流式回传 → 完成；别的 relayId 的迟到回调不覆盖本轮', async () => {
+    let replyHandler: ((e: { payload: unknown }) => void) | null = null
+    mockEmit.mockClear()
+    mockListen.mockImplementation((name: string, cb: (e: { payload: unknown }) => void) => {
+      if (name === EVENT.DESKPET_CHAT_REPLY) replyHandler = cb
+      return ok()
+    })
+    const host = await mountPet()
+    await host.find('button[title="对话"]').trigger('click')
+    const input = host.find('input.chat-input')
+    await input.setValue('今天天气怎么样')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    const sent = mockEmit.mock.calls.find(c => c[0] === EVENT.DESKPET_CHAT_MESSAGE)
+    expect(sent, '没有把消息转发给 hub').toBeTruthy()
+    const { relayId, text } = sent![1] as { relayId: string; text: string }
+    expect(text).toBe('今天天气怎么样')
+    const bubble = () => host.findComponent({ name: 'SpeechBubble' })
+    expect(bubble().props()).toMatchObject({ visible: true, message: '正在思考...' })
+
+    replyHandler!({ payload: { relayId, phase: 'streaming', text: '晴' } })
+    await flushPromises()
+    expect(bubble().props('message')).toBe('晴')
+    replyHandler!({ payload: { relayId: 'old-round', phase: 'done', text: '上一轮的旧回复' } })
+    await flushPromises()
+    expect(bubble().props('message'), '跨轮次迟到回调覆盖了新一轮').toBe('晴')
+    replyHandler!({ payload: { relayId, phase: 'done', text: '晴，最高 18 度' } })
+    await flushPromises()
+    expect(bubble().props()).toMatchObject({ visible: true, message: '晴，最高 18 度' })
   })
 })

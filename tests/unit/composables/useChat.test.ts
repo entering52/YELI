@@ -616,10 +616,11 @@ describe('批 261 P0 · 真实半径守卫（视图层不得吞掉来源）', ()
     expect(src).toMatch(/coreSendMessage\(source\)/)
   })
 
-  it('hub：语音传 voice、deskpet 转发传 forwarded', () => {
+  it('hub：语音传 voice、deskpet 转发传 forwarded（2026-12-10 转发抽到 useDeskPetRelay，hub 只组装）', () => {
     const src = read('views/HubView.vue')
     expect(src).toContain("await sendMessage('voice')")
-    expect(src).toContain("sendMessage('forwarded')")
+    expect(src).toMatch(/useDeskPetRelay\(chat,/)
+    expect(read('composables/useDeskPetRelay.ts')).toContain("sendMessage('forwarded')")
   })
 
   it('deskpet：自动语音回调传 voice', () => {
@@ -627,7 +628,7 @@ describe('批 261 P0 · 真实半径守卫（视图层不得吞掉来源）', ()
   })
 
   it('三窗都不许留下无参 sendMessage()（默认值 = fail-open，漏传即静默获得命令权限）', () => {
-    for (const p of ['views/ChatView.vue', 'views/HubView.vue', 'views/deskpet/DeskPetView.vue']) {
+    for (const p of ['views/ChatView.vue', 'views/HubView.vue', 'views/deskpet/DeskPetView.vue', 'composables/useDeskPetRelay.ts']) {
       expect(read(p)).not.toMatch(/\bsendMessage\(\s*\)/)
     }
   })

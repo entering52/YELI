@@ -54,6 +54,21 @@ export function getPendingTaskView(): Promise<TaskViewRequest | null> {
   return invokeRpc<TaskViewRequest | null>({ type: 'getPendingTaskView' })
 }
 
+/** 运行中的工作量（设置页「退出夜璃」前的只读查询，ACL 仅 settings） */
+export interface RunningWorkSummary {
+  runningDelegations: number
+  activeGoals: number
+}
+
+export async function getRunningWorkSummary(): Promise<RunningWorkSummary> {
+  const s = await invokeRpc<RunningWorkSummary>({ type: 'runningWorkSummary' })
+  // 不完整响应不能当成「没有任务在跑」
+  if (!s || !Number.isInteger(s.runningDelegations) || !Number.isInteger(s.activeGoals)) {
+    throw new Error('运行状态响应不完整')
+  }
+  return s
+}
+
 export function tryAcquireWriter(sessionId: string): Promise<string> {
   return invokeRpc<string>({ type: 'tryAcquireWriter', sessionId })
 }

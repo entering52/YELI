@@ -126,6 +126,23 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
             let pending = crate::ai_chat::tools::task_view::get_pending_task_view();
             Ok(serde_json::to_value(pending).map_err(AppError::Serde)?)
         }
+        // 退出前二次确认：只读计数，不创建线程、不动任何任务。状态未装配就报错，由前端按「无法确认」弹窗，
+        // 绝不回 0 冒充「没有任务在跑」。
+        FrontendCmd::RunningWorkSummary => {
+            let pm = app
+                .try_state::<crate::orchestrator::process_manager::ProcessManager>()
+                .ok_or_else(|| AppError::Internal("委托管理器未就绪".into()))?;
+            let runtime = app
+                .try_state::<crate::runtime::app_server::RuntimeState>()
+                .ok_or_else(|| AppError::Internal("会话运行时未就绪".into()))?;
+            let running_delegations = pm.list_active().await.len();
+            let active_goals =
+                crate::session_loop::commands::active_goal_count(runtime.inner()).await;
+            Ok(serde_json::json!({
+                "runningDelegations": running_delegations,
+                "activeGoals": active_goals,
+            }))
+        }
         FrontendCmd::TryAcquireWriter { session_id } => {
             use crate::orchestrator::writer_coordinator::try_acquire_writer;
             let r = try_acquire_writer(

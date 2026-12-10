@@ -24,6 +24,7 @@ import { grantToolApproval, submitToolConfirmation } from '@/api/tools'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { useTauriEvents } from '@/composables/useTauriEvents'
 import { useConfirmQueue } from '@/composables/useConfirmQueue'
+import { isPlainEscape, useEscapeKey } from '@/composables/useEscapeKey'
 import ConfirmCountdown from '@/components/ConfirmCountdown.vue'
 
 const { current, waitingCount, remaining, totalMs, enqueue, remove } = useConfirmQueue()
@@ -78,15 +79,20 @@ watch(() => pending.value?.toolCallId, async (id) => {
 function onKeydown(e: KeyboardEvent) {
   if (!pending.value || deciding.value) return
   // Escape = 拒绝，不是"关掉看看"。这是安全门，失败方向必须朝安全侧——
-  // 与 Rust 侧 30s 超时 fail-closed 拒绝的语义逐字一致（不操作即拒绝）。
+  // 与 Rust 侧超时 fail-closed 拒绝的语义逐字一致（不操作即拒绝）。
   // 有意**不**把 Enter 绑成「允许一次」：确认门不该离放行只差一次按键，
   // 且 Enter 落在哪个按钮取决于 Tab 顺序，等于把批准权交给焦点位置。
-  if (e.key === 'Escape') {
+  if (isPlainEscape(e)) {
     e.preventDefault()
     e.stopPropagation()
     void respond(false)
   }
 }
+
+// 焦点离开卡片（点了遮罩）后的 Escape 由 window 级监听接住，语义同上；弹窗关闭 / 卸载即移除
+useEscapeKey(() => pending.value !== null, () => {
+  if (!deciding.value) void respond(false)
+})
 
 // ── 生命周期（useTauriEvents：onMounted 注册 / onUnmounted 释放，竞态安全）──
 useTauriEvents(() => [

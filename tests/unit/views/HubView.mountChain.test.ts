@@ -74,6 +74,7 @@ vi.mock('@/composables/useLive2D', () => ({
 vi.mock('@/composables/useChat', () => ({
   useChat: vi.fn(() => ({
     isSpeaking: refObj(false), chatInputText: refObj(''), bubbleMessage: refObj(''), liveText: refObj(''),
+    liveEntryId: refObj(null), clearBubbleMessage: vi.fn(), isSending: refObj(false), turnEnd: refObj(null),
     isThinking: refObj(false), triggerSpeechBubble: vi.fn(), sendMessage: mocks.sendMessage,
     cancelChat: vi.fn(), stopTTS: vi.fn(),
     character: {

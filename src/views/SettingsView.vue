@@ -9,6 +9,7 @@ import SettingsPageHeader from '@/components/SettingsPageHeader.vue'
 import ConfigDegradedBanner from '@/components/ConfigDegradedBanner.vue'
 import { useDrag } from '@/composables/useDrag'
 import { useConfirm } from '@/composables/useConfirm'
+import { confirmExitIfBusy } from '@/core/exitGuard'
 // 滑块（range）的统一外观：全部滑块都在设置窗里，随设置窗 chunk 加载
 import '@/styles/settings-controls.css'
 // 子页面
@@ -33,7 +34,7 @@ import { settingsTabGroups } from './settings/settingsTabs'
 import '@/styles/settings-shared.css'
 
 // 应用内通知对话框（确认弹窗由窗口外壳 App.vue 统一挂载，此处不再挂，否则同窗口双弹窗）
-const { notify: notifyDialog } = useConfirm()
+const { notify: notifyDialog, confirm: confirmDialog } = useConfirm()
 
 const activeSettingsTab = ref('general')
 
@@ -89,6 +90,11 @@ async function exitApp() {
   if (isExiting.value) return
   isExiting.value = true
   try {
+    // 有运行中的委托 / 目标先二次确认（查询失败也问，绝不静默退出或卡死）
+    if (!(await confirmExitIfBusy(confirmDialog))) {
+      isExiting.value = false
+      return
+    }
     await requestAppExit()
   } catch (error) {
     isExiting.value = false

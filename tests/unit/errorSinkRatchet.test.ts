@@ -259,7 +259,7 @@ const CEILINGS: Record<string, number> = {
   'src/composables/useTTS.ts': 1,
   'src/core/orchestrator/delegation.ts': 1,
   'src/live2d/expression.ts': 1,
-  'src/views/HubView.vue': 2,
+  'src/views/HubView.vue': 1, // 2026-12-10 P1：桌宠转发块抽到 useDeskPetRelay（改用 getErrorMessage），2 → 1
   'src/views/settings/McpSettings.vue': 1,
   'src/views/settings/PluginManagerView.vue': 5,
   'src/views/settings/SkillSettings.vue': 4,

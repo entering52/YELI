@@ -1,7 +1,11 @@
 <script setup lang="ts">
-// L6 表现层 — Live2D 角色语音气泡（v2：富内容 + 自适应尺寸 + 边缘避让）
+// L6 表现层 — Live2D 角色语音气泡（v3：hub 与 deskpet 共用，2026-12-10 自 views/hub 迁出）
 // 职责: 渲染 AI 短消息/流式文本/工具结果——文本换行保留 + 代码块呈现，随内容自适应宽高
 // 规则: R7.1.1（气泡位置自动避让屏幕边缘）、UI DESIGN（玻璃拟态 token，禁硬编码色/字号 14-18px 禁带）
+// 定位: 绝对定位在宿主的定位容器内（hub = .model-area，deskpet = 视口），top 用 clamp 落在容器内侧，
+//       max-height 按「容器高 − top − 留边」收住，长内容在 .bubble-content 里纵向滚动——不再 top:-10% 伸出容器被裁。
+// 交互: 右上角关闭按钮只抛 close，显隐与流式期间的抑制由宿主决定（见 useBubbleDismiss）；
+//       hover 事件供 deskpet 在点击穿透模式下临时接管鼠标；鼠标事件在气泡内就地截住，不落到模型拖拽热区。
 
 interface BubblePart {
   type: 'text' | 'code'
@@ -12,6 +16,13 @@ interface BubblePart {
 defineProps<{
   visible: boolean
   message: string
+}>()
+
+const emit = defineEmits<{
+  /** 用户点了关闭按钮：宿主负责隐藏，并在本轮流式剩余 chunk 到达时保持隐藏 */
+  close: []
+  /** 鼠标进入 / 离开气泡（deskpet 据此临时关闭 / 恢复点击穿透） */
+  hover: [inside: boolean]
 }>()
 
 // 消息分段：```lang\n...``` → code 块；其余 → text（保留换行）。
@@ -46,13 +57,24 @@ function renderParts(msg: string): BubblePart[] {
 </script>
 
 <template>
-  <Transition name="bubble-pop">
-    <div v-if="visible" class="yeli-speech-bubble glass-panel">
+  <Transition name="bubble-pop" @after-leave="emit('hover', false)">
+    <div
+      v-if="visible"
+      class="yeli-speech-bubble glass-panel"
+      role="status"
+      aria-live="polite"
+      @mouseenter="emit('hover', true)"
+      @mouseleave="emit('hover', false)"
+      @mousedown.stop
+      @click.stop
+      @dblclick.stop
+      @contextmenu.stop
+    >
+      <button type="button" class="bubble-close" aria-label="关闭气泡" title="关闭" @click.stop="emit('close')">×</button>
       <div class="bubble-content">
         <template v-for="(part, i) in renderParts(message)" :key="i">
-          <pre v-if="part.type === 'code'" class="bubble-code">
-            <code>{{ part.content }}</code>
-          </pre>
+          <!-- pre 内必须一行写完：white-space: pre 会把模板缩进与换行原样渲染成首行空格和尾部空行 -->
+          <pre v-if="part.type === 'code'" class="bubble-code"><code>{{ part.content }}</code></pre>
           <div v-else class="bubble-text">{{ part.content }}</div>
         </template>
       </div>
@@ -63,16 +85,21 @@ function renderParts(msg: string): BubblePart[] {
 
 <style scoped>
 .yeli-speech-bubble {
-  /* R7.1.1 边缘避让：fit-content 随内容，max-width 不超视口（min 里扣 40px 留边距） */
+  /* 落在定位容器内侧：顶端留出标题栏/拖拽区，高度随容器收缩（R7.1.1 边缘避让） */
+  --bubble-top: clamp(44px, 8%, 96px);
   position: absolute;
-  top: -10%;
+  top: var(--bubble-top);
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
   width: fit-content;
   min-width: 60px;
-  max-width: min(340px, calc(100vw - 40px));
-  max-height: 280px;
+  max-width: min(340px, calc(100% - 24px));
+  max-height: min(280px, calc(100% - var(--bubble-top) - 24px));
   padding: var(--spacing-sm) var(--spacing-md);
+  padding-right: 26px;
   border-radius: var(--radius-lg);
   color: var(--text-primary);
   font-size: 12px;
@@ -82,6 +109,27 @@ function renderParts(msg: string): BubblePart[] {
   letter-spacing: -0.01em;
   pointer-events: auto;
 }
+.bubble-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.bubble-close:hover { background: var(--btn-glass-hover); color: var(--text-primary); }
+.bubble-close:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .bubble-tail {
   content: '';
   position: absolute;
@@ -95,8 +143,10 @@ function renderParts(msg: string): BubblePart[] {
   width: 0;
 }
 .bubble-content {
-  max-height: 260px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   text-align: left;
   word-break: break-word;
   padding-right: 4px;
@@ -112,6 +162,7 @@ function renderParts(msg: string): BubblePart[] {
 }
 /* 代码块：mono + 深底 + 横向可滚（长行不撑爆气泡） */
 .bubble-code {
+  flex-shrink: 0;
   margin: 0;
   padding: 8px 10px;
   background: rgba(0, 0, 0, 0.35);
@@ -132,4 +183,7 @@ function renderParts(msg: string): BubblePart[] {
 .bubble-pop-leave-active { transition: all var(--duration-fast) var(--ease-in); }
 .bubble-pop-enter-from { opacity: 0; transform: translate(-50%, 12px) scale(0.9); }
 .bubble-pop-leave-to { opacity: 0; transform: translate(-50%, -8px) scale(0.95); }
+@media (prefers-reduced-motion: reduce) {
+  .bubble-pop-enter-active, .bubble-pop-leave-active, .bubble-close { transition: none; }
+}
 </style>

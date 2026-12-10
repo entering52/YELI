@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { reportStartupStage } from '@/api/startup'
-import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createUnlistenRegistry } from '@/composables/useTauriEvents'
@@ -30,6 +30,8 @@ import { onDpiChanged } from '@/api/events'
 import { toggleMouseTracking as toggleMouseTrackingApi } from '@/api/mouse'
 import { isConfigDegradedError } from '@/api/rpc'
 import { useAgentState } from '@/composables/useAgentState'
+import { useDeskPetRelay } from '@/composables/useDeskPetRelay'
+import { useBubbleDismiss } from '@/composables/useBubbleDismiss'
 
 const rc = useRustConfig()
 const appWindow = getCurrentWindow()
@@ -44,7 +46,7 @@ import AskQuestionPopup from '@/components/AskQuestionPopup.vue'
 import StatusPanel from './hub/StatusPanel.vue'
 import QuickActions from './hub/QuickActions.vue'
 import ChatHistoryPanel from './hub/ChatHistoryPanel.vue'
-import SpeechBubble from './hub/SpeechBubble.vue'
+import SpeechBubble from '@/components/SpeechBubble.vue'
 import DelegationPanel from './hub/DelegationPanel.vue'
 import HudToggle from './hub/HudToggle.vue'
 import '@/styles/hud.css'
@@ -78,14 +80,16 @@ function onPosChange(axis: 'x' | 'y', v: number) {
 }
 
 // ── Chat ──
+const chat = useChat()
 const {
-  isSpeaking, chatInputText, bubbleMessage,
-  liveText,
+  isSpeaking, chatInputText, bubbleMessage, liveText, liveEntryId, clearBubbleMessage,
   triggerSpeechBubble, sendMessage, isThinking, cancelChat,
   character,
   chatHistory, isChatHistoryOpen,
   clearChatHistory, initSessionListener, destroySessionListener
-} = useChat()
+} = chat
+const deskPetRelay = useDeskPetRelay(chat, (m) => addLog('warning', 'DeskPet', m))
+const hubBubble = useBubbleDismiss(computed(() => liveText.value || bubbleMessage.value), liveEntryId)
 
 // ── Motion ──
 const {
@@ -466,13 +470,8 @@ onMounted(async () => {
     })
   )
 
-  // E: deskpet://chat-message — 从桌宠窗口发来的聊天消息
-  listeners.track(
-    listen<string>(EVENT.DESKPET_CHAT_MESSAGE, (e) => {
-      chatInputText.value = e.payload
-      sendMessage('forwarded').catch((err) => addLog('error', 'DeskPet', String(err)))
-    })
-  )
+  // E: deskpet://chat-message — 从桌宠窗口发来的聊天消息（转发执行 + 结果回流见 useDeskPetRelay）
+  listeners.track(deskPetRelay.listenForwards())
 
   // chat-history 跨窗口同步：chat-room 发送消息后 hub 历史面板跟随刷新
   await initSessionListener()
@@ -557,10 +556,8 @@ onUnmounted(() => {
         @retry="retryLoadModel"
       />
 
-      <SpeechBubble
-        :visible="bubbleMessage !== '' || liveText !== ''"
-        :message="liveText || bubbleMessage"
-      />
+      <!-- 手动关闭：流式中关掉的这一轮不再被后续 chunk 顶开（useBubbleDismiss） -->
+      <SpeechBubble :visible="hubBubble.visible.value" :message="liveText || bubbleMessage" @close="hubBubble.dismiss(); clearBubbleMessage()" />
       <!-- Live2D 名牌 -->
       <Transition name="badge-fade">
         <div v-if="isAutoVoiceMode" class="model-badge">

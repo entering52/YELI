@@ -228,6 +228,8 @@ pub enum FrontendCmd {
     },
     /// Agent 空间挂载握手：取走冷启动期间暂存的查看请求
     GetPendingTaskView,
+    /// 设置页「退出夜璃」前的只读查询：运行中的委托数 + 正在执行的目标数
+    RunningWorkSummary,
     TryAcquireWriter {
         session_id: String,
     },
@@ -636,6 +638,7 @@ async fn rpc_handler_impl<R: tauri::Runtime>(
         | FrontendCmd::OrchestratorOpenNative { .. }
         | FrontendCmd::OpenTaskView { .. }
         | FrontendCmd::GetPendingTaskView
+        | FrontendCmd::RunningWorkSummary
         | FrontendCmd::TryAcquireWriter { .. }
         | FrontendCmd::SetPending { .. }
         | FrontendCmd::ReleaseWriter { .. }

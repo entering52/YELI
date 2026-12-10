@@ -177,6 +177,7 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-10 | **P1 交互闭环**：① `FrontendCmd::RunningWorkSummary`（ACL 仅 settings，路由 `rpc/orchestrator.rs`，计数实现 `session_loop/commands.rs::active_goal_count`），见「多 Agent 委托升级新增契约」表；② 新增前端内部总线 `deskpet://chat-reply`（`EVENT_DESKPET_CHAT_REPLY`，Rust 不 emit，登记只为两侧拼写对账），载荷 `{relayId, phase: streaming\|done\|error\|cancelled, text}`；`deskpet://chat-message` 载荷由裸字符串改为 `{relayId, text}`（不保留旧形状）。 |
 | 2026-12-10 | **`tool://confirm-required` 载荷增 `timeoutSecs`（P0-B）**：`ToolConfirmRequiredPayload.timeout_secs`（必填，秒）为 Rust 本次等待应答的真实上限：二值确认门 / 越界访问 / 子代理权限 30，ask 表单态 600，ts-rs 绑定重新导出。前端两个弹窗按 `toolCallId` 排队、按 `tool://confirm-resolved` 精确出队。事件名与命令无增减。 |
 | 2026-12-10 | **P0-A 失败任务可达可读**：`FrontendCmd` 新增 `OpenTaskView{taskId, view?}`（ACL 仅 hub）与 `GetPendingTaskView`（ACL 仅 agent-space），路由 `rpc/orchestrator.rs`，实现在 `ai_chat/tools/task_view.rs`（与 LLM `task` view action 共用）。`DelegationSessionRecord` 增 `errors`（始终序列化）、`diagnostic?`、`failure_stage?`，ts-rs 绑定重新导出；`orchestrator://task-session` 载荷随之带上终态归因，派发前失败也会广播一次。事件名数量不变。 |
 | 2026-12-07 | **阶段四：IM 网关整体下沉 Rust，IM 控制面改强类型 RPC，删除前端 IM 运行时与孤儿 IPC 链**。① `FrontendCmd` 新增 `ImStart/ImStop/ImRestart/ImRequestStatus/ImLogin/ImLoginPoll/ImLoginInput/ImLoginCancel/ImPairingConfirm`（ACL 仅 settings，`rpc/im.rs`）；② 删除 9 个前端→Rust 控制事件常量与 `EVENT_IM_SEND_REQUEST`；③ 删除 `ws_connect/ws_send/ws_close`、`push_im_message`、`im_send_result` 三组 Tauri 命令（及 `WsManager` / `ImSendWaiters` / `@tauri-apps/plugin-http` / `http:default`），`im::ws::validate_ws_url` 门禁与唯一出站入口 `connect_validated` 保留；④ **审计第一批**：移除 `ImGetChannelSecrets`（IM 密钥回传面，连同 ACL 规则、前端 `imGetChannelSecrets`/`getImChannelSecrets`、ts-rs 绑定），反序列化拒绝旧线格式有测试锁住；⑤ `im://login-prompt` 的 `promptUrl` 改为二维码内容串（Rust 不渲染图片）。 |
@@ -218,6 +219,7 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 | `orchestratorOpenNative` | `{taskId}` | `OpenNativeHint` | 推导原生工作界面动作；program/args 由 Rust 白名单拼装，前端不得自拼命令 |
 | `openTaskView`（2026-12-10，ACL 仅 hub） | `{taskId, view?}` | `string`（回执说明） | 主窗委托面板定位任务：暂存请求 → show/focus Agent 空间 → 发 `orchestrator://task-view` → 等同 `request_id` 回执（15s）；与 `task` 工具 view action 同一入口 |
 | `getPendingTaskView`（2026-12-10，ACL 仅 agent-space） | — | `TaskViewRequest \| null` | 冷启动握手：Agent 空间订阅 task-view 后取走暂存请求（取走即清空，过期丢弃） |
+| `runningWorkSummary`（2026-12-10，ACL 仅 settings） | — | `{runningDelegations, activeGoals}` | 「退出夜璃」前的只读计数：`ProcessManager::list_active().len()` + 全线程 `goal_engine.active` 且状态 Active/Running 的目标数（暂停栈不计）；不建线程、不改状态；状态未装配报 `Internal`，绝不回 0 冒充「没有任务」 |
 
 **新增事件**（events.rs ↔ src/types/events.ts 镜像）：
 

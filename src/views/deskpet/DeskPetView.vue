@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { emit, listen } from '@tauri-apps/api/event'
+import { listen } from '@tauri-apps/api/event'
 import { createUnlistenRegistry } from '@/composables/useTauriEvents'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { EVENT } from '@/types/events'
@@ -23,12 +23,20 @@ import { broadcastEmotion } from '@/api/emotion'
 import { onDpiChanged } from '@/api/events'
 import type { ModelLoadState } from '@/live2d/index'
 import ConfigDegradedBanner from '@/components/ConfigDegradedBanner.vue'
+import SpeechBubble from '@/components/SpeechBubble.vue'
+import { useDeskPetBubble } from '@/composables/useDeskPetBubble'
+import { useClickThroughGate } from '@/composables/useClickThroughGate'
 
 const appWindow = getCurrentWindow()
 
 // ── Composables ──
 const { live2dCanvas, getManager, loadRegistry, initEngine, setupModelChangeListener } = useLive2D()
-const { chatInputText, sendMessage, triggerSpeechBubble } = useChat()
+const { chatInputText, sendMessage, triggerSpeechBubble, liveText, liveEntryId, bubbleMessage, clearBubbleMessage } = useChat()
+// 气泡：本窗口提示/语音回合 + hub 转发回合的回流（正在思考 → 流式 → 终态自动收起）
+const deskBubble = useDeskPetBubble({ liveText, liveEntryId, bubbleMessage, clearBubbleMessage })
+// 点击穿透：命中模型或指针停在气泡上都临时接管鼠标；气泡隐藏时松开它占的那一份
+const clickThrough = useClickThroughGate(setClickThrough)
+watch(deskBubble.visible, (v) => { if (!v) clickThrough.setBubbleHover(false) })
 const { loadTtsConfig } = useTTS()
 const { isAutoVoiceMode, startAutoVoice, stopAutoVoice } = useRecorder()
 // 情绪 → 表情/动作 唯一入口（2026-09-20 收口遗留 #2：桌宠此前完全不接 EMOTION_TRIGGER，
@@ -227,13 +235,12 @@ const togglePin = async () => {
   }
 }
 
-// ── 简易对话发送 ──
+// ── 简易对话发送（转发给 hub 执行；「正在思考...」与回流渲染在 useDeskPetBubble）──
 const sendDeskPetChat = async () => {
   const text = chatText.value.trim()
   if (!text) return
-  await emit(EVENT.DESKPET_CHAT_MESSAGE, text)
-  triggerSpeechBubble('正在思考...', 99999)
   chatText.value = ''
+  await deskBubble.send(text)
 }
 
 // ── 生命周期 ──
@@ -260,6 +267,8 @@ onMounted(async () => {
       getManager()?.fitAndCenterModel()
     })
   )
+  // hub 转发回合的回流（同样不 await：注册失败只作废这一路，不带走下面的 initEngine）
+  listeners.track(deskBubble.listenReplies())
 
   modelState.value = 'loading'
   try {
@@ -299,8 +308,7 @@ onMounted(async () => {
   // 确保窗口阴影已禁用（useDeskPet 创建窗口时已调用，此处兜底）
   try { await appWindow.setShadow(false) } catch (e) { console.warn('[deskpet] 兜底 setShadow(false) 失败，窗口可能残留阴影边框:', e); }
 
-  // ── 点击穿透 Hit-Testing (R1.1.2, R6.5.2) ──
-  let wasHit = false
+  // ── 点击穿透 Hit-Testing (R1.1.2, R6.5.2)：结果交给 clickThrough 闸门，与气泡悬停合并判断 ──
   let lastHitCheck = 0
   const modelArea = document.querySelector('.model-area') as HTMLElement | null
   if (modelArea) {
@@ -318,12 +326,8 @@ onMounted(async () => {
       const cssY = event.clientY - rect.top
 
       const result = testModelHitCss(model, cssX, cssY)
-      if (result.isHit !== wasHit) {
-        wasHit = result.isHit
-        // 命中模型 → 不忽略鼠标事件 (enabled=false → 不穿透)
-        // 未命中模型 → 忽略鼠标事件 (enabled=true → 穿透)
-        setClickThrough(!result.isHit).catch((e) => { console.warn('[deskpet] 点击穿透切换失败，鼠标事件可能卡在上一状态（点不动或挡住桌面）:', e); })
-      }
+      // 命中模型 → 不穿透；未命中 → 穿透（气泡悬停期间闸门保持不穿透，变化才打 IPC）
+      clickThrough.setModelHit(result.isHit)
     }
     modelArea.addEventListener('mousemove', onMouseMove, { passive: true })
     const removeMouseMove = (): void => { modelArea.removeEventListener('mousemove', onMouseMove) }
@@ -376,6 +380,14 @@ onUnmounted(() => {
         <span class="dp-error-text">加载失败</span>
       </div>
     </div>
+
+    <!-- 角色气泡（与 hub 共用）：悬停时临时关闭点击穿透，鼠标事件在气泡内截住不落到模型拖拽热区 -->
+    <SpeechBubble
+      :visible="deskBubble.visible.value"
+      :message="deskBubble.message.value"
+      @close="deskBubble.close()"
+      @hover="clickThrough.setBubbleHover"
+    />
 
     <!-- 右侧悬浮按钮组 -->
     <div class="action-buttons">
