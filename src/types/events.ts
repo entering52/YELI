@@ -129,6 +129,8 @@ export const EVENT = {
   GIT_HISTORY_CHANGED: 'git-history://changed',
   /** 技能进化暂存区变化（harvest/adopt/discard 后广播）——进化面板重取 staging */
   EVOLUTION_CHANGED: 'evolution://changed',
+  /** yeli_window 工具窗口控制（Rust → hub；payload 见 useYeliWindowControl.ts） */
+  YELI_WINDOW_CONTROL: 'yeli://window-control',
   /** 插件状态变化（安装/启停/装卸，payload { id }）——PluginManagerView 刷新 */
   PLUGIN_CHANGED: 'plugin://changed',
   /** 插件后端进程日志行（payload { pluginId, line }）——插件日志面板 */

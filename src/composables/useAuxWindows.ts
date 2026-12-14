@@ -9,6 +9,10 @@ import type { UseWindowManagerOptions } from '@/composables/useWindowManager'
 import { WINDOW_LABELS } from '@/core/windowLabels'
 import { WINDOW_SIZES } from '@/core/windowSizes'
 import { prewarmFloatOverlay } from '@/api/window'
+import { listen } from '@tauri-apps/api/event'
+import { EVENT } from '@/types/events'
+import { useDeskPet } from '@/composables/useDeskPet'
+import { handleYeliWindowControl, type YeliWindowControlPayload } from '@/composables/useYeliWindowControl'
 
 interface AuxWindowSpec extends UseWindowManagerOptions {
   label: string
@@ -45,22 +49,35 @@ const AUX_WINDOW_SPECS: readonly AuxWindowSpec[] = [SETTINGS_SPEC, CHAT_ROOM_SPE
 /** 三个常规窗口的打开入口 + 真实可见状态（`visible`，只读）。在组件内调用时顺带订阅「本窗重新获得焦点」：
  *  主窗失焦期间别的窗口被隐藏 / 最小化，回到主窗时统一重读一次，快捷按钮的高亮不会停在过时状态。 */
 export function useAuxWindows() {
+  const settings = useWindowManager(SETTINGS_SPEC.label, '/', SETTINGS_SPEC)
+  const chatRoom = useWindowManager(CHAT_ROOM_SPEC.label, '/', CHAT_ROOM_SPEC)
+  const agent = useWindowManager(AGENT_SPACE_SPEC.label, '/', AGENT_SPACE_SPEC)
+  const { createDeskPetWindow, closeDeskPetWindow } = useDeskPet()
   if (getCurrentInstance()) {
     let unlisten: (() => void) | null = null
+    let unlistenControl: (() => void) | null = null
     let gone = false
     onMounted(() => {
       try {
         void getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) refreshWindowVisibility() })
           .then(u => { if (gone) u(); else unlisten = u }, (e) => { console.warn('[window] 主窗焦点订阅失败，快捷按钮高亮只随目标窗口自身事件更新:', e) })
       } catch (e) { console.warn('[window] 主窗焦点订阅不可用:', e) }
+      try {
+        const deps = {
+          openSettings: () => settings.open(),
+          openChatRoom: () => chatRoom.open(),
+          openAgent: () => agent.open(),
+          createDeskPet: createDeskPetWindow,
+          closeDeskPet: closeDeskPetWindow,
+        }
+        void listen<YeliWindowControlPayload>(EVENT.YELI_WINDOW_CONTROL, (event) => {
+          void handleYeliWindowControl(event.payload, deps).catch((e) => { console.warn('[window-control] 处理失败:', e) })
+        }).then(u => { if (gone) u(); else unlistenControl = u }, (e) => { console.warn('[window-control] 事件订阅失败:', e) })
+      } catch (e) { console.warn('[window-control] 事件订阅不可用:', e) }
     })
-    onUnmounted(() => { gone = true; unlisten?.() })
+    onUnmounted(() => { gone = true; unlisten?.(); unlistenControl?.() })
   }
-  return {
-    settings: useWindowManager(SETTINGS_SPEC.label, '/', SETTINGS_SPEC),
-    chatRoom: useWindowManager(CHAT_ROOM_SPEC.label, '/', CHAT_ROOM_SPEC),
-    agent: useWindowManager(AGENT_SPACE_SPEC.label, '/', AGENT_SPACE_SPEC),
-  }
+  return { settings, chatRoom, agent }
 }
 
 /**

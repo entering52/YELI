@@ -1,4 +1,4 @@
-//! 回合请求的工具集收窄：日常档 = 15 件套 + 本机委派（bash|shell 按 `exec.backend` 互斥），
+//! 回合请求的工具集收窄：日常档 = 16 件套 + 本机委派（bash|shell 按 `exec.backend` 互斥），
 //! IM 远程回合不含命令行工具，工作档不动前端工具表（全量注入在 agent_loop）。
 
 use super::*;
@@ -109,7 +109,7 @@ async fn minimal_turn_tools_are_daily_roster_plus_delegates_and_im_has_no_comman
     for (backend, exec) in [("git-bash", "bash"), ("powershell", "shell")] {
         cm.set("exec.backend", backend).unwrap();
 
-        // 本地日常（Minimal）：15 件套（命令行槽位二选一）+ 委派；前端其它工具丢弃
+        // 本地日常（Minimal）：16 件套（命令行槽位二选一）+ 委派；前端其它工具丢弃
         let input = make_input(chat(AgentMode::Minimal));
         let req = build_request(&sess, &handle, &input, &ctx, &[], &[input.turn_id.clone()])
             .await
@@ -130,13 +130,14 @@ async fn minimal_turn_tools_are_daily_roster_plus_delegates_and_im_has_no_comman
             "speak",
             "websearch",
             "read_console",
+            "yeli_window",
             "delegate_to_opencode",
         ];
         want.sort_unstable();
         assert_eq!(
             sorted_names(&req),
             want,
-            "{backend}: 日常 = 15 件套 + delegate_to_*"
+            "{backend}: 日常 = 16 件套 + delegate_to_*"
         );
         assert!(
             req.tools_curated,
@@ -185,7 +186,8 @@ async fn minimal_turn_tools_are_daily_roster_plus_delegates_and_im_has_no_comman
                 "todo",
                 "vision",
                 "websearch",
-                "write"
+                "write",
+                "yeli_window"
             ],
             "{backend}: IM 不含命令行工具"
         );

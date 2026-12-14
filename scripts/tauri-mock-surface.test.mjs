@@ -132,13 +132,7 @@ function judge(files, factoryKeys, read) {
 }
 
 // 量到但**不红**的缺口：每条必须带 why，且必须仍被量到（修掉了还留着 = 陈旧，红）。
-const REGISTERED = [
-  {
-    mod: '@tauri-apps/api/window', name: 'primaryMonitor', file: 'src/composables/useDeskPet.ts',
-    why: '桌宠初始位置的回退分支（catch { /* 默认值 */ } ⇒ 恒落 (100,100)）。要修就得连「按 ' +
-      'workArea 右下角摆放」这条行为一起测，而 useDeskPet 一个测试都没有 ⇒ 只补 mock 键是装饰性的。',
-  },
-]
+const REGISTERED = []
 
 const SETUP = setupFiles()
 const FACTORY = new Map()

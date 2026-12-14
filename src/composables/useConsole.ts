@@ -224,7 +224,7 @@ export function useConsole() {
     // 4. 本地产生的 error/warning 上报 Rust 环形缓冲（read_console 可检索）；
     //    仅本地 addLog 路径上报——BROADCAST_LOG 监听直接写 logs，不回传，避免死循环。
     if (level === 'error' || level === 'warning') {
-      void pushConsoleLog(level, source, message).catch(() => {});
+      void pushConsoleLog(level, source, message).catch((e) => { originalWarn('[Console] 日志上报失败:', e) });
     }
   };
 

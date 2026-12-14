@@ -465,6 +465,10 @@ pub const EVENT_EVOLUTION_CHANGED: &str = "evolution://changed";
 /// 浮窗展示一条内容（`float_window` 工具下发；payload 见该模块 `FloatShowPayload`）
 pub const EVENT_FLOAT_SHOW: &str = "float://show";
 
+/// `yeli_window` 工具窗口控制（Rust → hub）：未建窗时请求建窗/聚焦，或操作后请求刷新可见状态。
+/// payload: `{ target, action, position, x, y }`（camelCase 字段名，action 为 open/focus/refresh）。
+pub const EVENT_YELI_WINDOW_CONTROL: &str = "yeli://window-control";
+
 /// `goal://decomposition` 的单个步骤（wire：id + title）
 #[derive(Clone, serde::Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

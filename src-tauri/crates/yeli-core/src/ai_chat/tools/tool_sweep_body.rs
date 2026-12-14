@@ -20,6 +20,7 @@ pub(super) const SWEPT_EMBODIMENT_TOOLS: &[&str] = &[
     "desktop_task",
     "evolution_decide",
     "read_console",
+    "yeli_window",
 ];
 
 #[tokio::test]
@@ -136,6 +137,47 @@ async fn sweep_read_console_query_no_match() {
     .expect("read_console 应成功返回");
     assert!(out.contains("未找到匹配的日志"), "out={out}");
     assert!(out.contains("缓冲共"), "应附缓冲统计: {out}");
+    cleanup(&app);
+}
+
+// ── yeli_window（夜璃自身窗口控制，2026-12-14 Step 4）─────────────────────────
+#[tokio::test]
+async fn sweep_yeli_window_list_and_unopened() {
+    let (_app, app) = sweep_app("com.yeli.sweep.yeli_window");
+    let ws = tempfile::tempdir().unwrap();
+    let ws_path = ws.path().to_string_lossy().to_string();
+    let out = call(&app, "yeli_window", r#"{"action":"list"}"#, &ws_path)
+        .await
+        .expect("list 应成功");
+    for label in [
+        "hub",
+        "settings",
+        "chat-room",
+        "console-room",
+        "agent-space",
+        "anima-starmap",
+        "deskpet",
+    ] {
+        assert!(out.contains(label), "list 缺少 {label}: {out}");
+    }
+    let err = call(
+        &app,
+        "yeli_window",
+        r#"{"action":"move","target":"settings","position":"center"}"#,
+        &ws_path,
+    )
+    .await
+    .expect_err("未建窗 move 应报错");
+    assert!(err.contains("尚未打开"), "err={err}");
+    let out = call(
+        &app,
+        "yeli_window",
+        r#"{"action":"open","target":"settings","position":"center"}"#,
+        &ws_path,
+    )
+    .await
+    .expect("未建窗 open 应通知 hub");
+    assert!(out.contains("已通知 hub"), "out={out}");
     cleanup(&app);
 }
 

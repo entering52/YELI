@@ -1,31 +1,9 @@
 <script setup lang="ts">
 // 设置中心 · 关于页（2026-12-08 UI 优化 Step 2：从 SettingsView.vue 抽出，外壳只留导航与 Tab 路由）。
-import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { createWebviewWindow } from '@/composables/useWindowManager'
-import { WINDOW_LABELS } from '@/core/windowLabels'
-import { WINDOW_SIZES } from '@/core/windowSizes'
+import { openConsoleRoomWindow } from '@/core/auxWindowOpeners'
 
 const openConsole = async () => {
-  try {
-    const consoleWin = await WebviewWindow.getByLabel(WINDOW_LABELS.consoleRoom)
-    if (consoleWin) {
-      // 统一恢复链（2026-08-26）：unminimize→show→focus；死句柄关掉重建
-      try {
-        await consoleWin.unminimize().catch((e) => { console.warn('[settings] 日志中心 unminimize 失败，继续走 show/focus:', e); })
-        await consoleWin.show()
-        await consoleWin.setFocus()
-        return
-      } catch (e) { console.warn('[settings] 日志中心句柄已死且 close 也失败：窗口既没恢复也没销毁，重建可能被拒:', e); await consoleWin.close().catch((e2) => { console.error('[settings] 日志中心 close 失败:', e2); }); }
-    }
-    // 走收口：restore 在 tauri://created 之后才执行（批次 247 —— 原先紧跟 new 的 restore
-    // 跑在 Rust 注册 label 之前，日志实测 "窗口不存在（调用过早或 label 拼错）"，位置存档必丢）
-    await createWebviewWindow(WINDOW_LABELS.consoleRoom, {
-      url: '/', title: '夜璃 日志中心',
-      ...WINDOW_SIZES.consoleRoom,
-      decorations: true, transparent: false,
-      resizable: true, center: true, visible: false,
-    })
-  } catch (e) { console.warn('获取日志窗口失败:', e) }
+  await openConsoleRoomWindow()
 }
 </script>
 

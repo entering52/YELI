@@ -5,13 +5,10 @@
 //   · 引擎与数据  —— 语义嵌入引擎 + 导出记忆 + 底部独立的「危险操作区」
 // 三个子视图都用 v-show 保活：切换子 Tab 不丢检索结果、筛选条件与编辑中的内容。
 import { ref, nextTick, onMounted, onUnmounted } from 'vue'
-import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { listen } from '@tauri-apps/api/event'
 import { useRustConfig } from '@/composables/useRustConfig'
 import { createUnlistenRegistry } from '@/composables/useTauriEvents'
-import { createWebviewWindow } from '@/composables/useWindowManager'
-import { WINDOW_LABELS } from '@/core/windowLabels'
-import { WINDOW_SIZES } from '@/core/windowSizes'
+import { openStarmapWindow } from '@/core/auxWindowOpeners'
 // 记忆配色唯一来源（Q6(f)）：列表 orb 与星图节点同一函数，防两处手抄公式再次漂移
 import { memoryOrbColor, memoryOrbBorder } from '@/core/memoryColor'
 import { EVENT } from '@/types/events'
@@ -171,27 +168,7 @@ void refreshStarmapConfig()
 
 /** v1.3 记忆星图 — 独立可视化窗口（透明圆角 + 深色画布 + 首帧后统一 show 防白闪） */
 const openStarmap = async () => {
-  try {
-    const existing = await WebviewWindow.getByLabel(WINDOW_LABELS.animaStarmap)
-    if (existing) {
-      // 统一恢复链（2026-08-26）：unminimize→show→focus；死句柄关掉重建
-      try {
-        await existing.unminimize().catch((e) => { console.warn('[settings] 记忆星图 unminimize 失败，继续走 show/focus:', e); })
-        await existing.show()
-        await existing.setFocus()
-        return
-      } catch (e) { console.warn('[settings] 记忆星图句柄已死且 close 也失败：窗口既没恢复也没销毁:', e); await existing.close().catch((e2) => { console.error('[settings] 记忆星图 close 失败:', e2); }); }
-    }
-    // 同日志中心：位置恢复由收口在 created 后统一执行，视图层不再自己抢跑
-    const win = await createWebviewWindow(WINDOW_LABELS.animaStarmap, {
-      url: '/', title: '夜璃 · 记忆星图',
-      ...WINDOW_SIZES.animaStarmap,
-      decorations: false, transparent: true,
-      resizable: true, center: true, visible: false,
-      shadow: false, // 玻璃圆角窗口：禁用系统阴影（对齐 hub/settings/chat 透明窗口）
-    })
-    setTimeout(() => { void win.setShadow(false).catch((e) => { console.warn('[settings] 记忆星图 setShadow(false) 失败，可能残留系统阴影边框:', e); }) }, 100)
-  } catch (e) { console.warn('获取记忆星图窗口失败:', e) }
+  await openStarmapWindow()
 }
 
 onMounted(async () => {

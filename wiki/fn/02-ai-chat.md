@@ -1,6 +1,6 @@
 # FN-02 · AI 对话管线（yeli-core/ai\_chat）
 
-> 模块级文档：[04-AI对话管线](../04-AI对话管线.md)（含主流程 flowchart、工具循环时序图、30 个内置工具目录表）
+> 模块级文档：[04-AI对话管线](../04-AI对话管线.md)（含主流程 flowchart、工具循环时序图、31 个内置工具目录表）
 > 数据流：`session_loop → run_chat_stream →（SSE 解析 → 事件发射 → run_agent_loop）→ persist_successful_turn`
 
 ## 2026-11-23：思考分段落库与表情定位
@@ -100,13 +100,13 @@ goal_proposal_fragment(mode, turn_kind)   ←─ 仅 Full + Normal，插在准�
 
 * **优先级靠结构，不靠自我声明**：由 ① 通道分离（准则在人设层**之后**的前导 system 块）② 注入处标注（人设层被 `<persona source="user-editable">` 包裹，见 [FN-06](06-前端-api-core.md)）两处结构保证。
 * **稳定性即缓存命中率**：产出不含时间/路径/记忆/工作区，两档逐字节相同、同一 `turn_kind` 逐字节稳定；任何动态内容都不得写进本模块（单测 `test_no_dynamic_content_in_prompt` 锚定）。当前时间由 `runtime/turn.rs::build_time_block()` 生成并放进 `dynamic_tail`。
-* **档位命名**：`AgentMode` 只有 `Minimal`（UI「日常」，默认，serde `"minimal"`）与 `Full`（UI「工作」，`"full"`）两档；`ToolMeta.minimal` 标记日常集成员（2026-12-14 起 14 件套：exec 槽位 + memory + memory_write + todo + ask + evolution_decide + send_sticker + read + glob + edit + write + vision + speak + websearch）。
+* **档位命名**：`AgentMode` 只有 `Minimal`（UI「日常」，默认，serde `"minimal"`）与 `Full`（UI「工作」，`"full"`）两档；`ToolMeta.minimal` 标记日常集成员（2026-12-14 起 16 件套：exec 槽位 + memory + memory_write + todo + ask + evolution_decide + send_sticker + read + glob + edit + write + vision + speak + websearch + read_console + yeli_window）。
 * **防漂移**：反向断言 `test_referenced_tool_names_exist_in_catalog`（准则里显式提到的工具名必须在目录中存在）；`delegate_to_*` 不入该表（委托线工具，由 `runtime::agent_loop` 按本机可用性动态下发）。
 
 ## ~~tool_loop.rs~~ → 已迁至 `runtime/agent_loop.rs`（2026-09-17）
 
 Agent Loop（工具循环 + 批执行 + 反馈轮 + MCP 工具侧助手）整体迁入 runtime，函数表见 [FN-03](03-runtime-session-loop.md)。
-只搬文件归属，**代码逐字未改**；`ai_chat/tools/` 的 30 个内置工具实现不在此列（仍属本文件管辖）。
+只搬文件归属，**代码逐字未改**；`ai_chat/tools/` 的 31 个内置工具实现不在此列（仍属本文件管辖）。
 ## types.rs — wire 类型与运行时小部件
 
 | 函数/类型                                                                                                          | 作用                                                                    | 上游                       | 下游                                         |
@@ -132,6 +132,7 @@ Agent Loop（工具循环 + 批执行 + 反馈轮 + MCP 工具侧助手）整体
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-14 | **Step 4：新增 `yeli_window` 自主窗口控制与屏幕定位工具**：`yeli_window.rs`（Safe/minimal/非并发/非汇报放行；list/open/close/focus/move；7 窗口；位置预设与边界钳制纯函数；未建窗经 `yeli://window-control` 通知 hub）；内置工具 30 → 31、catalog 31 → 32、日常集 15 → 16（IM 15 件）。 |
 | 2026-12-14 | **Step 3：错误报告链路升级 + `read_console` 日志自省工具**：`sanitize_log_message` 截断 200 → 2000；新增 `read_console.rs`（500 条环形缓冲、脱敏+2000 字截断、level/query/limit 过滤）并登记进 `TOOL_CATALOG`/`builtin_tool_definitions`/`execute_builtin_tool` 与日常集（15 件套；IM 14 件）；内置工具总数 29 → 30，catalog 31 条；`tool_sweep_body` 增巡检用例。 |
 | 2026-12-14 | **日常集扩容 + `config` 工具凭据隔离黑名单**：`read`/`glob`/`edit`/`write`/`websearch` 的 `ToolMeta.minimal` 与 `vision`/`speak` 的 `META.minimal` 改 true，日常集 7 → 14 件套（IM 13 件仍剔除命令行）；`config_tool.rs` 删静态可写白名单，改为 `SENSITIVE_KEY_PREFIXES` + `CONFIG_SET_DENY_KEYS`（`mcp.configs`/`providers.list`）黑名单隔离，其余配置可写；目录 `[可写]` 标记与工具描述同步。 |
 | 2026-12-10 | **确认载荷下发真实超时（P0-B）**：`events::ToolConfirmRequiredPayload` 新增 `timeout_secs: u64`（TS `timeoutSecs: number`，必填）。`tools/approval.rs` 新增 `CONFIRM_TIMEOUT_SECS = 30`（二值确认门与越界访问门），表单态用 `ask_tools::ASK_FORM_TIMEOUT_SECS = 600`，构造载荷时传入实际 `wait_secs`；`orchestrator/acp/permission_asker.rs` 子代理权限弹窗共用同一常量（等待与日志文案不再写死 30）。回归：`dispatch_bash_and_ask.rs` 两条断言载荷 30 / 600，`permission_asker.rs` 新增载荷 + 批准往返测试。前端排队与倒计时见 [FN-07](07-前端-composables-views.md)。 |
@@ -192,7 +193,7 @@ Agent Loop（工具循环 + 批执行 + 反馈轮 + MCP 工具侧助手）整体
 
 ## tools/mod.rs — 工具目录（单一真相源）
 
-`TOOL_CATALOG`（`ToolMeta`：danger/concurrent/report\_safe/minimal/timeout/retry）是工具分类知识唯一来源（共 31 条 = 30 内置 + `memory`）；**新增工具只改两处**：目录加一行 + `builtin_tool_definitions()` 加一个定义。多能力工具（`task`/`config`/`skill`/`mcp`/`vision`/`exec_job`）是单一 `action` 入口，目录里 `danger` 取最严的 Confirm 兜底，实际等级由 `effective_danger_level` 按 action 判定。
+`TOOL_CATALOG`（`ToolMeta`：danger/concurrent/report\_safe/minimal/timeout/retry）是工具分类知识唯一来源（共 32 条 = 31 内置 + `memory`）；**新增工具只改两处**：目录加一行 + `builtin_tool_definitions()` 加一个定义。多能力工具（`task`/`config`/`skill`/`mcp`/`vision`/`exec_job`）是单一 `action` 入口，目录里 `danger` 取最严的 Confirm 兜底，实际等级由 `effective_danger_level` 按 action 判定。
 
 | 函数                                                                                           | 作用                                                                                            | 上游                              | 下游      |
 | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------- | ------- |
@@ -202,9 +203,9 @@ Agent Loop（工具循环 + 批执行 + 反馈轮 + MCP 工具侧助手）整体
 | `is_report_turn_safe(name)` / `is_report_turn_call_safe(name, args)` / `report_safe_actions(name)` | 汇报型回合（HiddenReport/GoalCompletionReport）放行判定：先按名（`report_safe`），再对 `task`/`config`/`skill` 用 `report_safe_actions` 收窄到只读 action（task→list/get/output/wait，config→get，skill→list/load；缺省/未知 action 拒绝）；`mcp`/`vision`/`media_image` 整体不放行；stream 注入过滤与 dispatch 收窄共用 | stream.rs / agent_loop.rs       | —  |
 | `tool_timeout_secs(name)`                                                                    | 分级硬超时（快检索 60s/网络 150s/记忆图像 120s/未知 120s）；自管类（bash/shell/`task` 的 wait/ask）返回 0 = 不包裹             | `run_agent_loop`             | —     |
 | `tool_retry_on_timeout(name)`                                                                | 只读工具超时重试判定（写/执行类永不重试）                                                                         | `run_agent_loop`             | —       |
-| `minimal_tool_definitions(kind)` / `select_exec_tool(defs, kind)` / `local_minimal_tools(frontend_tools, kind)` / `remote_minimal_tool_definitions()` | **日常档（`AgentMode::Minimal`）工具集**：由 `ToolMeta.minimal` 标记派生 14 件套（`bash` 或 `shell` + `memory` + `memory_write` + `todo` + `ask` + `evolution_decide` + `send_sticker` + `read` + `glob` + `edit` + `write` + `vision` + `speak` + `websearch`），`select_exec_tool` 按 `exec.backend` 对应的 `ExecBackendKind` 互斥只留一个命令行工具；`local_minimal_tools` 在其上叠加前端传入的本机可用 `delegate_to_*`（其余前端工具丢弃、重名去重）；`remote_minimal_tool_definitions` 供 IM（QQ/微信）远程回合，**剔除命令行工具**且不带委派 | turn.rs build_request、IM 回合 | —       |
+| `minimal_tool_definitions(kind)` / `select_exec_tool(defs, kind)` / `local_minimal_tools(frontend_tools, kind)` / `remote_minimal_tool_definitions()` | **日常档（`AgentMode::Minimal`）工具集**：由 `ToolMeta.minimal` 标记派生 16 件套（`bash` 或 `shell` + `memory` + `memory_write` + `todo` + `ask` + `evolution_decide` + `send_sticker` + `read` + `glob` + `edit` + `write` + `vision` + `speak` + `websearch` + `read_console` + `yeli_window`），`select_exec_tool` 按 `exec.backend` 对应的 `ExecBackendKind` 互斥只留一个命令行工具；`local_minimal_tools` 在其上叠加前端传入的本机可用 `delegate_to_*`（其余前端工具丢弃、重名去重）；`remote_minimal_tool_definitions` 供 IM（QQ/微信）远程回合，**剔除命令行工具**且不带委派 | turn.rs build_request、IM 回合 | —       |
 | `recall_tool_definitions()`                                                                  | 回忆工具（`memory`）定义——schema 逐字镜像前端；**不进 builtin**（避免双份注入）。`memory` 是语义蒸馏记忆 + 对话原文融合的**单一回忆入口**（2026-12-06 起）：默认检索语义蒸馏记忆库；`exact:true` 或传 `session`（`"all"` 全部会话 / `"current"` 仅当前会话 / 具体 session id）/ `around` 时并入逐字原文检索，查找顺序：先看自己上下文里已有的消息，再当前会话，最后全量。input_schema 含 `query`/`exact`/`session`/`role`/`limit`/`around`（默认值/上限与 Rust 执行器 `execute_recall_tool`、两份 TS 镜像逐字一致）；`memory.limit.default = 5`（= `retrieval::TOOL_DEFAULT_TOP_K`） | `memory` 回忆通道 | — |
-| `builtin_tool_definitions()`                                                                 | 全量 30 个内置工具 schema（各工具模块的 `tool_definition()` / `image_tool_definition()` 等汇总）                                                                  | stream.rs 注入（Full 档）                    | —  |
+| `builtin_tool_definitions()`                                                                 | 全量 31 个内置工具 schema（各工具模块的 `tool_definition()` / `image_tool_definition()` 等汇总）                                                                  | stream.rs 注入（Full 档）                    | —  |
 | `execute_builtin_tool(app, name, args, session_id, workspace, pre_approved, turn_kind, ...)` | 内置工具分发入口：按名称路由到各 \*\_tools.rs 执行器；`pre_approved` 跳过 bash 第二道门；`turn_kind` 用于 goal\_control 防护 | `run_agent_loop`             | 各工具实现文件 |
 | `confirm_gate_policy(name)` / `is_session_grantable(tool)` | **工具级确认门策略单一真相源**（2026-09-12 引入）：`ask`/`im\_send` = 无条件门 + 不可 grant；`bash`/`shell` = 非无条件但不可 grant（命令类改走逐条白名单）；其余 Confirm 工具 = 可会话 grant。策略随 `ToolConfirmRequiredPayload.session_grantable` 下发，前端不按工具名硬编码；壳层 `GrantToolApproval` 据此拒绝死授权 | `run_agent_loop` Confirm 段（危险等级取 `effective_danger_level(name, args)`）、`execute_exec_tool` 兜底、rpc.rs 壳层校验 | `SessionGrants` |
 
@@ -219,6 +220,7 @@ Agent Loop（工具循环 + 批执行 + 反馈轮 + MCP 工具侧助手）整体
 | `exec_job.rs` / `approval.rs` | `exec_job`（`execute_exec_job`，`action=list/output/kill`，管理转后台的命令任务；list/output Safe、kill Confirm 由 `effective_danger_level` 按参数分流；`action_of` 为各合并工具共用的 action 解析）/ 确认门往返（`request_user_approval(_ex)`、`ApprovalOutcome`）| 同上 | `exec_runtime::ExecRuntime::job_*`、`ToolConfirmationWaiters` |
 | `web_tools.rs`                    | `websearch`/`webfetch`（Safe，并行+超时重试，结果进 `ToolResultCache`）                                                                                                                               | 同上                              | reqwest、搜索 API                                 |
 | `read_console.rs`                 | **（2026-12-14 新）** `read_console` 只读日志自省工具（Safe/并行/汇报放行/日常集）：全局 `Mutex<VecDeque<ConsoleLogEntry>>` 500 条环形缓冲；`push_log(level, source, message)` 写入前走 `redact_log_message` + 2000 字截断，`emit_log` 与前端 `PushConsoleLog` 合流；`execute_read_console_tool` 支持 `level`（all/error/warn/info/debug，兼容 warning）、`query` 大小写不敏感子串与 `limit`（默认 50 最大 200），按时间正序输出 `[time] [level] [source] message` 与命中/缓冲统计 |
+| `yeli_window.rs`                  | **（2026-12-14 Step 4 新）** `yeli_window` 夜璃自身窗口控制工具（Safe/日常集/minimal）：`list/open/close/focus/move` 控制 7 个应用窗口；`preset_position`（7 预设 + 16px 边距）、`clamp_to_work_area`（至少 100×60 可见）、`resolve_position`（精确 x/y 优先）纯函数；已存在窗口直接 `hide()/close()/show()/set_focus()/set_position()`，未创建窗口经 `yeli://window-control` 通知 hub 建窗；操作后发 refresh 事件刷新 QuickActions 可见态 |
 | `task_tools.rs`                   | `task` 工具（`tool_definition()`；入口 `execute_task` → `execute_task_action`）：单一 `action` 入口——`create`（Confirm，统一走 Rust 创建以绑定 TodoStore+ProcessManager）/`update`/`stop`（Confirm）/`list`/`get`/`output`/`wait`（240s 上限、500ms 取消轮询）/`view`（Safe；执行体仍在 `task_view.rs`）。`concurrent=false`、`minimal=false`；汇报回合只放行 list/get/output/wait。2026-12-06 起 8 个 task_* 工具合并为 `task`；`delegate_to_*` 内部直连其 create。**2026-10-18**：`summarize_result` 提升为 `pub(crate)` —— 委托终态主动回填（`notification_drainer::apply_terminal_status`）复用同一份结果摘要，不在两处复刻格式                            | 同上                              | `orchestrator`、`TodoStore`                     |
 | `todo.rs`                         | `todo` 工具 + `TodoStore`（计划步骤由 goal 引擎投影进 TodoStore，`plan_clear` 仍是 UI 动作）（`apply`：变更→广播 `todo://changed`→异步持久化；`restore_todo_state` 启动恢复）；Tauri 命令 `get_todo_state`/`todo_edit`（先停子代理再改）；**2026-11-02 定时提醒闭环**：`TodoItem` 增 `remind_at`/`reminded_at`（serde 向后兼容旧快照），`parse_remind_at`（RFC3339/本地格式/epoch 秒）→ `collect_due`（未完结×到期×未提醒）→ `reminder_tick` 30s 扫描经 `show_float` 投递浮窗、成功标 `reminded_at`、被感知门控拦下按 120s 节流重试；调度器 `ensure_reminder_scheduler` 随 `restore_todo_state` 启动（幂等）；能力边界单一事实来源 `harness_prompt::sections::REMINDER_CAPABILITY` 与本实现互为镜像；测试在 `todo_tests.rs`（include! 挂回本模块）                                            | 同上 + 前端 agent-space             | `todo_state` 表、`task`、`float_window`                     |
 | `goal_control.rs`                 | `goal_control` 工具：目标推进/暂停/放弃（turn\_kind 防自控死循环）                                                                                                                                          | 同上                              | `session_loop::goal_engine`                    |

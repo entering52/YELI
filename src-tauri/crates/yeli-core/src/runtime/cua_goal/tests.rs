@@ -218,7 +218,7 @@ async fn revoked_authorization_rejects_next_action_immediately() {
 
     let revoked = Arc::new(AtomicBool::new(false));
     let emergency = EmergencyStop::shared();
-    let mut policy = GuiPolicy::default();
+    let policy = GuiPolicy::default();
     let target = TargetSpec {
         title_contains: Some("记事本".into()),
         process_name: None,

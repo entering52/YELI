@@ -321,7 +321,7 @@ fn test_is_report_turn_kind_matrix() {
 #[test]
 fn test_filter_builtin_tools_for_turn_matrix() {
     let all = crate::ai_chat::tools::builtin_tool_definitions();
-    assert_eq!(all.len(), 30, "新增或删除工具时同步注入矩阵与工具巡检");
+    assert_eq!(all.len(), 31, "新增或删除工具时同步注入矩阵与工具巡检");
 
     // Normal / GoalStep → 全量注入
     for kind in [TurnKind::Normal, TurnKind::GoalStep] {

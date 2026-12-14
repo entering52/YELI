@@ -33,6 +33,7 @@ pub mod task_view;
 pub mod todo;
 pub mod vision;
 pub mod web_tools;
+pub mod yeli_window;
 // 聊天式全工具巡检（仅测试）：模拟 agent 聊天回合驱动全部内置工具
 #[cfg(test)]
 mod tool_sweep;
@@ -303,6 +304,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
     // 合并工具的目录等级取最严的 Confirm，实际等级由 `effective_danger_level` 按 action 细分。
     vision::META,
     read_console::META,
+    yeli_window::META,
     float_window::META,
     live2d_act::META,
     speak::META,
@@ -395,9 +397,8 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
 ];
 
 /// 名称 → 元数据索引（2026-08-24，对齐 codex ToolRegistry 的 HashMap 路由）：
-/// dispatch 热路径每次调用最多查目录 4 处（report_safe / danger / concurrent /
-/// builtin），原线性扫描 36 项 × 4 = 144 次字符串比较；构建期一次 HashMap，
-/// 运行时全部 O(1)。目录为 static，索引不失效。
+/// dispatch 热路径每次查目录 4 处（report_safe/danger/concurrent/builtin），构建期一次
+/// HashMap、运行时全部 O(1)；目录为 static，索引不失效。
 static TOOL_INDEX: std::sync::LazyLock<std::collections::HashMap<&'static str, &'static ToolMeta>> =
     std::sync::LazyLock::new(|| {
         TOOL_CATALOG
@@ -422,12 +423,8 @@ pub fn is_concurrency_safe(name: &str) -> bool {
 }
 
 /// 写确认开关读取（安全修复 2026-09-12：**降级态 fail-closed**）。
-/// 此前 tool_loop 用 `try_state::<ConfigManager<R>>().and_then(get).unwrap_or(false)`，
-/// 把两种完全不同的状态压成同一个 `false`：
-///   ① ConfigManager 不可用（B4 降级态）——**必须按「确认开启」处理**，否则写确认门
-///      静默消失（fail-open：用户在设置里看到开关是开的，实际 Confirm 级工具直执行）；
-///   ② key 未配置——这是逻辑默认 `false`（auto 模式），属正常，不记日志。
-/// 现沿用 `resolve_max_parallel`（tool_loop.rs）的样板：降级显式 warn，未配置静默默认。
+/// 此前把 ConfigManager 不可用（B4 降级态）与 key 未配置（默认 false）压成同一个 `false`：
+/// 降级态必须按「确认开启」处理，否则写确认门静默消失。现降级显式 warn、未配置静默默认。
 /// 放在 tools/mod.rs 而非 tool_loop.rs：`exec_tools` 第二道门也要用，反向 import 会成环。
 pub(crate) fn resolve_confirm_writes<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     match app.try_state::<crate::config::ConfigManager<R>>() {
@@ -729,6 +726,7 @@ pub async fn execute_builtin_tool<R: tauri::Runtime>(
         "im_send" => im_send::execute_im_send_tool(app, args).await,
         "websearch" | "webfetch" => web_tools::execute_web_tool(app, name, args).await,
         "read_console" => read_console::execute_read_console_tool(args).await,
+        "yeli_window" => yeli_window::execute(app, args).await,
         "todo" => todo::execute_todo_tool(app, name, args).await,
         // 单一 `task` 工具：按 action 分流（view 仅用户对话回合）
         "task" => task_tools::execute_task(app, args, session_id, workspace, turn_kind).await,
@@ -859,6 +857,7 @@ pub fn builtin_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> 
         mcp_tool::tool_definition(),
         vision::tool_definition(),
         read_console::tool_definition(),
+        yeli_window::tool_definition(),
         media_tools::image_tool_definition(),
     ]
 }
