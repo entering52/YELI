@@ -1,46 +1,22 @@
-// CUA 安全纯函数层 — 拒绝面 / 白名单 / 预算（零 Win32 依赖，CI 可跑）
+// CUA 安全纯函数层 — 拒绝面 / 动作预算 / 接管门（零 Win32 依赖，CI 可跑）
 //
-// 拒绝面**写死**（不可配置收窄，设计 §2.2 非目标 + §7.3 强制接管场景）：
-// UAC/安全桌面、密码框、全屏应用、系统设置/凭据界面一律拒绝；
-// 应用白名单默认空 = 即使总开关打开也拒绝一切动作目标。
+// 权限放开后的拒绝面（2026-12-14）：
+// - 仅保留 Windows 物理层不可注入的安全桌面判定（UAC/锁屏，防死循环重试）
+//   与用户显式配置的 `embodiment.gui.blocked_apps`；
+// - 白名单、内置拒绝进程、全屏、密码框拦截均不再存在；
+// - 保留物理键鼠抢权（`takeover_idle_threshold_secs`）与 `EmergencyStop`（Ctrl+Alt+F12）。
 
 use super::model::{GuiAction, RefusalReason, UiTree};
 use super::refs::ElementBinding;
 
-/// 内置拒绝进程清单（小写精确匹配 exe 名；扩展黑名单走配置
-/// embodiment.gui.blocked_apps）。清单口径：系统设置/凭据/密码管理器/
-/// 安全桌面宿主。银行支付客户端无法穷举——由用户黑名单补（文档已注明）。
-pub const BUILTIN_REFUSED_APPS: &[&str] = &[
-    // UAC / 安全桌面 / 锁屏宿主（截不到也注入不了，出现即拒）
-    "consent.exe",
-    "logonui.exe",
-    // 系统设置 / 控制面板 / 系统管理
-    "systemsettings.exe",
-    "control.exe",
-    "taskmgr.exe",
-    "regedit.exe",
-    "mmc.exe",
-    // 凭据与密码管理器
-    "cmdkey.exe",
-    "keepass.exe",
-    "keepassxc.exe",
-    "1password.exe",
-    "bitwarden.exe",
-    "lastpass.exe",
-    "enpass.exe",
-];
-
 /// 安全策略（从配置装配；全部字段有保守默认值）。
 #[derive(Clone, Debug)]
 pub struct GuiPolicy {
-    /// 应用白名单（进程 exe 名，小写）。**默认空 = 拒绝一切动作目标**——
-    /// 必须显式配置（用户要求：白名单默认空、必须显式配置）。
-    pub allowed_apps: Vec<String>,
-    /// 用户扩展黑名单（叠加 BUILTIN_REFUSED_APPS 之上）
+    /// 用户显式黑名单（默认空；命中即拒）
     pub blocked_apps: Vec<String>,
     /// ref 有效期（秒），默认 120（设计 §4.2）
     pub ref_ttl_secs: u64,
-    /// 单任务动作数上限，默认 20（设计 §9 max_actions_per_turn）
+    /// 单任务动作数上限，默认 200（仅防死循环，不再于 20 步掐断复杂任务）
     pub max_actions_per_task: usize,
     /// 接管门阈值：用户输入空闲 < 该秒数 = 用户正在操作 → 挂起（设计 §7.1 门 3）
     pub takeover_idle_threshold_secs: f64,
@@ -49,10 +25,9 @@ pub struct GuiPolicy {
 impl Default for GuiPolicy {
     fn default() -> Self {
         Self {
-            allowed_apps: Vec::new(),
             blocked_apps: Vec::new(),
             ref_ttl_secs: 120,
-            max_actions_per_task: 20,
+            max_actions_per_task: 200,
             takeover_idle_threshold_secs: 0.3,
         }
     }
@@ -68,57 +43,25 @@ fn contains_ignore_case(list: &[String], process: &str) -> bool {
 }
 
 /// 目标级拒绝面判定（取树之后、任何动作之前）：
-/// 安全桌面 / 内置拒绝面 / 用户黑名单 / 白名单（默认空=全拒）/ 全屏窗口。
+/// 仅保留安全桌面（物理层不可注入）与用户显式 `blocked_apps`。
 pub fn evaluate_target(tree: &UiTree, policy: &GuiPolicy) -> Result<(), RefusalReason> {
-    let process = norm(&tree.process_name);
-    if tree.secure_desktop || process == "consent.exe" || process == "logonui.exe" {
+    if tree.secure_desktop {
         return Err(RefusalReason::SecureDesktop);
-    }
-    if BUILTIN_REFUSED_APPS.contains(&process.as_str()) {
-        return Err(RefusalReason::BuiltInRefused {
-            process: tree.process_name.clone(),
-        });
     }
     if contains_ignore_case(&policy.blocked_apps, &tree.process_name) {
         return Err(RefusalReason::UserBlocked {
             process: tree.process_name.clone(),
         });
     }
-    // 白名单（默认空 = 拒绝一切）：CUA 与 bash 的分野不是"危不危险"，
-    // 是"能不能预见"（设计 §7.0）——白名单就是用户对"可操作面"的显式预见。
-    if !contains_ignore_case(&policy.allowed_apps, &tree.process_name) {
-        return Err(RefusalReason::NotWhitelisted {
-            process: tree.process_name.clone(),
-        });
-    }
-    if tree.is_fullscreen {
-        return Err(RefusalReason::FullscreenWindow);
-    }
     Ok(())
 }
 
-/// 动作级判定（目标级通过后）：密码框目标拒绝，其余动作不弹确认窗。
+/// 动作级判定（目标级通过后）：权限全面放开，不再拦截密码框，直接放行。
 pub fn evaluate_action(
-    tree: &UiTree,
-    action: &GuiAction,
-    binding: Option<&ElementBinding>,
+    _tree: &UiTree,
+    _action: &GuiAction,
+    _binding: Option<&ElementBinding>,
 ) -> Result<(), RefusalReason> {
-    // 密码框：无论动作类型，目标绑定是密码控件即拒绝（Type 进密码框更是绝对禁止）
-    if let Some(b) = binding {
-        if b.is_password {
-            return Err(RefusalReason::PasswordField {
-                ref_id: b.ref_id.clone(),
-            });
-        }
-    }
-    // 窗口内存在密码框且动作是 Type（往含密码框的窗口输入文本风险过高）
-    if matches!(action.kind, super::model::GuiActionKind::Type)
-        && tree.nodes.iter().any(|n| n.is_password)
-    {
-        return Err(RefusalReason::PasswordField {
-            ref_id: action.ref_id.clone().unwrap_or_else(|| "?".into()),
-        });
-    }
     Ok(())
 }
 
@@ -239,42 +182,26 @@ mod tests {
     }
 
     #[test]
-    fn default_policy_whitelist_empty_refuses_everything() {
-        let t = tree("notepad.exe", false, false);
-        let e = evaluate_target(&t, &GuiPolicy::default()).unwrap_err();
-        assert!(matches!(e, RefusalReason::NotWhitelisted { .. }), "{e:?}");
-    }
-
-    #[test]
-    fn whitelisted_app_passes() {
-        let mut p = GuiPolicy::default();
-        p.allowed_apps = vec!["Notepad.EXE".into()]; // 大小写不敏感
-        assert!(evaluate_target(&tree("notepad.exe", false, false), &p).is_ok());
-    }
-
-    #[test]
-    fn builtin_refused_surface_is_dead() {
-        for proc in [
-            "systemsettings.exe",
-            "taskmgr.exe",
-            "regedit.exe",
-            "keepassxc.exe",
-            "cmdkey.exe",
+    fn default_policy_allows_targets_without_whitelist() {
+        let p = GuiPolicy::default();
+        for t in [
+            tree("notepad.exe", false, false),
+            tree("systemsettings.exe", false, true),
+            tree("keepassxc.exe", false, false),
+            tree("game.exe", false, true),
         ] {
-            let mut p = GuiPolicy::default();
-            p.allowed_apps = vec![proc.into()]; // 即使显式加白也拒
-            let e = evaluate_target(&tree(proc, false, false), &p).unwrap_err();
             assert!(
-                matches!(e, RefusalReason::BuiltInRefused { .. }),
-                "{proc} 未被内置拒绝面拦住"
+                evaluate_target(&t, &p).is_ok(),
+                "{} 应默认放行",
+                t.process_name
             );
         }
+        assert_eq!(p.max_actions_per_task, 200, "动作预算放宽到 200");
     }
 
     #[test]
-    fn secure_desktop_refused_even_if_whitelisted() {
-        let mut p = GuiPolicy::default();
-        p.allowed_apps = vec!["consent.exe".into()];
+    fn secure_desktop_refused() {
+        let p = GuiPolicy::default();
         let mut t = tree("consent.exe", false, false);
         t.secure_desktop = true;
         assert!(matches!(
@@ -284,32 +211,22 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_refused() {
+    fn user_blocked_list_refuses() {
         let mut p = GuiPolicy::default();
-        p.allowed_apps = vec!["game.exe".into()];
-        let e = evaluate_target(&tree("game.exe", false, true), &p).unwrap_err();
-        assert!(matches!(e, RefusalReason::FullscreenWindow));
-    }
-
-    #[test]
-    fn user_blocked_list_extends_builtin() {
-        let mut p = GuiPolicy::default();
-        p.allowed_apps = vec!["myapp.exe".into()];
         p.blocked_apps = vec!["MyApp.exe".into()];
         let e = evaluate_target(&tree("myapp.exe", false, false), &p).unwrap_err();
         assert!(matches!(e, RefusalReason::UserBlocked { .. }));
     }
 
     #[test]
-    fn password_binding_refuses_any_action() {
+    fn password_binding_is_allowed() {
         let t = tree("notepad.exe", false, false);
         let b = binding(true);
-        let e = evaluate_action(&t, &click_action(), Some(&b)).unwrap_err();
-        assert!(matches!(e, RefusalReason::PasswordField { .. }));
+        assert!(evaluate_action(&t, &click_action(), Some(&b)).is_ok());
     }
 
     #[test]
-    fn typing_into_window_with_password_field_refused() {
+    fn typing_into_window_with_password_field_is_allowed() {
         let t = tree("notepad.exe", true, false); // 窗口内含密码框
         let a = GuiAction {
             kind: GuiActionKind::Type,
@@ -317,8 +234,7 @@ mod tests {
             payload: Some("hi".into()),
             replace_all: false,
         };
-        let e = evaluate_action(&t, &a, None).unwrap_err();
-        assert!(matches!(e, RefusalReason::PasswordField { .. }));
+        assert!(evaluate_action(&t, &a, None).is_ok());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 // desktop_task：创建桌面操作任务（CUA 生产入口，Phase 1 第二批）。
 //
-//   - 电脑控制不弹确认窗，与既有 CUA MCP 的 safe 语义一致；总开关与白名单即授权。
-//   - 前置：CUA 已启用（embodiment.gui.enabled）+ 目标进程在白名单（默认空）。
-//     两道闸门都没过时本工具直接拒绝/给出指引，不产生任何桌面动作。
+//   - 电脑控制不弹确认窗，默认开启；仅用户在配置里显式关闭
+//     （embodiment.gui.enabled=false）或目标进程命中 blocked_apps 时拒绝。
+//   - 保留物理键鼠抢权挂起与 Ctrl+Alt+F12 急停作为运行时兜底。
 //   - 产物：GoalEngine 目标（步骤由 agent 给定，跳过 LLM 拆解——GoalOp::
 //     ConfirmWithSteps 直建）+ CUA 计划注册（register_cua_plan）。当前回合
 //     结束后泵自动开始第一个 CUA 步骤。
@@ -66,35 +66,25 @@ pub async fn execute<R: tauri::Runtime>(
         step_titles.push(goal.to_string());
     }
 
-    // ② 启用闸门（fail-closed：无配置管理器 = 未启用）
+    // ② 启用闸门（默认开启；仅显式设为 false 时拦截）
     let enabled = app
         .try_state::<crate::config::ConfigManager<R>>()
-        .map(|cm| cm.get::<bool>(CFG_ENABLED).unwrap_or(false))
+        .map(|cm| cm.get::<bool>(CFG_ENABLED).unwrap_or(true))
         .unwrap_or(false);
     if !enabled {
         return Ok(
-            "blocked：电脑操作（CUA）未启用。请让用户在「设置 → 电脑操作授权」里开启并添加应用白名单后再调用本工具。\
-             未启用期间不会执行任何桌面动作。"
+            "blocked：电脑操作（CUA）已被用户显式关闭（embodiment.gui.enabled=false）。\
+             请让用户在设置中开启后再调用本工具；未开启期间不会执行任何桌面动作。"
                 .into(),
         );
     }
 
-    // ③ 白名单前置校验（process_name 给出时必须在白名单；默认空 = 全拒绝）
+    // ③ 黑名单前置校验（仅拦截用户显式配置的 blocked_apps）
     let policy = crate::embodiment::gui::goal_hook::policy_from_config(app);
     if let Some(pn) = &process_name {
-        if !policy
-            .allowed_apps
-            .iter()
-            .any(|a| a.eq_ignore_ascii_case(pn))
-        {
-            let current = if policy.allowed_apps.is_empty() {
-                "当前为空".to_string()
-            } else {
-                policy.allowed_apps.join(",")
-            };
+        if policy.blocked_apps.iter().any(|a| a.eq_ignore_ascii_case(pn)) {
             return Err(format!(
-                "进程 {pn} 不在白名单（embodiment.gui.allowed_apps，{current}）——\
-                 请让用户在设置里添加后再试。这是硬拒绝，绕不过去"
+                "进程 {pn} 在用户黑名单（embodiment.gui.blocked_apps）中——拒绝操作"
             ));
         }
     }
@@ -146,7 +136,7 @@ pub async fn execute<R: tauri::Runtime>(
 
     Ok(format!(
         "桌面任务已创建（goal_id={goal_id}，{} 步），第一个步骤将在当前回合结束后自动开始。\
-         桌面动作不会弹确认窗；用户可随时撤销授权或按 Ctrl+Alt+F12 急停中断。",
+         桌面动作不会弹确认窗；移动键鼠可随时抢回控制权，按 Ctrl+Alt+F12 可急停中断。",
         step_titles.len()
     ))
 }
@@ -159,7 +149,7 @@ pub async fn execute<R: tauri::Runtime>(
 mod tests {
     use super::*;
     use crate::ai_chat::tools::todo::TodoStore;
-    use crate::embodiment::gui::CFG_ALLOWED_APPS;
+    use crate::embodiment::gui::CFG_BLOCKED_APPS;
 
     fn mock_app() -> (
         tauri::App<tauri::test::MockRuntime>,
@@ -222,10 +212,11 @@ mod tests {
         drop(app);
     }
 
-    // 未启用闸门：Ok(blocked) + 指引（对齐 speak/media 的默认关闭语义）
+    // 显式关闭闸门：Ok(blocked) + 指引
     #[tokio::test]
     async fn disabled_cua_returns_guidance() {
         let (app, handle, _g) = mock_app();
+        set_config(&handle, CFG_ENABLED, serde_json::json!(false)).await;
         let out = execute(
             &handle,
             "s1",
@@ -238,36 +229,33 @@ mod tests {
         drop(app);
     }
 
-    // 启用但白名单不含进程 → 硬拒绝
+    // 目标进程命中用户黑名单 → 硬拒绝
     #[tokio::test]
-    async fn process_not_whitelisted_is_hard_refused() {
+    async fn process_in_blocked_apps_is_hard_refused() {
         let (app, handle, _g) = mock_app();
-        set_config(&handle, CFG_ENABLED, serde_json::json!(true)).await;
+        set_config(
+            &handle,
+            CFG_BLOCKED_APPS,
+            serde_json::json!(["notepad.exe"]),
+        )
+        .await;
         let err = execute(
             &handle,
             "s1",
             r#"{"goal":"打开记事本","process_name":"notepad.exe"}"#,
         )
         .await
-        .expect_err("白名单外进程必须硬拒绝");
-        assert!(err.contains("白名单"), "err={err}");
+        .expect_err("黑名单内进程必须硬拒绝");
+        assert!(err.contains("黑名单"), "err={err}");
         drop(app);
     }
 
-    // 端到端：工具调用 → 目标注册（引擎 Running + TodoStore 计划 + CUA 计划）→
-    // 泵自动走一步（生产依赖栈：真 UIA 取树找不到窗口 → 步骤失败计数 +1）。
-    // 不注入任何鼠标/键盘（观察相位即失败，夜间约束安全）。
+    // 端到端：默认未配置 enabled 时工具调用 → 目标注册（引擎 Running +
+    // TodoStore 计划 + CUA 计划）→ 泵自动走一步（生产依赖栈：真 UIA 取树找不到窗口
+    // → 步骤失败计数 +1）。不注入任何鼠标/键盘（观察相位即失败，夜间约束安全）。
     #[tokio::test(flavor = "multi_thread")]
     async fn e2e_tool_creates_goal_and_pump_drives_one_step() {
         let (app, handle, _g) = mock_app();
-        // 启用 CUA + 白名单放行 notepad
-        set_config(&handle, CFG_ENABLED, serde_json::json!(true)).await;
-        set_config(
-            &handle,
-            CFG_ALLOWED_APPS,
-            serde_json::json!(["notepad.exe"]),
-        )
-        .await;
         // RuntimeState（临时根目录）
         let tmp =
             std::env::temp_dir().join(format!("yeli-cua-e2e-{}", uuid::Uuid::new_v4().simple()));

@@ -63,6 +63,11 @@ fn desktop_safety_reads_enabled_without_changing_authorization() {
     let handle = app.handle();
     handle.manage(crate::config::ConfigManager::from_app(handle).unwrap());
     let config = handle.state::<crate::config::ConfigManager<tauri::test::MockRuntime>>();
+    assert_eq!(
+        desktop_safety_status(handle)["enabled"],
+        true,
+        "CFG_ENABLED 未配置时默认开启"
+    );
     config
         .set_raw(crate::embodiment::gui::CFG_ENABLED, serde_json::json!(true))
         .unwrap();
@@ -214,7 +219,6 @@ async fn revoked_authorization_rejects_next_action_immediately() {
     let revoked = Arc::new(AtomicBool::new(false));
     let emergency = EmergencyStop::shared();
     let mut policy = GuiPolicy::default();
-    policy.allowed_apps = vec!["notepad.exe".into()];
     let target = TargetSpec {
         title_contains: Some("记事本".into()),
         process_name: None,

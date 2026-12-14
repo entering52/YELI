@@ -113,7 +113,7 @@ export const RATCHET_BASELINE = {
   'src-tauri/crates/yeli-core/src/runtime/mcp_connection.rs': 372, // 2026-11-26 全仓 cargo fmt：307 → 372
   // 2026-11-03 CUA 收口批新登记（跨过 800 阈值，含三轮真机修复的最终态；拆分留后续批次）：
   'src-tauri/crates/yeli-core/src/embodiment/gui/action.rs': 1135, // 2026-11-26 全仓 cargo fmt：1073 → 1135；2026-11-10 删除确认弹窗及重复前台辅助：1198 → 1073
-  'src-tauri/crates/yeli-core/src/embodiment/gui/step.rs': 1159, // 2026-11-26 全仓 cargo fmt：1006 → 1159；2026-11-10 删除逐动作确认门：1162 → 1006
+  'src-tauri/crates/yeli-core/src/embodiment/gui/step.rs': 1155, // 2026-12-14 CUA 权限放开：测试夹具去白名单与密码框拒绝断言：1159 → 1155；2026-11-26 全仓 cargo fmt：1006 → 1159；2026-11-10 删除逐动作确认门：1162 → 1006
   'src-tauri/crates/yeli-core/src/runtime/cua_goal.rs': 686, // 2026-11-11 安全快照，测试迁至 cua_goal/
   'src-tauri/crates/yeli-core/src/runtime/app_server.rs': 841, // 685 → 841（G 短 id 前缀解析 + 步骤/目标 id 指引报错 + 测试）
   'src-tauri/crates/yeli-core/src/ai_chat/tools/live2d_act.rs': 918, // 2026-11-26 全仓 cargo fmt 纯格式化推过 800（格式提交不夹带拆分；以后要加功能撞上限时按惯例先把测试搬去 tests.rs）

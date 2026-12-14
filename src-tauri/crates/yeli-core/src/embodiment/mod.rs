@@ -15,8 +15,8 @@
 //    详见设计 §7.0——改这里之前必须连它一起读。
 //
 // 安全承诺（对齐既有感知分级承诺）：
-// - `embodiment.gui.enabled` 默认 false；关闭时零 Win32 UIA / 零键鼠注入调用。
-// - 应用白名单 `embodiment.gui.allowed_apps` 默认空 = 即使总开关打开也拒绝一切动作。
+// - `embodiment.gui.enabled` 默认 true（显式 false 才关闭）；关闭时零 Win32 UIA / 零键鼠注入调用。
+// - 仅保留安全桌面拒绝、用户 `blocked_apps`、物理键鼠抢权与 Ctrl+Alt+F12 急停。
 // - 拒绝面写死（safety.rs）：UAC/安全桌面、密码框、全屏应用、系统设置/凭据界面。
 // - 危险分级接入既有三级体系（ai_chat::types::DangerLevel）：
 //   注入类动作一律 Confirm（每次过无条件门）；命中拒绝面 = Forbidden（永不执行）。

@@ -372,7 +372,8 @@ flowchart LR
 
 > 电脑操作最小闭环：**原子四步**（取 UIA 控件树 → 决策 → 执行 → 回读确认）+
 > **免确认 + 急停 / 接管门** + 写死拒绝面。设计文档
-> `docs/CUA电脑操作接入设计.md`；账本 §7.295。默认关闭、白名单默认空，
+> `docs/CUA电脑操作接入设计.md`；账本 §7.295。2026-12-14 权限放开：默认开启（显式 `false` 关闭）、
+> 无白名单/内置拒绝/全屏/密码框拦截，仅保留安全桌面、用户 `blocked_apps`、物理键鼠抢权与 Ctrl+Alt+F12 急停；
 > 坐标点击仅作控件树不可用时的兜底（显式标记低可靠度 `ActionPath::CoordinateFallback`）。
 > UIA COM 调用全部藏在 `provider.rs` 的 trait 后面（`UiProvider`/`StepDecider`/
 > `ActionExecutor`/`IdleProbe`/`AuthorizationProbe`），测试用假实现，
@@ -380,10 +381,10 @@ flowchart LR
 
 | 文件 | 作用 |
 |------|------|
-| `model.rs` | 领域类型：`UiTree`/`UiNode`（含 `is_fullscreen`/`secure_desktop` 旗标）、`GuiAction` 八原语、`ActionPath`（reliability 分级）、`RefusalReason` 九变体；动作不再映射 Confirm |
-| `provider.rs` | 五个 trait 抽象 + `CuaRuntimeDeps` 装配束；无 `ApprovalGate` / 确认结果类型。`DisabledAuthorization` 表达默认关闭，授权探测每周期重读 |
+| `model.rs` | 领域类型：`UiTree`/`UiNode`（含 `is_fullscreen`/`secure_desktop` 旗标）、`GuiAction` 八原语、`ActionPath`（reliability 分级）、`RefusalReason` 五变体；动作不再映射 Confirm |
+| `provider.rs` | 五个 trait 抽象 + `CuaRuntimeDeps` 装配束；无 `ApprovalGate` / 确认结果类型。授权探测每周期重读 |
 | `refs.rs` | `RefTable` 元素绑定三重校验（存在 + hwnd + pid + TTL；`now` 注入可测） |
-| `safety.rs` | 写死拒绝面：内置 15 进程黑名单（UAC/凭据/系统设置/任务管理器等）、白名单默认空（空 = 全拒）、全屏/安全桌面拒、密码框绑定拒；`validate_coordinate`（控件 rect ∪ 窗口 rect）；`ActionBudget`；`takeover_triggered` |
+| `safety.rs` | 权限放开后的拒绝面：仅安全桌面（物理层不可注入）+ 用户 `blocked_apps`；`evaluate_action` 直接放行；`validate_coordinate`（控件 rect ∪ 窗口 rect）；`ActionBudget`（默认上限 200）；`takeover_triggered`（0.3s 物理键鼠抢权） |
 | `step.rs` | `run_atomic_step` 原子循环 + `EmergencyStop`（AtomicBool）+ `PhaseCheckpoint`。每个周期重新取树（不依赖历史快照）；回读 fail-closed（有文本期望读不到 = 失败，防幻觉完成） |
 | `goal_hook.rs` | `drive_goal`：把 CUA 步骤桥接进**真实 GoalEngine**（next_turn_spec / step_turn_done 回合协议）；接管/授权撤销 → `engine.pause`，恢复后**重新取树不重放历史动作**；同指纹熔断照常生效 |
 | `uia.rs` | Windows 真实实现：`UiaSession`（IUIAutomation 取树/rect+name 跨树定位/ValuePattern 读值）、`WindowsActionExecutor`（Pattern 主路 → SendInput 坐标兜底）、`WinIdleProbe`（GetLastInputInfo）。**COM Drop 顺序坑**：结构体字段反序 Drop，`_com`（CoUninitialize 守卫）必须声明在最后，否则退出时 0xC0000005 |
@@ -396,6 +397,7 @@ flowchart LR
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-14 | **CUA 权限全面放开（Step 2）**：`embodiment.gui.enabled` 缺省改为 `true`（`desktop_task` / `goal_hook` / `cua_goal` 同步）；`GuiPolicy::default` 的 `max_actions_per_task` 20 → 200；`evaluate_target` 移除白名单/内置拒绝进程/全屏拦截，仅保留安全桌面与用户 `blocked_apps`；`evaluate_action` 移除密码框拦截直接放行；`RefusalReason` 删除 `NotWhitelisted`/`BuiltInRefused`/`PasswordField`/`FullscreenWindow` 四变体；保留物理键鼠抢权（0.3s）与 `EmergencyStop`（Ctrl+Alt+F12）。 |
 | 2026-11-10 | **电脑控制无弹窗回退（用户裁决，恢复 2026-10-06 CUA MCP 免门原则）**：删除 `popup_gate.rs` 与 `ApprovalGate`/`Approval`/批准基线整链，`run_atomic_step` 在拒绝面后直接做急停/接管复核并执行，不再发射 `tool://confirm-required`；生产 idle 恢复 `WinIdleProbe`。`desktop_task` 目录与定义同时改 `Safe`，任务入口也不弹窗。保留总开关、白名单/黑名单、写死拒绝面、预算、回读、急停与接管；其它工具确认门不受影响。 |
 | 2026-11-02 | **新建**（CUA Phase 0 批，账本 §7.295）：上表 8 文件 + 2 沙箱；新依赖 `windows` 0.61（唯一理由：windows-sys 0.59 的 Win32_UI_Accessibility 无 IUIAutomation COM 接口，使用面限于 uia.rs）。测试：定向 41/0（safety 11 + refs 5 + step 9 + goal_hook 5 + uia 2 等）+ 全量 lib 2048/0/24i + 沙箱 A 1/0。**Phase 0 桩位**：StepDecider 生产实现（LLM 决策）、ApprovalGate 的 UI 通道、Hotkey/Scroll/LaunchApp 原语、session actor 接线均未落——见账本 §7.295「没做没验的」。 |
 | 2026-11-03 | **真机三轮修复**（realtest3/4/5，账本 §7.299–§7.301）：**A** 批准点击冻结接管基线（不重置输入空闲计时器，不放宽接管门）；**B** 弹窗等待期宿主窗置顶夺焦点、不动目标窗前台归属；**I** 热键注册结果回传时序修正 + 消息泵常驻 + 失败警告/设置面警示 + 触发时广播 `cua://emergency`；**J** 前台锁校验有界轮询等 z 序稳定；**K** 急停触发后清内部闩锁（语义 = 杀当前目标，不毒化子系统）；**Q** Type 回读改注入前快照 + 保留性校验 + fail-closed + 证据行；**P** replace 显式语义（默认追加）；**E** Hotkey 组合键注入落地；**F** focus_window 等前台归属真正切换。行为锁：全量 lib 2134 通过（realtest3 后读数）。 |

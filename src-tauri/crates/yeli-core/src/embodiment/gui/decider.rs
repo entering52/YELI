@@ -421,9 +421,7 @@ mod tests {
     }
 
     fn whitelisted_policy() -> crate::embodiment::gui::safety::GuiPolicy {
-        let mut p = crate::embodiment::gui::safety::GuiPolicy::default();
-        p.allowed_apps = vec!["notepad.exe".into()];
-        p
+        crate::embodiment::gui::safety::GuiPolicy::default()
     }
 
     /// 装配全假运行时（除决策器外全部假实现，语义对齐 step::tests）。

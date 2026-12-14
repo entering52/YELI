@@ -258,13 +258,13 @@ pub struct ConfigAuthorizationProbe<R: tauri::Runtime> {
 impl<R: tauri::Runtime> AuthorizationProbe for ConfigAuthorizationProbe<R> {
     fn is_authorized(&self) -> bool {
         match self.app.try_state::<crate::config::ConfigManager<R>>() {
-            Some(cm) => cm.get::<bool>(super::CFG_ENABLED).unwrap_or(false),
+            Some(cm) => cm.get::<bool>(super::CFG_ENABLED).unwrap_or(true),
             None => false, // 降级态 fail-closed
         }
     }
 }
 
-/// 从配置装配策略（生产入口；全部缺省 = 保守拒绝）。
+/// 从配置装配策略（生产入口；缺省为默认策略，仅 blocked_apps 等显式配置生效）。
 pub fn policy_from_config<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> super::safety::GuiPolicy {
@@ -274,14 +274,6 @@ pub fn policy_from_config<R: tauri::Runtime>(
             .filter(|v| !v.is_null())
     };
     let mut p = super::safety::GuiPolicy::default();
-    if let Some(v) = read(super::CFG_ALLOWED_APPS) {
-        if let Some(arr) = v.as_array() {
-            p.allowed_apps = arr
-                .iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect();
-        }
-    }
     if let Some(v) = read(super::CFG_BLOCKED_APPS) {
         if let Some(arr) = v.as_array() {
             p.blocked_apps = arr

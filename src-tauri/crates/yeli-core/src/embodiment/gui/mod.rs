@@ -33,9 +33,8 @@ pub use step::{run_atomic_step, AtomicStepOutcome, EmergencyStop, StepPhase};
 pub use uia::{WinIdleProbe, WindowsActionExecutor, WindowsUiProvider};
 
 /// 配置键（agent 可经 config 工具写入——凭据隔离模式下除敏感凭据外均可配置；
-/// 总开关与白名单默认关闭/为空，授权仍由 `embodiment.gui.enabled` 与 allowed_apps 把关）。
+/// 总开关默认开启，仅显式 `false` 关闭；`blocked_apps` 为用户显式黑名单）。
 pub const CFG_ENABLED: &str = "embodiment.gui.enabled";
-pub const CFG_ALLOWED_APPS: &str = "embodiment.gui.allowed_apps";
 pub const CFG_BLOCKED_APPS: &str = "embodiment.gui.blocked_apps";
 pub const CFG_MAX_ACTIONS: &str = "embodiment.gui.max_actions_per_turn";
 pub const CFG_REF_TTL: &str = "embodiment.gui.ref_ttl_secs";

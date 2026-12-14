@@ -78,7 +78,7 @@ pub fn desktop_safety_status<R: tauri::Runtime>(app: &AppHandle<R>) -> serde_jso
         .unwrap_or_else(|| Some("急停服务尚未装配".to_string()));
     let enabled = app
         .try_state::<crate::config::ConfigManager<R>>()
-        .and_then(|config| config.get::<bool>(crate::embodiment::gui::CFG_ENABLED))
+        .map(|config| config.get::<bool>(crate::embodiment::gui::CFG_ENABLED).unwrap_or(true))
         .unwrap_or(false);
     let mut targets = app
         .try_state::<CuaPlanRegistry>()

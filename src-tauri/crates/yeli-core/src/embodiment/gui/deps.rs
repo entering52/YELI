@@ -1,12 +1,12 @@
 // CUA 生产装配（Phase 1）——把真实通道组装成 CuaRuntimeDeps：
 //   感知：WindowsUiProvider（IUIAutomation 主路，设计 §4）
 //   执行：WindowsActionExecutor（Pattern 主路 / SendInput 兜底，急停前后双检查）
-//   授权：ConfigAuthorizationProbe（embodiment.gui.enabled 每周期重读——随时可撤销）
-//   策略：policy_from_config（白名单默认空 = 全拒绝，UI 必须把这一点说清楚）
+//   授权：ConfigAuthorizationProbe（embodiment.gui.enabled 每周期重读——默认开启，显式关闭/可撤销）
+//   策略：policy_from_config（仅保留用户 blocked_apps；动作预算默认 200）
 //   决策器：LlmStepDecider（Phase 1 第二批接入）——非流式 LLM 产出下一步动作；
 //           连续失败守卫先于模型调用（两次失败 → Takeover，不无限重试）。
-//           决策只产出"意图"：动作仍必须先过拒绝面（黑名单/安全桌面/全屏/密码框）。
-// 电脑控制不弹确认窗：总开关与白名单即授权，与既有 CUA MCP 的 safe 语义一致。
+//           决策只产出"意图"：动作仍须过安全桌面/用户黑名单/物理抢权/急停。
+// 电脑控制不弹确认窗：默认开启，保留物理键鼠抢回与 Ctrl+Alt+F12 急停。
 // 假实现（Fake*/Scripted*）仍留在 step::tests，供单测复用（设计 §10 测试范式）。
 
 use super::decider::LlmStepDecider;

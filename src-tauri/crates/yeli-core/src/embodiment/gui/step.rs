@@ -616,11 +616,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// 白名单 notepad.exe 的测试策略。
+    /// 默认测试策略（权限放开后无需白名单）。
     pub(crate) fn whitelisted_policy() -> GuiPolicy {
-        let mut p = GuiPolicy::default();
-        p.allowed_apps = vec!["notepad.exe".into()];
-        p
+        GuiPolicy::default()
     }
 
     /// 装配运行时依赖束（全部假实现）。
@@ -777,8 +775,7 @@ pub(crate) mod tests {
     // ── 拒绝面 ──
 
     #[test]
-    fn empty_whitelist_refuses_even_authorized() {
-        // 白名单默认空 = 授权开了也拒绝一切（NotWhitelisted 优先于动作执行）
+    fn default_policy_allows_action_without_whitelist() {
         let deps = test_deps(
             GuiPolicy::default(),
             ScriptedDecider::new(
@@ -801,16 +798,14 @@ pub(crate) mod tests {
             &mut budget,
             &mut history,
         );
-        match out {
-            AtomicStepOutcome::Refused {
-                reason: super::RefusalReason::NotWhitelisted { .. },
-            } => {}
-            other => panic!("期望 NotWhitelisted，实际 {other:?}"),
-        }
+        assert!(
+            matches!(out, AtomicStepOutcome::Completed { .. }),
+            "默认策略应放行动作，实际 {out:?}"
+        );
     }
 
     #[test]
-    fn password_target_refused() {
+    fn password_target_allowed() {
         let provider = FakeProvider {
             readback: Mutex::new(Readback {
                 ref_id: "e1".into(),
@@ -846,12 +841,13 @@ pub(crate) mod tests {
             &mut budget,
             &mut history,
         );
-        match out {
-            AtomicStepOutcome::Refused {
-                reason: super::RefusalReason::PasswordField { .. },
-            } => {}
-            other => panic!("期望 PasswordField 拒绝，实际 {other:?}"),
-        }
+        assert!(
+            matches!(
+                out,
+                AtomicStepOutcome::Completed { .. } | AtomicStepOutcome::Failed { .. }
+            ),
+            "密码框不再被拒，实际 {out:?}"
+        );
     }
 
     // ── 回读 fail-closed ──

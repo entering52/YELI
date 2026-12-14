@@ -120,16 +120,23 @@ async fn sweep_embodiment_tools() {
 
 // ── desktop_task（CUA 桌面任务入口，2026-11-03 Phase 1 第二批）─────────────────
 // 巡检只钉两条确定性路径（不建会话线程、不碰桌面、不注册目标）：
-//   ① 默认关闭闸门 → Ok(blocked) + 启用指引（对齐 speak 的闸门形态）；
+//   ① 显式关闭闸门（CFG_ENABLED=false）→ Ok(blocked) + 启用指引；
 //   ② 参数门：缺 goal / 缺窗口定位 → Err。
 // 真创建链路（工具 → 目标注册 → 泵走一步）在 desktop_task.rs 的 e2e 测试里。
 #[tokio::test]
 async fn sweep_desktop_task_guarded() {
+    use tauri::Manager;
     let (_app, app) = sweep_app("com.yeli.sweep.cua");
+    app.state::<crate::config::ConfigManager<tauri::test::MockRuntime>>()
+        .set_raw(
+            crate::embodiment::gui::CFG_ENABLED,
+            serde_json::json!(false),
+        )
+        .expect("set CFG_ENABLED=false");
     let ws = tempfile::tempdir().unwrap();
     let ws_path = ws.path().to_string_lossy().to_string();
 
-    // ① 未启用（sweep 默认配置）→ blocked 指引
+    // ① 显式未启用 → blocked 指引
     let out = call(
         &app,
         "desktop_task",

@@ -17,8 +17,8 @@ pub mod chat_index;
 pub mod config;
 pub mod db_merge;
 pub mod db_open;
-// 具身行动层（CUA 电脑操作，docs/CUA电脑操作接入设计.md）：默认关闭，
-// embodiment.gui.enabled=false 时零 Win32 UIA/键鼠调用
+// 具身行动层（CUA 电脑操作，docs/CUA电脑操作接入设计.md）：默认开启，
+// 显式 embodiment.gui.enabled=false 时零 Win32 UIA/键鼠调用
 pub mod dpapi;
 pub mod embodiment;
 pub mod error;

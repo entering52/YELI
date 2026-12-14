@@ -334,23 +334,15 @@ pub struct ActionRecord {
     pub at: Instant,
 }
 
-/// 拒绝面命中原因（写死的拒绝面，见 safety.rs；永不因任务授权被覆盖）。
+/// 拒绝面命中原因（安全桌面与用户黑名单，见 safety.rs）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum RefusalReason {
     /// 总开关未开（embodiment.gui.enabled=false / 授权被撤销）
     MasterSwitchOff,
-    /// 应用白名单为空或未含目标进程（默认空 = 拒绝一切）
-    NotWhitelisted { process: String },
-    /// 内置拒绝面：UAC/安全桌面/锁屏/系统设置/凭据/密码管理器等
-    BuiltInRefused { process: String },
     /// 用户扩展黑名单命中
     UserBlocked { process: String },
-    /// 目标在安全桌面（consent.exe / LogonUI.exe）——截不到也注入不了，直接拒绝
+    /// 目标在安全桌面（UAC/锁屏）——物理层不可注入，直接拒绝
     SecureDesktop,
-    /// 目标窗口含密码框（IsPassword）——密码/PIN 一律接管，不代输
-    PasswordField { ref_id: String },
-    /// 全屏应用（游戏/播放器全屏）——不做游戏自动化，防误触
-    FullscreenWindow,
     /// ref 失效（未知/过期/窗口切换）——绝不猜测性点击
     RefInvalid { detail: String },
     /// 坐标越界（不在窗口矩形 ∪ 控件包围盒内）——防模型幻觉坐标
@@ -361,20 +353,10 @@ impl RefusalReason {
     pub fn message(&self) -> String {
         match self {
             RefusalReason::MasterSwitchOff => "CUA 能力未启用或授权已撤销".into(),
-            RefusalReason::NotWhitelisted { process } => {
-                format!("目标进程 {process} 不在应用白名单（默认为空，需显式配置）")
-            }
-            RefusalReason::BuiltInRefused { process } => {
-                format!("目标进程 {process} 命中内置拒绝面（系统设置/凭据/密码管理器等）")
-            }
             RefusalReason::UserBlocked { process } => {
                 format!("目标进程 {process} 在用户黑名单中")
             }
             RefusalReason::SecureDesktop => "目标在安全桌面（UAC/锁屏），不可操作".into(),
-            RefusalReason::PasswordField { ref_id } => {
-                format!("目标控件 {ref_id} 是密码框，密码输入必须由用户手动完成")
-            }
-            RefusalReason::FullscreenWindow => "目标窗口处于全屏状态，拒绝操作".into(),
             RefusalReason::RefInvalid { detail } => {
                 format!("元素引用已失效（{detail}），请重新取控件树，绝不猜测性点击")
             }
