@@ -94,7 +94,7 @@ fn test_removed_and_merged_legacy_tool_names_are_gone() {
     }
 }
 
-/// 合并工具的 schema 契约：必有 `action` 枚举且 required；均不进日常集 / 汇报回合 / 并行组；
+/// 合并工具的 schema 契约：必有 `action` 枚举且 required；vision 外均不进日常集，均不进并行组；
 /// 目录等级取最严的 Confirm（实际等级按 action 细分）。
 #[test]
 fn test_merged_action_tools_schema_contract() {
@@ -141,7 +141,9 @@ fn test_merged_action_tools_schema_contract() {
         );
         let m = tool_meta(name).unwrap();
         assert_eq!(m.danger, DangerLevel::Confirm, "{name} 目录等级取最严");
-        assert!(!m.minimal && !m.concurrent, "{name}");
+        assert!(!m.concurrent, "{name}");
+        // vision 已扩入日常集；其余合并工具仍不进日常集
+        assert_eq!(m.minimal, *name == "vision", "{name}");
         // 只有 task / config / skill 按名进汇报回合（dispatch 按 action 收窄）；mcp / vision 完全不进
         assert_eq!(
             m.report_safe,

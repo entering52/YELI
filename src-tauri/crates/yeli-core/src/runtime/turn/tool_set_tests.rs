@@ -1,4 +1,4 @@
-//! 回合请求的工具集收窄：日常档 = 固定 7 件套 + 本机委派（bash|shell 按 `exec.backend` 互斥），
+//! 回合请求的工具集收窄：日常档 = 14 件套 + 本机委派（bash|shell 按 `exec.backend` 互斥），
 //! IM 远程回合不含命令行工具，工作档不动前端工具表（全量注入在 agent_loop）。
 
 use super::*;
@@ -21,7 +21,7 @@ fn sorted_names(req: &ChatRequest) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn minimal_turn_tools_are_fixed_seven_plus_delegates_and_im_has_no_command_line() {
+async fn minimal_turn_tools_are_daily_roster_plus_delegates_and_im_has_no_command_line() {
     use crate::runtime::protocol::Op;
     use crate::runtime::thread_store::{CreateThreadParams, LocalThreadStore, ThreadStore};
     use tauri_plugin_store::StoreExt;
@@ -109,7 +109,7 @@ async fn minimal_turn_tools_are_fixed_seven_plus_delegates_and_im_has_no_command
     for (backend, exec) in [("git-bash", "bash"), ("powershell", "shell")] {
         cm.set("exec.backend", backend).unwrap();
 
-        // 本地日常（Minimal）：固定 7 件套（命令行槽位二选一）+ 委派；前端其它工具丢弃
+        // 本地日常（Minimal）：14 件套（命令行槽位二选一）+ 委派；前端其它工具丢弃
         let input = make_input(chat(AgentMode::Minimal));
         let req = build_request(&sess, &handle, &input, &ctx, &[], &[input.turn_id.clone()])
             .await
@@ -122,13 +122,20 @@ async fn minimal_turn_tools_are_fixed_seven_plus_delegates_and_im_has_no_command
             "ask",
             "evolution_decide",
             "send_sticker",
+            "read",
+            "glob",
+            "edit",
+            "write",
+            "vision",
+            "speak",
+            "websearch",
             "delegate_to_opencode",
         ];
         want.sort_unstable();
         assert_eq!(
             sorted_names(&req),
             want,
-            "{backend}: 日常 = 固定 7 + delegate_to_*"
+            "{backend}: 日常 = 14 件套 + delegate_to_*"
         );
         assert!(
             req.tools_curated,
@@ -165,11 +172,18 @@ async fn minimal_turn_tools_are_fixed_seven_plus_delegates_and_im_has_no_command
             sorted_names(&req),
             vec![
                 "ask",
+                "edit",
                 "evolution_decide",
+                "glob",
                 "memory",
                 "memory_write",
+                "read",
                 "send_sticker",
-                "todo"
+                "speak",
+                "todo",
+                "vision",
+                "websearch",
+                "write"
             ],
             "{backend}: IM 不含命令行工具"
         );

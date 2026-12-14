@@ -571,16 +571,26 @@ const onPosYInput = (e: Event) => {
 }
 
 /* ── 过渡动画（仅合成器属性：opacity / transform） ── */
-.menu-fade-enter-active,
-.menu-fade-leave-active {
+/* 二级菜单：从触发按钮所在的顶边生长（原点缩放 + 弹簧曲线）；收起走更短的 ease-in，不拖泥带水 */
+.sub-menu { transform-origin: top center; }
+.menu-fade-enter-active {
   transition:
     opacity var(--duration-fast) var(--ease-smooth),
-    transform var(--duration-fast) var(--ease-smooth);
+    transform var(--duration-normal) var(--ease-spring);
+}
+.menu-fade-leave-active {
+  transition:
+    opacity var(--duration-fast) var(--ease-in),
+    transform var(--duration-fast) var(--ease-in);
 }
 .menu-fade-enter-from,
 .menu-fade-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
+  transform: scale(0.94);
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-fade-enter-active, .menu-fade-leave-active { transition: opacity var(--duration-fast) linear; }
+  .menu-fade-enter-from, .menu-fade-leave-to { transform: none; }
 }
 
 .tuning-slide-enter-active,

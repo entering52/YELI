@@ -28,7 +28,7 @@ import PluginManagerView from './settings/PluginManagerView.vue'
 import SkillSettings from './settings/SkillSettings.vue'
 import McpSettings from './settings/McpSettings.vue'
 import AboutSettings from './settings/AboutSettings.vue'
-import { settingsTabGroups } from './settings/settingsTabs'
+import SettingsSidebarNav from './settings/SettingsSidebarNav.vue'
 // 设置中心共享样式（非 scoped，各子页隐式依赖）。放在子页面 import 之后：保持「子页面样式先注入、共享样式后注入」的次序，
 // style-order-tie.test.mjs 的 ORDER 登记依赖这一点。
 import '@/styles/settings-shared.css'
@@ -119,28 +119,8 @@ async function exitApp() {
 
     <div class="settings-sidebar" role="navigation" aria-label="设置分类">
       <div class="sidebar-title">设置中心</div>
-      <nav class="sidebar-nav" aria-label="设置分类">
-        <!-- 4 组：基础 / 伴侣与感知 / 引擎与扩展 / 连接与系统（分组定义见 settings/settingsTabs.ts） -->
-        <div
-          v-for="group in settingsTabGroups"
-          :key="group.id"
-          class="sidebar-group"
-          role="group"
-          :aria-labelledby="`sb-group-${group.id}`"
-        >
-          <div :id="`sb-group-${group.id}`" class="sidebar-group-title">{{ group.label }}</div>
-          <button
-            v-for="tab in group.tabs"
-            :key="tab.id"
-            type="button"
-            :aria-current="activeSettingsTab === tab.id ? 'page' : undefined"
-            :class="['sidebar-item', { active: activeSettingsTab === tab.id }]"
-            @click="activeSettingsTab = tab.id"
-          >
-            <span class="sb-icon" aria-hidden="true" v-html="tab.icon"></span> {{ tab.label }}
-          </button>
-        </div>
-      </nav>
+      <!-- 搜索框 + 分组页签（过滤只影响侧栏，右侧当前页保持不变），见 settings/SettingsSidebarNav.vue -->
+      <SettingsSidebarNav v-model="activeSettingsTab" />
       <div class="sidebar-footer">
         <button class="exit-btn" :disabled="isExiting" title="退出整个夜璃应用（不是关闭设置窗口）" @click="exitApp">
           <svg viewBox="0 0 256 256" width="16" height="16"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16" d="M136,40V88a8,8,0,0,1-8,8H104a8,8,0,0,1-8-8V40a8,8,0,0,0-8-8H56a8,8,0,0,0-8,8V208a8,8,0,0,0,8,8H88a8,8,0,0,0,8-8V168a8,8,0,0,1,8-8h24a8,8,0,0,1,8,8v40a8,8,0,0,0,8,8h32a8,8,0,0,0,8-8V40a8,8,0,0,0-8-8H144A8,8,0,0,0,136,40Z"></path></svg>
@@ -244,25 +224,7 @@ async function exitApp() {
   overflow: hidden;
 }
 
-.sidebar-nav {
-  min-height: 0;
-  overflow-y: auto;
-  /* 撑满「标题下分割线 → 页脚上分割线」之间的全部高度（内容不足时也不留空档）。
-     只决定滚动区高度，不改变每个选项卡自身高度。
-     ⚠️ 不要在这里加 scrollbar-gutter: stable：它会把滚动条宽度（--scrollbar-width）
-     从内容盒里扣掉，使 .sidebar-item 的 width:100% 到不了侧栏右边缘；若再用
-     calc(100% + 槽宽) 去补，槽宽经设备像素取整后可能小于名义值，反而溢出成横向滚动条。 */
-  flex: 1;
-  /* 隐藏滚动条但保留滚轮 / 键盘滚动：覆盖 yeli-tokens.css 的全局 6px 滚动条。
-     scrollbar-width:none 同时去掉轨道，不占宽，所以 .sidebar-item.active 右侧 2px 指示条仍贴齐侧栏右缘。 */
-  scrollbar-width: none;
-}
-
-.sidebar-nav::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
+/* 导航区（搜索 / 分组 / 页签）的样式随组件搬到 settings/SettingsSidebarNav.vue */
 
 .sidebar-title {
   padding: 0 20px 12px;
@@ -272,81 +234,6 @@ async function exitApp() {
   letter-spacing: 0.02em;
   border-bottom: 0.5px solid var(--border-subtle);
   margin-bottom: 4px;
-}
-
-/* 分组小标题：极轻——小字号、窄字距，不抢选项卡的视线；颜色用二级文字色（三级文字色在侧栏表面上对比度不达标） */
-.sidebar-group + .sidebar-group {
-  margin-top: 6px;
-}
-
-.sidebar-group-title {
-  padding: 8px 20px 2px;
-  font-size: 10px;          /* T4 */
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  color: var(--text-secondary);
-}
-
-.sidebar-item {
-  appearance: none;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-family: inherit;
-  text-align: left;
-  /* button 按 fit-content 收缩，必须显式撑满侧栏宽。
-     内容盒宽 = 侧栏宽（导航不再预留滚动条槽），所以这里就是侧栏宽，无需再加 calc。 */
-  width: 100%;
-  box-sizing: border-box;
-  flex-shrink: 0;
-  padding: 8px 20px 8px 28px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;          /* T2 */
-  font-weight: 400;
-  /* 未选中项用二级文字色：三级文字色在侧栏表面上对比度不达标（原先靠一条全局覆盖规则压，现在直接写在这里） */
-  color: var(--text-secondary);
-  /* 仅背景/文字颜色平滑过渡（原 “all 0.25s” 会把布局类属性也卷进去） */
-  transition:
-    background-color var(--duration-fast) var(--ease-smooth),
-    color var(--duration-fast) var(--ease-smooth);
-  letter-spacing: -0.01em;
-}
-
-.sidebar-item:hover {
-  background: var(--interactive-hover);
-  color: var(--text-primary);
-}
-
-.sidebar-item.active {
-  background: var(--interactive-hover);
-  color: var(--interactive-primary);
-  font-weight: 500;
-  /* 指示条即选项卡右边界：选项卡宽 = 侧栏宽，故 2px 边框天然贴齐侧栏右边缘。
-     指示条取品牌微光强调色，文字仍保持中性主色以维持对比度。
-     ⚠️ 不要再加 margin-right 负值外扩：那会让行宽超出滚动端口（哪怕 0.5px），
-     导航里就会冒出横向滚动条。 */
-  border-right: 2px solid var(--yeli-accent);
-}
-
-.sb-icon {
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  color: var(--icon-secondary);
-}
-
-.sidebar-item.active .sb-icon {
-  color: var(--yeli-text-accent);
-}
-
-.sb-icon :deep(svg) {
-  width: 100%;
-  height: 100%;
 }
 
 /* ── 侧边栏底部：退出夜璃 ── */

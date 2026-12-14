@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   outerPosition: vi.fn(async () => ({ x: 12, y: 34 })),
   setClickThrough: vi.fn(() => Promise.resolve()),
   testModelHitCss: vi.fn(() => ({ isHit: true, hitAreaName: 'Head' })),
+  startDrag: vi.fn(),
 }))
 
 vi.mock('@/composables/useRustConfig', () => ({
@@ -80,7 +81,7 @@ vi.mock('@/composables/useTTS', () => ({
 vi.mock('@/composables/useRecorder', () => ({
   useRecorder: vi.fn(() => ({ isAutoVoiceMode: ref(false), startAutoVoice: vi.fn(), stopAutoVoice: vi.fn() })),
 }))
-vi.mock('@/composables/useDrag', () => ({ useDrag: vi.fn(() => ({ startDrag: vi.fn() })) }))
+vi.mock('@/composables/useDrag', () => ({ useDrag: vi.fn(() => ({ startDrag: mocks.startDrag })) }))
 vi.mock('@/composables/useVisibilityTicker', () => ({ useVisibilityTicker: vi.fn(() => vi.fn()) }))
 vi.mock('@/composables/useEmotionExpression', () => ({
   useEmotionExpression: vi.fn(() => ({ init: mocks.emotionInit, dispose: mocks.emotionDispose, handle: vi.fn() })),
@@ -92,13 +93,15 @@ vi.mock('@/api/rpc', () => ({ isConfigDegradedError: vi.fn(() => false) }))
 vi.mock('@/core/ipc', () => ({ getIpcBridge: vi.fn(() => ({ transcribeAudio: vi.fn(() => Promise.resolve({ text: '', emotion: '' })) })) }))
 vi.mock('@/live2d/hit-test', () => ({ testModelHitCss: mocks.testModelHitCss }))
 
-/** 链上四路 `listen()` 的**发起顺序**（另两路是 `appWindow.onMoved` 与 `onDpiChanged`）；
- *  2026-12-10 P1：hub 转发回合的回流 `deskpet://chat-reply` 在 initEngine 之前发起（不 await） */
+/** 链上五路 `listen()` 的**发起顺序**（另两路是 `appWindow.onMoved` 与 `onDpiChanged`）；
+ *  2026-12-10 P1：hub 转发回合的回流 `deskpet://chat-reply` 在 initEngine 之前发起（不 await）；
+ *  2026-12-10 P2：点击穿透后端同步 `deskpet://click-through` 与穿透热区一起挂（onMoved 之后、DPI 之前） */
 const LISTEN_CHAIN: string[] = [
   EVENT.MODEL_LOADED,
   EVENT.DESKPET_CHAT_REPLY,
   'tauri://minimized',
   'tauri://unminimized',
+  EVENT.DESKPET_CLICK_THROUGH,
 ]
 
 interface Gate { promise: Promise<() => void>; resolve: (v: () => void) => void }
@@ -157,7 +160,7 @@ describe('桌宠窗挂载链：一处订阅注册失败只作废那一订阅', (
       mocks.initEngine, mocks.setupModelChangeListener, mocks.triggerSpeechBubble, mocks.emotionInit,
       mocks.emotionDispose, mocks.startTicker, mocks.stopTicker, mocks.destroyApp, mocks.handleDpiChange,
       mocks.fitAndCenterModel, mocks.playRandomAction, mocks.getModel, mocks.onDpiChanged, mocks.onMoved,
-      mocks.setAlwaysOnTop, mocks.setShadow, mocks.outerPosition, mocks.setClickThrough, mocks.testModelHitCss]) {
+      mocks.setAlwaysOnTop, mocks.setShadow, mocks.outerPosition, mocks.setClickThrough, mocks.testModelHitCss, mocks.startDrag]) {
       fn.mockReset()
     }
     mocks.configGet.mockImplementation(() => Promise.resolve(null))
@@ -272,14 +275,14 @@ describe('桌宠窗挂载链：一处订阅注册失败只作废那一订阅', (
     expect(chainFacts()).toEqual({ engine: 1, modelChange: 1, ticker: 1, shadow: 1, moved: 1, dpi: 1 })
   })
 
-  it('⑥ 注册比卸载慢 ⇒ 六路迟到的监听立即释放（X-1 竞态）', async () => {
-    const gates = Array.from({ length: 6 }, () => deferred())
-    // 前四路是 `listen()`（MODEL_LOADED / chat-reply / minimized / unminimized），
+  it('⑥ 注册比卸载慢 ⇒ 七路迟到的监听立即释放（X-1 竞态）', async () => {
+    const gates = Array.from({ length: 7 }, () => deferred())
+    // 前五路是 `listen()`（MODEL_LOADED / chat-reply / minimized / unminimized / click-through），
     // 后两路各是 `appWindow.onMoved`、`onDpiChanged` —— 三样入口一视同仁，都要走登记器
     let i = 0
     mockListen.mockImplementation(() => gates[i++].promise)
-    mocks.onMoved.mockImplementation(() => gates[4].promise)
-    mocks.onDpiChanged.mockImplementation(() => gates[5].promise)
+    mocks.onMoved.mockImplementation(() => gates[5].promise)
+    mocks.onDpiChanged.mockImplementation(() => gates[6].promise)
 
     const host = await mountPet()
     host.unmount()
@@ -307,7 +310,7 @@ describe('桌宠窗挂载链：一处订阅注册失败只作废那一订阅', (
     await flushPromises()
     expect(mocks.setClickThrough).toHaveBeenLastCalledWith(false)
     bubble.vm.$emit('hover', false)
-    await flushPromises()
+    await new Promise(r => setTimeout(r, 260)) // 重开穿透带 200ms 滞回
     expect(mocks.setClickThrough).toHaveBeenLastCalledWith(true)
   })
 
@@ -341,5 +344,54 @@ describe('桌宠窗挂载链：一处订阅注册失败只作废那一订阅', (
     replyHandler!({ payload: { relayId, phase: 'done', text: '晴，最高 18 度' } })
     await flushPromises()
     expect(bubble().props()).toMatchObject({ visible: true, message: '晴，最高 18 度' })
+  })
+
+  // ── 2026-12-10 P2：气泡不再挡拖拽 + 失焦清理 + Rust 穿透同步 ──
+
+  const press = (x = 10, y = 10) => new MouseEvent('mousedown', { button: 0, clientX: x, clientY: y })
+  const moveTo = (x: number, y: number) => window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y }))
+  const release = (x: number, y: number) => window.dispatchEvent(new MouseEvent('mouseup', { clientX: x, clientY: y }))
+
+  it('⑨ 气泡文字区按住移动 ≥5px ⇒ 拖动窗口；<5px 抬起既不拖也不触发摸头互动', async () => {
+    const host = await mountPet()
+    const bubble = host.findComponent({ name: 'SpeechBubble' })
+    expect(bubble.props('draggable'), '桌宠里的气泡必须可拖').toBe(true)
+
+    bubble.vm.$emit('press', press())
+    moveTo(12, 12)
+    release(12, 12)
+    expect(mocks.startDrag).not.toHaveBeenCalled()
+    expect(mocks.playRandomAction, '气泡上的轻点不是摸头').not.toHaveBeenCalled()
+
+    bubble.vm.$emit('press', press())
+    moveTo(16, 10)
+    expect(mocks.startDrag).toHaveBeenCalledTimes(1)
+  })
+
+  it('⑩ 按下后窗口失焦 ⇒ 丢弃这次按下：回来后的移动不再莫名拖窗，抬起也不算摸头', async () => {
+    const host = await mountPet()
+    await host.find('.model-area').trigger('mousedown', { button: 0, clientX: 10, clientY: 10 })
+    window.dispatchEvent(new Event('blur'))
+    moveTo(40, 40)
+    release(40, 40)
+    expect(mocks.startDrag).not.toHaveBeenCalled()
+    expect(mocks.playRandomAction).not.toHaveBeenCalled()
+  })
+
+  it('⑪ Rust 穿透同步：窗内坐标命中模型 ⇒ 关穿透；Rust 已自行恢复 ⇒ 只对齐、不重复发 IPC', async () => {
+    let syncHandler: ((e: { payload: unknown }) => void) | null = null
+    mockListen.mockImplementation((name: string, cb: (e: { payload: unknown }) => void) => {
+      if (name === EVENT.DESKPET_CLICK_THROUGH) syncHandler = cb
+      return ok()
+    })
+    await mountPet()
+    expect(syncHandler, '没有订阅 deskpet://click-through ⇒ 穿透后指针移回模型没人知道').not.toBeNull()
+
+    mocks.testModelHitCss.mockReturnValue({ isHit: true, hitAreaName: 'Body' })
+    syncHandler!({ payload: { clickThrough: true, x: 20, y: 30 } })
+    expect(mocks.setClickThrough.mock.calls).toEqual([[false]])
+
+    syncHandler!({ payload: { clickThrough: false, x: 20, y: 30 } })
+    expect(mocks.setClickThrough.mock.calls, 'Rust 已经恢复接收鼠标，前端不该再发一次').toEqual([[false]])
   })
 })

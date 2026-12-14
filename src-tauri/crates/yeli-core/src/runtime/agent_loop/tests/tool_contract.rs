@@ -84,12 +84,12 @@ async fn test_dispatch_tool_minimal_mode_uses_catalog_allowlist() {
     .expect_err("另一后端的命令行工具不得执行");
     assert!(err.contains("白名单"), "{err}");
     // 即使前端工具表里多声明了目录外工具，Minimal 也以目录为准
-    request.tools.push(tool_def("read", DangerLevel::Safe));
+    request.tools.push(tool_def("config", DangerLevel::Confirm));
     let err = dispatch_tool::<tauri::test::MockRuntime>(
         &handle,
         &request,
-        "read",
-        r#"{"path":"secret.txt"}"#,
+        "config",
+        r#"{"action":"get","key":"theme"}"#,
         "c1",
     )
     .await

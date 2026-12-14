@@ -13,6 +13,13 @@ const props = defineProps<{
   screenWatch?: boolean
 }>()
 
+const emit = defineEmits<{
+  /** 模型状态项：打开设置中心（无模型 / 加载失败时是去导入或换模型的最短路径） */
+  openSettings: []
+  /** Agent 运行状态项：打开 Agent 空间看它在做什么 */
+  openAgent: []
+}>()
+
 /** 模型状态 → 状态点配色 + 文案（空态显示「无模型」而不是误导性的「未启动」） */
 const MODEL_STYLE: Record<ModelLoadState, { cls: string; text: string }> = {
   idle: { cls: 'gray', text: '未启动' },
@@ -23,6 +30,12 @@ const MODEL_STYLE: Record<ModelLoadState, { cls: string; text: string }> = {
 }
 
 const modelDisplay = computed(() => MODEL_STYLE[props.modelState] ?? MODEL_STYLE.idle)
+
+/** 模型项的悬停提示：无模型 / 失败态写明下一步，其余只说点了去哪 */
+const modelHint = computed(() =>
+  props.modelState === 'empty' ? '还没有模型：点击打开设置 → 模型管理导入'
+  : props.modelState === 'error' ? '模型加载失败：点击打开设置 → 模型管理检查或更换'
+  : '打开设置中心')
 
 /** agent 状态 → 状态点配色 + 文案（'' / idle 不显示该项） */
 const AGENT_STYLE: Record<string, { cls: string; text: string }> = {
@@ -82,19 +95,19 @@ onUnmounted(() => {
 
 <template>
   <div class="status-bar">
-    <!-- live2d 状态 -->
-    <div class="status-item">
+    <!-- live2d 状态（可点：打开设置中心） -->
+    <button type="button" class="status-item status-link" :title="modelHint" :aria-label="`模型${modelDisplay.text}，${modelHint}`" @click="emit('openSettings')">
       <span class="dot" :class="modelDisplay.cls"></span>
       <span class="label">{{ modelDisplay.text }}</span>
-    </div>
+    </button>
 
     <div class="divider"></div>
 
-    <!-- L3 agent 状态（思考/调用工具/说话/重试） -->
-    <div v-if="agentDisplay" class="status-item">
+    <!-- L3 agent 状态（思考/调用工具/说话/重试；可点：打开 Agent 空间） -->
+    <button v-if="agentDisplay" type="button" class="status-item status-link" title="打开 Agent 空间" @click="emit('openAgent')">
       <span class="dot" :class="agentDisplay.cls"></span>
       <span class="label agent-label">{{ agentDisplay.text }}</span>
-    </div>
+    </button>
     <div v-if="agentDisplay" class="divider"></div>
 
     <!-- 当前语境（PR-12 · env://changed）：contextKind 为空/未知时整行不渲染；
@@ -141,6 +154,25 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
+}
+
+/* 可点的状态项：去掉 button 默认外观，悬停给一层 HUD 底色 + 文字提亮，键盘焦点有环 */
+.status-link {
+  appearance: none;
+  margin: 0 calc(-1 * var(--spacing-xs));
+  padding: 2px var(--spacing-xs);
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-smooth);
+}
+.status-link:hover { background: var(--hud-hover-bg); }
+.status-link:hover .label { color: var(--hud-text-primary); }
+.status-link:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  .status-link { transition: none; }
 }
 
 .divider {

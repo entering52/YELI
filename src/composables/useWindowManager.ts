@@ -1,6 +1,6 @@
 // L5 — bounded native window creation and explicit user-driven reuse.
 // Rules: no cross-WebView ready events; close-to-hide is not destruction.
-import { ref } from 'vue'
+import { ref, readonly, type Ref } from 'vue'
 import type { WebviewOptions } from '@tauri-apps/api/webview'
 import type { WindowOptions } from '@tauri-apps/api/window'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
@@ -82,10 +82,102 @@ const PREWARM_WAIT_MS = 10_000
 export function _resetWindowCacheForTests(): void {
   windowCache.clear()
   inFlightPrewarms.clear()
+  for (const t of tracked.values()) t.dispose()
+  tracked.clear()
+  for (const timer of refreshTimers.values()) clearTimeout(timer)
+  refreshTimers.clear()
+  visibleStates.clear()
+}
+
+// ── 真实可见状态（2026-12-10 P2：主窗快捷按钮高亮的唯一依据）──
+// 按 label 共享一份 ref：「已创建、显示中、未最小化」才为 true；隐藏 / 最小化 / 销毁 / 未创建都是 false。
+// 事件驱动、不轮询：目标窗口的 focus / blur / resize（最小化与还原都会触发）/ close-requested / destroyed
+// 到达后，合并 60ms 再向原生读一次 isVisible + isMinimized。合并的原因：关闭请求与随后的 hide 顺序不定，
+// 立刻读可能读到「还开着」。窗口在主窗失焦时被外部隐藏这类漏网情况，由主窗重新获得焦点时统一重读兜住。
+const visibleStates = new Map<string, Ref<boolean>>()
+const tracked = new Map<string, { win: WebviewWindow; dispose: () => void }>()
+const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const VISIBILITY_SETTLE_MS = 60
+
+function visibleRef(label: string): Ref<boolean> {
+  let r = visibleStates.get(label)
+  if (!r) {
+    r = ref(false)
+    visibleStates.set(label, r)
+  }
+  return r
+}
+
+async function readVisibility(label: string, win: WebviewWindow): Promise<void> {
+  try {
+    const [visible, minimized] = await Promise.all([win.isVisible(), win.isMinimized()])
+    if (tracked.get(label)?.win !== win) return
+    visibleRef(label).value = visible && !minimized
+  } catch {
+    // 窗口已销毁 / 未授权 / 测试替身没有这两个方法：读不到就算没开着，绝不保留可能过时的 true
+    if (tracked.get(label)?.win === win) visibleRef(label).value = false
+  }
+}
+
+function scheduleVisibilityRead(label: string): void {
+  const prev = refreshTimers.get(label)
+  if (prev) clearTimeout(prev)
+  refreshTimers.set(label, setTimeout(() => {
+    refreshTimers.delete(label)
+    const t = tracked.get(label)
+    if (t) void readVisibility(label, t.win)
+  }, VISIBILITY_SETTLE_MS))
+}
+
+function untrack(label: string, win: WebviewWindow): void {
+  const t = tracked.get(label)
+  if (t?.win !== win) return
+  t.dispose()
+  tracked.delete(label)
+  visibleRef(label).value = false
+}
+
+function trackVisibility(label: string, win: WebviewWindow): void {
+  if (tracked.get(label)?.win === win) return
+  tracked.get(label)?.dispose()
+  const unlisteners: Array<() => void> = []
+  let disposed = false
+  tracked.set(label, {
+    win,
+    dispose: () => {
+      disposed = true
+      unlisteners.splice(0).forEach(u => u())
+    },
+  })
+  if (typeof win.listen !== 'function') return
+  const on = (event: string, handler: () => void) => {
+    try {
+      void win.listen(event, handler).then(u => { if (disposed) u(); else unlisteners.push(u) }, () => {})
+    } catch { /* 监听注册同步失败：这一路放弃，主窗重新聚焦时的统一重读仍会纠正 */ }
+  }
+  for (const event of ['tauri://focus', 'tauri://blur', 'tauri://resize']) on(event, () => scheduleVisibilityRead(label))
+  // 关闭请求在这几个窗口上一律被换成 hide：先置 false（按钮立刻熄灭），稍后再读一次真实状态
+  on('tauri://close-requested', () => {
+    visibleRef(label).value = false
+    scheduleVisibilityRead(label)
+  })
+  on('tauri://destroyed', () => untrack(label, win))
+  void readVisibility(label, win)
+}
+
+/** 重读全部已跟踪窗口的可见状态（主窗重新获得焦点时调用，兜住漏掉的状态变化） */
+export function refreshWindowVisibility(): void {
+  for (const label of tracked.keys()) scheduleVisibilityRead(label)
+}
+
+/** 某个窗口当前是否真的开着（只读；未创建的 label 也返回一个 false） */
+export function windowVisible(label: string): Readonly<Ref<boolean>> {
+  return readonly(visibleRef(label))
 }
 
 function cacheWindow(label: string, win: WebviewWindow): void {
   windowCache.set(label, win)
+  trackVisibility(label, win)
   try {
     void win.once('tauri://destroyed', () => {
       if (windowCache.get(label) === win) windowCache.delete(label)
@@ -105,6 +197,8 @@ async function activateWindow(win: WebviewWindow): Promise<void> {
   await win.unminimize().catch((e) => { console.warn(`[window] unminimize 被拒（缺 capability），继续 show/focus：${win.label}`, e); })
   await win.show()
   await win.setFocus()
+  // show + focus 都成功了：按钮立刻点亮（随后的 focus 事件会再向原生核实一次）
+  if (tracked.get(win.label)?.win === win) visibleRef(win.label).value = true
 }
 
 /**
@@ -151,6 +245,7 @@ async function doPrewarm(
 export function useWindowManager(label: string, url: string, options: UseWindowManagerOptions) {
   const isOpening = ref(false)
   const error = ref<string | null>(null)
+  const visible = windowVisible(label)
   let opening = false
 
   async function open() {
@@ -216,5 +311,5 @@ export function useWindowManager(label: string, url: string, options: UseWindowM
       isOpening.value = false
     }
   }
-  return { isOpening, error, open }
+  return { isOpening, error, visible, open }
 }

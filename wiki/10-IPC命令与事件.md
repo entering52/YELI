@@ -177,6 +177,7 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-10 | **P2 桌宠点击穿透死锁修复**：新增 `deskpet://click-through`（`EVENT_DESKPET_CLICK_THROUGH`，Rust → deskpet，载荷 `{clickThrough, x, y}`，x/y 为窗口内物理像素）。`SetClickThrough{enabled:true}` 后 Rust（`src-tauri/src/rpc/click_through.rs`）每 ~90ms 比对 `cursor_position` 与 `outer_position/outer_size`：光标从窗外进入 ⇒ `set_ignore_cursor_events(false)`、停轮询、发 clickThrough=false；开启时光标已在窗内 ⇒ 不恢复（避免「恢复 ↔ 再开」震荡），改发 clickThrough=true + 坐标由前端命中测试；隐藏 / 最小化 / 销毁 / 被新设置取代即停。命令集与 ACL 不变。 |
 | 2026-12-10 | **P1 交互闭环**：① `FrontendCmd::RunningWorkSummary`（ACL 仅 settings，路由 `rpc/orchestrator.rs`，计数实现 `session_loop/commands.rs::active_goal_count`），见「多 Agent 委托升级新增契约」表；② 新增前端内部总线 `deskpet://chat-reply`（`EVENT_DESKPET_CHAT_REPLY`，Rust 不 emit，登记只为两侧拼写对账），载荷 `{relayId, phase: streaming\|done\|error\|cancelled, text}`；`deskpet://chat-message` 载荷由裸字符串改为 `{relayId, text}`（不保留旧形状）。 |
 | 2026-12-10 | **`tool://confirm-required` 载荷增 `timeoutSecs`（P0-B）**：`ToolConfirmRequiredPayload.timeout_secs`（必填，秒）为 Rust 本次等待应答的真实上限：二值确认门 / 越界访问 / 子代理权限 30，ask 表单态 600，ts-rs 绑定重新导出。前端两个弹窗按 `toolCallId` 排队、按 `tool://confirm-resolved` 精确出队。事件名与命令无增减。 |
 | 2026-12-10 | **P0-A 失败任务可达可读**：`FrontendCmd` 新增 `OpenTaskView{taskId, view?}`（ACL 仅 hub）与 `GetPendingTaskView`（ACL 仅 agent-space），路由 `rpc/orchestrator.rs`，实现在 `ai_chat/tools/task_view.rs`（与 LLM `task` view action 共用）。`DelegationSessionRecord` 增 `errors`（始终序列化）、`diagnostic?`、`failure_stage?`，ts-rs 绑定重新导出；`orchestrator://task-session` 载荷随之带上终态归因，派发前失败也会广播一次。事件名数量不变。 |

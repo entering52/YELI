@@ -2,7 +2,9 @@
 // hub 的打开入口与启动期预创建共用同一份规格：尺寸、装饰、位置恢复只写一处，
 // 避免两条路径各自演化出不同窗口（尺寸/标题/透明属性漂移）。
 import type { WebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { useWindowManager, prewarmWindow } from '@/composables/useWindowManager'
+import { getCurrentInstance, onMounted, onUnmounted } from 'vue'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { useWindowManager, prewarmWindow, refreshWindowVisibility } from '@/composables/useWindowManager'
 import type { UseWindowManagerOptions } from '@/composables/useWindowManager'
 import { WINDOW_LABELS } from '@/core/windowLabels'
 import { WINDOW_SIZES } from '@/core/windowSizes'
@@ -40,7 +42,20 @@ const AGENT_SPACE_SPEC: AuxWindowSpec = {
 /** 预创建顺序：先设置（最常用），后聊天室/Agent Space。 */
 const AUX_WINDOW_SPECS: readonly AuxWindowSpec[] = [SETTINGS_SPEC, CHAT_ROOM_SPEC, AGENT_SPACE_SPEC]
 
+/** 三个常规窗口的打开入口 + 真实可见状态（`visible`，只读）。在组件内调用时顺带订阅「本窗重新获得焦点」：
+ *  主窗失焦期间别的窗口被隐藏 / 最小化，回到主窗时统一重读一次，快捷按钮的高亮不会停在过时状态。 */
 export function useAuxWindows() {
+  if (getCurrentInstance()) {
+    let unlisten: (() => void) | null = null
+    let gone = false
+    onMounted(() => {
+      try {
+        void getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) refreshWindowVisibility() })
+          .then(u => { if (gone) u(); else unlisten = u }, (e) => { console.warn('[window] 主窗焦点订阅失败，快捷按钮高亮只随目标窗口自身事件更新:', e) })
+      } catch (e) { console.warn('[window] 主窗焦点订阅不可用:', e) }
+    })
+    onUnmounted(() => { gone = true; unlisten?.() })
+  }
   return {
     settings: useWindowManager(SETTINGS_SPEC.label, '/', SETTINGS_SPEC),
     chatRoom: useWindowManager(CHAT_ROOM_SPEC.label, '/', CHAT_ROOM_SPEC),

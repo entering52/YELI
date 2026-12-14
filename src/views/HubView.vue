@@ -517,7 +517,7 @@ onUnmounted(() => {
     <StatusBar
       class="hud-fade" :class="{ 'hud-off': hudPure }" :inert="hudPure"
       :model-state="modelState" :agent-state="agentState.agentState.value" :agent-tool-name="agentState.agentToolName.value" :screen-watch="screenWatchEnabled"
-    />
+      @open-settings="settings.open" @open-agent="agent.open" />
 
     <!-- ConfigManager 降级 banner（R2.x：只读降级 + 一次呈现，避开顶部控件行） -->
     <ConfigDegradedBanner :top="48" />
@@ -602,9 +602,8 @@ onUnmounted(() => {
       </Transition>
 
       <QuickActions
-        @open-chat-room="chatRoom.open"
-        @open-settings="settings.open"
-        @open-agent="agent.open"
+        :chat-open="chatRoom.visible.value" :agent-open="agent.visible.value" :settings-open="settings.visible.value"
+        @open-chat-room="chatRoom.open" @open-settings="settings.open" @open-agent="agent.open"
       />
     </div>
 

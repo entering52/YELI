@@ -94,15 +94,21 @@ describe('SettingsView 只剩外壳', () => {
   })
 
   it('侧栏按分组渲染（小标题 + 组内选项），退出键文案是「退出夜璃」', () => {
+    // 2026-12-10 P2：导航（搜索 + 分组页签）拆到 settings/SettingsSidebarNav.vue，外壳只挂组件并 v-model 当前页
     const tpl = stripHtmlComments(/<template>([\s\S]*)<\/template>/.exec(src)?.[1] ?? '')
-    expect(tpl).toContain('v-for="group in settingsTabGroups"')
-    expect(tpl).toContain('class="sidebar-group-title"')
+    expect(tpl).toContain('<SettingsSidebarNav v-model="activeSettingsTab" />')
+    const nav = read('src/views/settings/SettingsSidebarNav.vue')
+    const navTpl = stripHtmlComments(/<template>([\s\S]*)<\/template>/.exec(nav)?.[1] ?? '')
+    expect(navTpl).toContain('v-for="group in visibleGroups"')
+    expect(navTpl).toContain('class="sidebar-group-title"')
+    expect(nav).toContain("import { settingsTabGroups } from './settingsTabs'")
     expect(tpl).toMatch(/退出夜璃\s*<\/button>/)
     expect(tpl).not.toMatch(/>\s*退出\s*<\/button>/)
   })
 
   it('侧栏 .sidebar-nav 隐藏滚动条但保留滚动：overflow-y:auto / flex:1 / min-height:0 不变，不加 scrollbar-gutter，两套隐藏写法都在', () => {
-    const css = stripCssComments(src.slice(src.indexOf('<style scoped>')))
+    const nav = read('src/views/settings/SettingsSidebarNav.vue')
+    const css = stripCssComments(nav.slice(nav.indexOf('<style scoped>')))
     const body = ruleBody(css, '.sidebar-nav')
     expect(body).toMatch(/overflow-y:\s*auto/)
     expect(body).toMatch(/flex:\s*1;/)
@@ -195,6 +201,7 @@ describe('设置中心不再有原生彩色 Emoji', () => {
   const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{23E9}-\u{23FA}\u{FE0F}]/u
   const FILES = [
     'src/views/SettingsView.vue',
+    'src/views/settings/SettingsSidebarNav.vue',
     'src/views/settings/GeneralSettings.vue',
     'src/views/settings/MemorySettings.vue',
     'src/views/settings/AboutSettings.vue',

@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use tauri::{AppHandle, Manager};
 
 mod chat;
+mod click_through;
 mod im;
 mod media;
 mod orchestrator;

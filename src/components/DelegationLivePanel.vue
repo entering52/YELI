@@ -15,7 +15,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'select', taskId: string): void
   (e: 'open-native', taskId: string): void
-  (e: 'open-url', taskId: string): void
   (e: 'stop', taskId: string): void
 }>()
 
@@ -132,7 +131,6 @@ function toolStatusClass(status?: string | null): string {
       <div class="meta-sub">实时记录有界：单任务最多 800 条、单条文本 64KB；更早内容见落盘 transcript。</div>
       <div class="live-actions">
         <button v-if="canOpenNative(current)" class="act-btn primary" @click="emit('open-native', current.task_id)">原生界面</button>
-        <button class="act-btn" @click="emit('open-url', current.task_id)">实时页面</button>
         <button v-if="running" class="act-btn danger" @click="emit('stop', current.task_id)">停止</button>
       </div>
     </div>

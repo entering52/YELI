@@ -117,9 +117,9 @@ vi.mock('@/composables/useDrag', () => ({ useDrag: vi.fn(() => ({ startDrag: vi.
 vi.mock('@/composables/useVisibilityTicker', () => ({ useVisibilityTicker: vi.fn(() => vi.fn()) }))
 vi.mock('@/composables/useAuxWindows', () => ({
   useAuxWindows: vi.fn(() => ({
-    settings: { open: vi.fn(() => Promise.resolve()) },
-    chatRoom: { open: vi.fn(() => Promise.resolve()) },
-    agent: { open: vi.fn(() => Promise.resolve()) },
+    settings: { open: vi.fn(() => Promise.resolve()), visible: refObj(false) },
+    chatRoom: { open: vi.fn(() => Promise.resolve()), visible: refObj(false) },
+    agent: { open: vi.fn(() => Promise.resolve()), visible: refObj(false) },
   })),
   prewarmAuxWindows: mocks.prewarmAuxWindows,
 }))

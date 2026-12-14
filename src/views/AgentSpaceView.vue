@@ -38,7 +38,7 @@ const { confirm } = useConfirm()
 const {
   activeTab, switchTab,
   delegations, historyList,
-  records, liveTaskId, liveEvents, pendingTerminalId, selectLiveTask, openNative, openLiveUrl,
+  records, liveTaskId, liveEvents, pendingTerminalId, selectLiveTask, openNative,
   gitProjectTree,
   availableAgents, availableAgentList, unavailableAgentList,
   taskTree, rootTasks, reloadTaskTree,
@@ -294,7 +294,6 @@ onUnmounted(() => {
         :events="liveEvents"
         @select="selectLiveTask"
         @open-native="openNative"
-        @open-url="openLiveUrl"
         @stop="handleStopDelegation"
       />
     </div>

@@ -81,7 +81,7 @@ pub struct ToolMeta {
     /// 同样是写）；ask（无条件确认门→幽灵弹窗）；delegate_to_*（防隐藏回合递归委托）；
     /// bash/write/edit/webfetch/task 均不放行。
     pub report_safe: bool,
-    /// 日常模式（AgentMode::Minimal）安全子集：全部 Safe 级轻量生活工具
+    /// 日常模式（AgentMode::Minimal）工具集：安全轻量工具 + 受确认门/action 分级保护的写类工具
     pub minimal: bool,
     /// 内置原子工具（execute_builtin_tool 路由范围）；false = 回忆工具
     /// （memory：注入源 recall_tool_definitions，执行走专属通道）
@@ -124,7 +124,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
         danger: DangerLevel::Safe,
         concurrent: true,
         report_safe: true,
-        minimal: false,
+        minimal: true,
         builtin: true,
         timeout_secs: TOOL_TIMEOUT_FAST_SECS,
         retry_on_timeout: false,
@@ -135,7 +135,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
         danger: DangerLevel::Confirm,
         concurrent: false,
         report_safe: false,
-        minimal: false,
+        minimal: true,
         builtin: true,
         timeout_secs: TOOL_TIMEOUT_FAST_SECS,
         retry_on_timeout: false,
@@ -146,7 +146,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
         danger: DangerLevel::Confirm,
         concurrent: false,
         report_safe: false,
-        minimal: false,
+        minimal: true,
         builtin: true,
         timeout_secs: TOOL_TIMEOUT_FAST_SECS,
         retry_on_timeout: false,
@@ -181,7 +181,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
         danger: DangerLevel::Safe,
         concurrent: true,
         report_safe: true,
-        minimal: false,
+        minimal: true,
         builtin: true,
         timeout_secs: TOOL_TIMEOUT_FAST_SECS,
         retry_on_timeout: false,
@@ -193,7 +193,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
         danger: DangerLevel::Safe,
         concurrent: true,
         report_safe: true,
-        minimal: false,
+        minimal: true,
         builtin: true,
         timeout_secs: TOOL_TIMEOUT_NET_SECS,
         retry_on_timeout: true,
@@ -595,13 +595,13 @@ pub fn recall_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> {
     recall_tool::definitions()
 }
 
-/// 日常模式工具集（AgentMode::Minimal）——陪伴对话 + 轻量命令行的固定 7 件套：
+/// 日常模式工具集（AgentMode::Minimal）——由 TOOL_CATALOG 的 minimal 标记派生：
 /// `bash` 或 `shell`（按 `exec.backend` 互斥选 1 个）+ `memory` + `memory_write` + `todo` + `ask`
-/// + `evolution_decide` + `send_sticker`。由 TOOL_CATALOG 的 minimal 标记派生，再经 `select_exec_tool` 收敛命令行槽位。
-/// 本地日常回合还会叠加本机可用的 `delegate_to_<agent>`（见 `local_minimal_tools`）。
-/// 消费方：本地日常回合（turn.rs build_request）与 IM 回合（经 `remote_minimal_tool_definitions` 剔除命令行）。
-/// 其余工具均为 Safe 级或无条件确认门成员（ask）；命令行工具是 Confirm 级，安全边界是
-/// dispatch 确认门 + `ExecPolicy`（目录不变式单测把它登记为唯一例外）。
+/// + `evolution_decide` + `send_sticker` + `read` + `glob` + `edit` + `write` + `vision` + `speak` + `websearch`。
+/// 再经 `select_exec_tool` 收敛命令行槽位；本地日常回合还会叠加本机可用的 `delegate_to_<agent>`
+/// （见 `local_minimal_tools`）。消费方：本地日常回合（turn.rs build_request）与 IM 回合
+/// （经 `remote_minimal_tool_definitions` 剔除命令行）。写类工具（bash/shell、write、edit、vision）
+/// 为 Confirm 级：安全边界是 dispatch 确认门（`tools.confirmWrites`）+ `ExecPolicy` / action 分级。
 pub fn minimal_tool_definitions(
     kind: crate::exec_runtime::ExecBackendKind,
 ) -> Vec<crate::ai_chat::types::ToolDefinition> {
@@ -633,7 +633,7 @@ pub fn select_exec_tool(
         .collect()
 }
 
-/// 本地日常回合工具集 = 固定 7 件套 + 前端声明的本机可用 `delegate_to_*` 外部委派工具。
+/// 本地日常回合工具集 = 日常集 + 前端声明的本机可用 `delegate_to_*` 外部委派工具。
 /// 委派工具由前端按可用性过滤后传入（`getDelegationTools`），其它前端声明的工具一律丢弃；重名去重。
 pub fn local_minimal_tools(
     frontend_tools: &[crate::ai_chat::types::ToolDefinition],
@@ -648,7 +648,7 @@ pub fn local_minimal_tools(
     tools
 }
 
-/// 远程（QQ/微信 IM）日常回合工具集：同日常固定套，但**过滤掉 bash/shell**——远程无人值守时不能让
+/// 远程（QQ/微信 IM）日常回合工具集：同日常集，但**过滤掉 bash/shell**——远程无人值守时不能让
 /// 确认弹窗卡死桌面，也不能让远程消息触发本机命令。
 pub fn remote_minimal_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> {
     minimal_tool_definitions(crate::exec_runtime::ExecBackendKind::default())

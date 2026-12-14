@@ -144,11 +144,11 @@ fn test_catalog_matches_builtin_definitions() {
     }
 }
 
-/// 日常集定型：固定 7 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
-/// + todo + ask + evolution_decide + send_sticker（2026-12-08 表情包接入日常）。
-/// websearch / task / vision 等不属于日常集。
+/// 日常集定型：14 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
+/// + todo + ask + evolution_decide + send_sticker + read + glob + edit + write + vision + speak + websearch。
+/// task / config / skill / mcp 等仍不属于日常集。
 #[test]
-fn test_minimal_tool_set_is_the_fixed_seven() {
+fn test_minimal_tool_set_is_the_daily_roster() {
     use crate::exec_runtime::ExecBackendKind;
     for (kind, exec, other) in [
         (ExecBackendKind::GitBash, "bash", "shell"),
@@ -165,11 +165,18 @@ fn test_minimal_tool_set_is_the_fixed_seven() {
             "ask",
             "evolution_decide",
             "send_sticker",
+            "read",
+            "glob",
+            "edit",
+            "write",
+            "vision",
+            "speak",
+            "websearch",
         ];
         expected.sort_unstable();
-        assert_eq!(names, expected, "{kind:?} 日常集应恰为固定 7 件套");
+        assert_eq!(names, expected, "{kind:?} 日常集应恰为 14 件套");
         assert!(!names.contains(&other), "{kind:?} 下 {other} 不得出现");
-        for dropped in ["websearch", "task", "vision", "config", "skill", "mcp"] {
+        for dropped in ["task", "config", "skill", "mcp", "grep", "webfetch", "im_send"] {
             assert!(
                 !names.contains(&dropped),
                 "{dropped} 不属于日常集: {names:?}"
@@ -219,7 +226,7 @@ fn test_exec_tool_injection_is_mutually_exclusive() {
     );
 }
 
-/// 本地日常回合 = 固定 7 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
+/// 本地日常回合 = 日常 14 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
 #[test]
 fn test_local_minimal_tools_adds_delegates_only() {
     use crate::ai_chat::types::{DangerLevel, ToolDefinition};
@@ -241,10 +248,10 @@ fn test_local_minimal_tools_adds_delegates_only() {
     ];
     let tools = local_minimal_tools(&front, ExecBackendKind::GitBash);
     let names: Vec<&str> = tools.iter().map(|d| d.name.as_str()).collect();
-    assert_eq!(names.len(), 7 + 2, "7 件套 + 2 个委派: {names:?}");
+    assert_eq!(names.len(), 14 + 2, "14 件套 + 2 个委派: {names:?}");
     assert!(names.contains(&"delegate_to_opencode") && names.contains(&"delegate_to_codex"));
     assert!(
-        !names.contains(&"read") && !names.contains(&"shell"),
+        names.contains(&"read") && !names.contains(&"shell"),
         "{names:?}"
     );
     assert_eq!(
@@ -252,10 +259,10 @@ fn test_local_minimal_tools_adds_delegates_only() {
         1,
         "memory 不重复"
     );
-    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 7 件套
+    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 14 件套
     assert_eq!(
         local_minimal_tools(&[], ExecBackendKind::PowerShell).len(),
-        7
+        14
     );
 }
 
@@ -269,13 +276,20 @@ fn test_remote_minimal_tools_exclude_command_line() {
         names,
         vec![
             "ask",
+            "edit",
             "evolution_decide",
+            "glob",
             "memory",
             "memory_write",
+            "read",
             "send_sticker",
-            "todo"
+            "speak",
+            "todo",
+            "vision",
+            "websearch",
+            "write",
         ],
-        "IM 日常集 = 固定套 − 命令行（共 6 个）"
+        "IM 日常集 = 14 件套 − 命令行（共 13 个）"
     );
     assert!(!names.iter().any(|n| n.starts_with("delegate_to_")));
 }
@@ -358,8 +372,8 @@ fn test_legacy_exec_tool_names_are_gone() {
     }
 }
 
-/// 不变式：report_safe / minimal 必为 Safe 级——**例外只有两类**：无条件确认门族（ask/im_send）与
-/// 命令行工具（bash/shell）。
+/// 不变式：report_safe / minimal 必为 Safe 级——**例外只有三类**：无条件确认门族（ask/im_send）、
+/// 命令行工具（bash/shell）与受确认门/action 分级保护的写类工具（write/edit/vision）。
 ///
 /// 原意是「汇报与陪聊不放行确认级工具，免得日常聊天时冷不丁弹窗打扰」。
 /// `ask` 不违背这个原意：它的弹窗**就是功能本身**（提问要人答），
@@ -367,12 +381,16 @@ fn test_legacy_exec_tool_names_are_gone() {
 /// bash/shell 是日常集的「轻量命令行」槽位（用户已裁决进日常集）：它们不满足「无条件门」，
 /// 但必须满足「不可 session grant」（会话级放行 = 该会话内任意命令静默发生），
 /// 其边界是 dispatch 确认门 + `ExecPolicy` 快路径；IM 回合不注入它们（见 remote 一测）。
+/// write/edit 为 Confirm 级，受 `tools.confirmWrites` 门控；vision 目录级 Confirm 但
+/// `effective_danger_level` 按 action 分级（read → Safe，screenshot → Confirm，捕获全屏内容）。
 ///
 /// 例外名单自身也受检：名字列在这里却不同时满足其族的门条件，就说明例外被滥用成漏洞了。
 #[test]
 fn test_report_safe_and_minimal_imply_safe_or_unconditional_gate() {
     const UNCONDITIONAL_EXCEPTIONS: &[&str] = &["ask", "im_send"];
     const COMMAND_LINE_EXCEPTIONS: &[&str] = &["bash", "shell"];
+    const WRITE_GATE_EXCEPTIONS: &[&str] = &["write", "edit"];
+    const ACTION_GRADED_EXCEPTIONS: &[&str] = &["vision"];
     for m in TOOL_CATALOG {
         if m.report_safe {
             // 例外：按 action 分级的合并工具——目录等级取最严的 Confirm，
@@ -401,6 +419,8 @@ fn test_report_safe_and_minimal_imply_safe_or_unconditional_gate() {
         if m.minimal
             && !UNCONDITIONAL_EXCEPTIONS.contains(&m.name)
             && !COMMAND_LINE_EXCEPTIONS.contains(&m.name)
+            && !WRITE_GATE_EXCEPTIONS.contains(&m.name)
+            && !ACTION_GRADED_EXCEPTIONS.contains(&m.name)
         {
             assert_eq!(m.danger, DangerLevel::Safe, "{} minimal 但非 Safe", m.name);
         }
@@ -421,6 +441,28 @@ fn test_report_safe_and_minimal_imply_safe_or_unconditional_gate() {
             assert!(
                 !confirm_gate_policy(m.name).session_grantable,
                 "{} 不得 session grant（会话级放行 = 任意命令静默发生）",
+                m.name
+            );
+        }
+        // 写类例外：Confirm 级 + 不进汇报回合（受 tools.confirmWrites 门控）
+        if WRITE_GATE_EXCEPTIONS.contains(&m.name) {
+            assert_eq!(m.danger, DangerLevel::Confirm, "{} 应为 Confirm", m.name);
+            assert!(!m.report_safe, "{} 不得进汇报回合", m.name);
+        }
+        // action 分级例外：目录级 Confirm + 只读 action 为 Safe + 不进汇报回合
+        if ACTION_GRADED_EXCEPTIONS.contains(&m.name) {
+            assert_eq!(m.danger, DangerLevel::Confirm, "{} 目录级应为 Confirm", m.name);
+            assert!(!m.report_safe, "{} 不得进汇报回合", m.name);
+            assert_eq!(
+                effective_danger_level(m.name, r#"{"action":"read"}"#),
+                DangerLevel::Safe,
+                "{} 的 read action 应为 Safe",
+                m.name
+            );
+            assert_eq!(
+                effective_danger_level(m.name, r#"{"action":"screenshot"}"#),
+                DangerLevel::Confirm,
+                "{} 的 screenshot action 应为 Confirm",
                 m.name
             );
         }

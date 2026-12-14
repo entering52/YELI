@@ -24,7 +24,7 @@ pub(super) const META: super::ToolMeta = super::ToolMeta {
     danger: DangerLevel::Confirm,
     concurrent: false,
     report_safe: false,
-    minimal: false,
+    minimal: true,
     builtin: true,
     timeout_secs: super::TOOL_TIMEOUT_SLOW_SECS,
     retry_on_timeout: false,

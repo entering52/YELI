@@ -134,11 +134,13 @@ const onModelClick = async (event: MouseEvent) => {
 // 位移 < 5px 的按下-释放视为点击（保留摸头/戳肚子互动）；超过阈值交给
 // startDragging() 进入 OS 拖拽循环，onMoved → 节流保存位置。
 const DRAG_THRESHOLD_PX = 5
-let pendingPress: { x: number; y: number } | null = null
+/** kind：model = 按在模型上（位移 < 阈值抬起 = 摸头/戳肚子互动）；bubble = 按在气泡文字区（只拖不互动） */
+let pendingPress: { x: number; y: number; kind: 'model' | 'bubble' } | null = null
 
 const cleanupPressListeners = (): void => {
   window.removeEventListener('mousemove', onPendingPressMove)
   window.removeEventListener('mouseup', onPendingPressUp)
+  window.removeEventListener('blur', onPendingPressBlur)
 }
 
 const onPendingPressMove = (event: MouseEvent) => {
@@ -154,17 +156,29 @@ const onPendingPressMove = (event: MouseEvent) => {
 
 const onPendingPressUp = (event: MouseEvent) => {
   cleanupPressListeners()
-  const wasClick = pendingPress !== null
+  const press = pendingPress
   pendingPress = null
-  if (wasClick) onModelClick(event)
+  if (press?.kind === 'model') onModelClick(event)
 }
 
-const onModelMouseDown = (event: MouseEvent) => {
+// 按下后窗口失焦（Alt+Tab、系统弹窗抢焦点）收不到 mouseup：丢弃这次按下，不留悬空的监听
+// （否则回来后第一次移动就会莫名其妙地开始拖窗）
+const onPendingPressBlur = () => {
+  cleanupPressListeners()
+  pendingPress = null
+}
+
+const beginPress = (event: MouseEvent, kind: 'model' | 'bubble') => {
   if (event.button !== 0) return
-  pendingPress = { x: event.clientX, y: event.clientY }
+  cleanupPressListeners()
+  pendingPress = { x: event.clientX, y: event.clientY, kind }
   window.addEventListener('mousemove', onPendingPressMove)
   window.addEventListener('mouseup', onPendingPressUp)
+  window.addEventListener('blur', onPendingPressBlur)
 }
+const onModelMouseDown = (event: MouseEvent) => beginPress(event, 'model')
+// 气泡盖在角色头顶：按在气泡文字区同样能拖窗（关闭键 / 代码块 / 滚动条由 SpeechBubble 自己排除）
+const onBubblePress = (event: MouseEvent) => beginPress(event, 'bubble')
 
 // ── 随机动作定时器 ──
 // R6.2.1: 窗口隐藏/最小化/失焦时不播随机动作（与 useVisibilityTicker 的 ticker 暂停一致）
@@ -311,28 +325,43 @@ onMounted(async () => {
   // ── 点击穿透 Hit-Testing (R1.1.2, R6.5.2)：结果交给 clickThrough 闸门，与气泡悬停合并判断 ──
   let lastHitCheck = 0
   const modelArea = document.querySelector('.model-area') as HTMLElement | null
+  /** 视口 CSS 坐标处是否需要接管鼠标：命中模型，或落在气泡上 */
+  const hitAt = (clientX: number, clientY: number, withBubble: boolean): boolean | null => {
+    const model = getManager()?.getModel()
+    if (!model || !modelArea) return null
+    if (withBubble) {
+      const b = document.querySelector('.yeli-speech-bubble')?.getBoundingClientRect()
+      if (b && clientX >= b.left && clientX < b.right && clientY >= b.top && clientY < b.bottom) return true
+    }
+    const rect = modelArea.getBoundingClientRect()
+    return testModelHitCss(model, clientX - rect.left, clientY - rect.top).isHit
+  }
   if (modelArea) {
     const onMouseMove = (event: MouseEvent) => {
       const now = performance.now()
       if (now - lastHitCheck < 50) return // 50ms 节流
       lastHitCheck = now
-
-      const mgr = getManager()
-      const model = mgr?.getModel()
-      if (!model) return
-
-      const rect = modelArea.getBoundingClientRect()
-      const cssX = event.clientX - rect.left
-      const cssY = event.clientY - rect.top
-
-      const result = testModelHitCss(model, cssX, cssY)
-      // 命中模型 → 不穿透；未命中 → 穿透（气泡悬停期间闸门保持不穿透，变化才打 IPC）
-      clickThrough.setModelHit(result.isHit)
+      // 命中模型 → 不穿透；未命中 → 穿透（气泡悬停期间闸门保持不穿透，变化才打 IPC，重开带 200ms 滞回）
+      const hit = hitAt(event.clientX, event.clientY, false)
+      if (hit !== null) clickThrough.setModelHit(hit)
     }
     modelArea.addEventListener('mousemove', onMouseMove, { passive: true })
     const removeMouseMove = (): void => { modelArea.removeEventListener('mousemove', onMouseMove) }
     listeners.track(removeMouseMove)
   }
+  // 穿透期间窗口收不到 mousemove（Windows）：Rust 轮询光标。从窗外进入 ⇒ 已恢复接收鼠标，只对齐闸门；
+  // 停在窗内 ⇒ 带来窗口内物理坐标，照常做命中测试（指针从透明区移回模型 / 气泡上也接得住）
+  listeners.track(
+    listen<{ clickThrough: boolean; x: number; y: number }>(EVENT.DESKPET_CLICK_THROUGH, (e) => {
+      if (!e.payload.clickThrough) {
+        clickThrough.syncFromBackend(false)
+        return
+      }
+      const dpr = window.devicePixelRatio || 1
+      const hit = hitAt(e.payload.x / dpr, e.payload.y / dpr, true)
+      if (hit !== null) clickThrough.setModelHit(hit)
+    })
+  )
 
   // ── DPI 变更处理 (R1.1.5, R6.2.2) ──
   listeners.track(
@@ -381,12 +410,15 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 角色气泡（与 hub 共用）：悬停时临时关闭点击穿透，鼠标事件在气泡内截住不落到模型拖拽热区 -->
+    <!-- 角色气泡（与 hub 共用）：悬停时临时关闭点击穿透；文字区按住移动 ≥5px 拖窗（不触发摸头互动），
+         关闭键 / 代码块 / 滚动条不触发拖拽，滚轮照常翻看 -->
     <SpeechBubble
       :visible="deskBubble.visible.value"
       :message="deskBubble.message.value"
+      draggable
       @close="deskBubble.close()"
       @hover="clickThrough.setBubbleHover"
+      @press="onBubblePress"
     />
 
     <!-- 右侧悬浮按钮组 -->

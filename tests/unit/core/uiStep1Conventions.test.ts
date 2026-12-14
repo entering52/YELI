@@ -75,6 +75,7 @@ describe('本轮新增样式只用 Token', () => {
     'src/components/SettingsPageHeader.vue',
     'src/components/SettingsLineIcon.vue',
     'src/views/SettingsView.vue',
+    'src/views/settings/SettingsSidebarNav.vue',
     'src/views/settings/GeneralSettings.vue',
     'src/views/settings/MemorySettings.vue',
     'src/views/settings/AboutSettings.vue',

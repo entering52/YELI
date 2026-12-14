@@ -191,9 +191,9 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
             // L3-1: 只作用于 deskpet 自身 —— 此前同时设 hub+deskpet，光标落在桌宠空白处
             // 会把 hub 置为点击穿透（hub UI 全死），且穿透窗口收不到 mousemove 无法翻转回
             // isHit（自锁到重启）。点击穿透是桌宠专属语义，hub 不应被桌面宠物控制。
-            if let Some(w) = app.get_webview_window("deskpet") {
-                let _ = w.set_ignore_cursor_events(enabled);
-            }
+            // 2026-12-10：穿透期间由 Rust 轮询光标并在进入窗口时恢复（Windows 上穿透后窗口收不到任何
+            // 鼠标事件，前端自己关不回来），状态机见 rpc/click_through.rs。
+            super::click_through::set(&app, enabled);
             Ok(Value::Null)
         }
 

@@ -117,7 +117,9 @@ const UI_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor"><path d="M216,4
 
 .msg-bubble {
   max-width: 85%; padding: 10px 14px; border-radius: var(--radius-lg);
-  font-size: 13px; line-height: 1.5; color: var(--text-primary); word-break: break-all;
+  font-size: 13px; line-height: 1.5; color: var(--text-primary);
+  /* 英文单词不从中间断开；超长 URL / 路径仍可任意处换行，不撑破气泡 */
+  word-break: break-word; overflow-wrap: anywhere;
 }
 .msg-bubble.user {
   align-self: flex-end; background: var(--settings-accent-bg); border-bottom-right-radius: var(--radius-md);

@@ -27,6 +27,9 @@ pub const EVENT_DESKPET_CHAT_MESSAGE: &str = "deskpet://chat-message";
 /// 桌宠转发回合的回流（hub → deskpet）：流式文本 / 完成 / 报错 / 取消。前端内部总线，Rust 不发出，
 /// 登记在此只为两侧拼写对账（与 chat-message 同组）。
 pub const EVENT_DESKPET_CHAT_REPLY: &str = "deskpet://chat-reply";
+/// 桌宠点击穿透状态同步（Rust → deskpet）：穿透期间光标从窗外进入 ⇒ Rust 已恢复接收鼠标（clickThrough=false）；
+/// 光标停在窗内 ⇒ 窗口内物理坐标交给前端命中测试（clickThrough=true）。见 src-tauri/src/rpc/click_through.rs。
+pub const EVENT_DESKPET_CLICK_THROUGH: &str = "deskpet://click-through";
 pub const EVENT_IM_MESSAGE: &str = "im://message";
 pub const EVENT_IM_STATUS_CHANGED: &str = "im://status-changed";
 

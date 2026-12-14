@@ -217,3 +217,49 @@ describe('StatusBar 挂钟（批 262 P1：失焦不许冻结）', () => {
     expect(hub).not.toMatch(/<StatusBar[^>]*:paused=/)
   })
 })
+
+// 2026-12-10 P2：状态项可点跳转——模型项去设置中心、Agent 运行项去 Agent 空间
+describe('StatusBar 可点击跳转', () => {
+  beforeEach(() => {
+    mocks.onEnvChanged.mockReset()
+  })
+
+  it('模型状态项是 button，点击发出 openSettings', async () => {
+    const { wrapper } = await mountStatusBar('ready')
+    const btn = wrapper.findAll('.status-item')[0]
+    expect(btn.element.tagName).toBe('BUTTON')
+    expect(btn.attributes('type')).toBe('button')
+    await btn.trigger('click')
+    expect(wrapper.emitted('openSettings')).toHaveLength(1)
+  })
+
+  it.each([
+    ['empty', '模型管理导入'],
+    ['error', '检查或更换'],
+  ] as const)('%s 态的悬停提示写明下一步（%s）', async (state, hint) => {
+    const { wrapper } = await mountStatusBar(state)
+    expect(wrapper.findAll('.status-item')[0].attributes('title')).toContain(hint)
+  })
+
+  it('Agent 运行项只在有状态时出现，点击发出 openAgent', async () => {
+    const { wrapper } = await mountStatusBar('ready')
+    expect(wrapper.text()).not.toContain('思考中')
+    await wrapper.setProps({ agentState: 'tool_calling', agentToolName: 'search' })
+    const btn = wrapper.findAll('button.status-link').find(b => b.text().includes('调用工具'))!
+    expect(btn.text()).toContain('调用工具：search')
+    await btn.trigger('click')
+    expect(wrapper.emitted('openAgent')).toHaveLength(1)
+    expect(wrapper.emitted('openSettings')).toBeUndefined()
+  })
+
+  it('可点项有 pointer / hover / focus-visible 样式；HubView 只绑定两个打开入口', () => {
+    const bar = readFileSync(resolve(SRC, 'src/views/hub/StatusBar.vue'), 'utf8')
+    expect(bar).toMatch(/\.status-link \{[^}]*cursor:\s*pointer/)
+    expect(bar).toMatch(/\.status-link:hover/)
+    expect(bar).toMatch(/\.status-link:focus-visible \{[^}]*outline/)
+    const hub = readFileSync(resolve(SRC, 'src/views/HubView.vue'), 'utf8')
+    const use = /<StatusBar[\s\S]*?\/>/.exec(hub)![0]
+    expect(use).toContain('@open-settings="settings.open"')
+    expect(use).toContain('@open-agent="agent.open"')
+  })
+})

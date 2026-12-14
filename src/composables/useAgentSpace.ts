@@ -209,20 +209,6 @@ export function useAgentSpace() {
     }
   }
 
-  /** 打开 opencode serve 的回环实时页面（若本次委托上报了地址） */
-  async function openLiveUrl(taskId: string): Promise<boolean> {
-    try {
-      const hint = await openNativeHint(taskId)
-      if (!hint.url) {
-        void notify({ title: '无实时页面', message: hint.note || '本次委托未上报实时页面地址' })
-        return false
-      }
-      await openUrl(hint.url)
-      return true
-    } catch (e) {
-      return writeFailed('打开实时页面', e)
-    }
-  }
 
 
   // ── 历史任务列表 ──
@@ -755,7 +741,6 @@ export function useAgentSpace() {
     loadRecords,
     selectLiveTask,
     openNative,
-    openLiveUrl,
     historyList,
     gitHistory,
     gitProjectTree,

@@ -660,8 +660,7 @@ pub(crate) struct PerceptionConfig {
     /// 对 MoodState 施加小幅 EMA 扰动（缺口 5——观察不只是记笔记，也牵动情绪）
     mood_link: bool,
     /// L2 屏幕视觉（perception.screen.enabled，默认 false）。
-    /// 写入保护：agent 的 config action=set 白名单（AGENT_WRITABLE_*）不含 perception.*
-    /// 前缀——只能用户 UI 开启（见 config_tool.rs 回归测试）。
+    /// 写入面：凭据隔离模式下 agent config action=set 允许 perception.*（用户 UI 亦可配）。
     screen_enabled: bool,
     /// 摘要间隔秒（perception.screen.interval_secs，默认 300，钳制 [60, 3600]）
     screen_interval_secs: u64,

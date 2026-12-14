@@ -32,8 +32,8 @@ pub use safety::{ActionBudget, GuiPolicy};
 pub use step::{run_atomic_step, AtomicStepOutcome, EmergencyStop, StepPhase};
 pub use uia::{WinIdleProbe, WindowsActionExecutor, WindowsUiProvider};
 
-/// 配置键（全部 agent 不可写——AGENT_WRITABLE_* 白名单不含 embodiment.，
-/// 默认拒绝写入；见 embodiment/tests 锚定测试）。
+/// 配置键（agent 可经 config 工具写入——凭据隔离模式下除敏感凭据外均可配置；
+/// 总开关与白名单默认关闭/为空，授权仍由 `embodiment.gui.enabled` 与 allowed_apps 把关）。
 pub const CFG_ENABLED: &str = "embodiment.gui.enabled";
 pub const CFG_ALLOWED_APPS: &str = "embodiment.gui.allowed_apps";
 pub const CFG_BLOCKED_APPS: &str = "embodiment.gui.blocked_apps";

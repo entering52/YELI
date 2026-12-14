@@ -70,20 +70,27 @@ describe('DelegationLivePanel 自滚动与有界标注', () => {
     expect(wrapper.text()).toContain('档案同步中')
   })
 
-  it('标注记录有界，且原生界面/实时页面/停止按钮按状态派发事件', async () => {
+  it('标注记录有界，且原生界面/停止按钮按状态派发事件', async () => {
     const wrapper = mount(DelegationLivePanel, {
       props: { records: [makeRecord({ adapter_name: 'claude', native_background_id: 'bg_1' })], liveTaskId: 't1', events: [makeEvent('a')] },
     })
     expect(wrapper.text()).toContain('单任务最多 800 条')
 
     const buttons = wrapper.findAll('.live-actions .act-btn')
+    expect(buttons.map(b => b.text())).toEqual(['原生界面', '停止'])
     await buttons[0].trigger('click')
     await buttons[1].trigger('click')
-    await buttons[2].trigger('click')
 
     expect(wrapper.emitted('open-native')?.[0]).toEqual(['t1'])
-    expect(wrapper.emitted('open-url')?.[0]).toEqual(['t1'])
     expect(wrapper.emitted('stop')?.[0]).toEqual(['t1'])
+  })
+
+  it('不再渲染「实时页面」按钮：所有委托的 live_url 恒为空，那是个点了只会报错的死按钮', () => {
+    const wrapper = mount(DelegationLivePanel, {
+      props: { records: [makeRecord({ adapter_name: 'opencode', status: 'success' })], liveTaskId: 't1', events: [makeEvent('a')] },
+    })
+    expect(wrapper.text()).not.toContain('实时页面')
+    expect(wrapper.findAll('button').map(b => b.text())).not.toContain('实时页面')
   })
 
   it('不支持原生续接的 Agent / 无原生会话指针时不渲染「原生界面」', () => {

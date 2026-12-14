@@ -1,5 +1,5 @@
 // L3 Agent 核心 — 自我配置原子工具（`config` 读写配置 / `mcp` 管理 MCP 条目 / `skill` 的 install·remove）
-// 职责: 让 agent 成为一等配置公民——读配置目录、写白名单 key、按条目管理 MCP、安装技能文件。
+// 职责: 让 agent 成为一等配置公民——读配置目录、按凭据黑名单写配置、按条目管理 MCP、安装技能文件。
 // 设计原则（对齐 QwenPaw materialize_skill）: agent 的配置写路径必须与前端 RPC 走同一
 // ConfigManager 服务路径（校验 + save_atomic + config://changed 广播），绝不绕过。
 // 规则: R3.2.3 限制#34（工具错误不中断回合）、限制#12（非测试代码无 unwrap/expect/panic）、
@@ -14,41 +14,23 @@ use crate::config::{validate_mcp_command, ConfigManager, McpConfig, SENSITIVE_KE
 // 技能域配置键的单一真相源（skill_evolution 与前端同源引用，勿在本文件写字面量）
 use super::skill_tool::{SKILLS_FILES_KEY, SKILLS_LIST_KEY, SKILL_DIRS_KEY};
 
-/// config action=set 的 agent 可写 key 白名单（单一真相源，config action=get 目录输出同源引用）。
-/// 不在白名单 = 拒绝写入。敏感 key（凭据类）结构上不可能命中本表（双保险见 execute 校验链）。
-/// 注意 `mcp.configs` 刻意不在表内——整组覆写会把 list 返回的掩码 env 写回真实配置，
-/// MCP 增删改必须走 mcp 按条目操作。
-///
-/// 两层结构：EXACT 精确匹配 + PREFIX 真前缀族（须后接子名，如 `adapter.codex.path`）。
-/// 精确层防 `workspace.path.evil` 这类前缀附加伪 key 混入。
-pub(crate) const AGENT_WRITABLE_EXACT_KEYS: &[&str] = &[
-    "workspace.path",         // 工作目录（写入校验目录存在；下一回合热生效）
-    "persona",                // 人设
-    "theme",                  // 主题
-    "motion_aliases",         // 动作别名
-    SKILLS_LIST_KEY,          // 技能清单
-    "mouse_tracking.enabled", // 鼠标追踪开关（bool）
-    "providers.activeId",     // 当前激活模型（写入校验 id 存在）
-];
-
-pub(crate) const AGENT_WRITABLE_KEY_PREFIXES: &[&str] = &[
-    "adapter.",         // 适配器路径（adapter.<name>.path）
-    "voice.sherpa.",    // 语音模型参数
-    "anima.embedding.", // 嵌入模型配置
-];
+/// config action=set 凭据隔离黑名单：`is_sensitive_key` 已覆盖凭据类；这里额外显式拒绝
+/// `mcp.configs`（整组覆写会把 list 返回的掩码 env 写回真实配置，MCP 增删改走 mcp 工具）
+/// 与 `providers.list`（含密钥，敏感只读也不可）。其余配置 key 全部允许写入。
+pub(crate) const CONFIG_SET_DENY_KEYS: &[&str] = &["mcp.configs", "providers.list"];
 
 /// 必须为 bool 值的 key（写前类型校验，防 LLM 传字符串 "true"）
 const BOOL_KEYS: &[&str] = &["mouse_tracking.enabled"];
 
 /// 配置目录：config action=get 无 key 时输出（key — 说明 [可写标记]）。
-/// (key, 说明, agent 可写)——可写列与 AGENT_WRITABLE_KEY_PREFIXES 保持一致。
+/// (key, 说明, agent 可写)——可写列与 is_agent_writable() 保持一致。
 const CONFIG_KEY_CATALOG: &[(&str, &str, bool)] = &[
     ("workspace.path", "工作目录——agent 文件工具的允许根之一，修改后下一回合热生效", true),
     ("persona", "人设配置", true),
     ("theme", "界面主题", true),
     ("motion_aliases", "Live2D 动作别名映射", true),
     (SKILLS_LIST_KEY, "技能清单", true),
-    (SKILL_DIRS_KEY, "额外技能扫描目录列表（字符串数组；兼容 agentskills.io <name>/SKILL.md 布局，设置页 Skill 管理维护）", false),
+    (SKILL_DIRS_KEY, "额外技能扫描目录列表（字符串数组；兼容 agentskills.io <name>/SKILL.md 布局，设置页 Skill 管理维护）", true),
     ("mouse_tracking.enabled", "鼠标追踪开关（bool）", true),
     ("providers.activeId", "当前激活的模型 provider id", true),
     ("providers.list", "provider 列表（含密钥，敏感只读也不可）", false),
@@ -62,8 +44,8 @@ const CONFIG_KEY_CATALOG: &[(&str, &str, bool)] = &[
     ("anima.embedding.modelDir", "记忆嵌入模型目录", true),
     ("anima.embedding.autoReembed", "嵌入模型变更后自动重嵌入（bool）", true),
     ("mcp.configs", "MCP 服务器列表——增删改请用 mcp 工具（env 有掩码保护，整组覆写会破坏数据）", false),
-    ("session.activeId", "当前会话 id", false),
-    ("tts.enabled", "TTS 开关", false),
+    ("session.activeId", "当前会话 id", true),
+    ("tts.enabled", "TTS 开关", true),
     ("im.qq", "QQ 凭据（敏感）", false),
     ("im.wechat", "微信凭据（敏感）", false),
 ];
@@ -75,17 +57,9 @@ fn is_sensitive_key(key: &str) -> bool {
     SENSITIVE_KEY_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
-/// 白名单匹配：精确 key 命中，或前缀族命中且后接非空子名（防 `adapter.` 裸前缀）。
+/// 凭据隔离黑名单判定：非空 key 且不命中敏感前缀 / 显式拒绝 key 即可写入。
 pub(crate) fn is_agent_writable(key: &str) -> bool {
-    if key.is_empty() {
-        return false;
-    }
-    if AGENT_WRITABLE_EXACT_KEYS.contains(&key) {
-        return true;
-    }
-    AGENT_WRITABLE_KEY_PREFIXES
-        .iter()
-        .any(|p| key.starts_with(p) && key.len() > p.len())
+    !key.is_empty() && !is_sensitive_key(key) && !CONFIG_SET_DENY_KEYS.contains(&key)
 }
 
 /// TOOL_CATALOG 登记项（读 / 写配置合并为单一 `config`）。
@@ -110,7 +84,7 @@ pub(crate) const CONFIG_ACTIONS: &[&str] = &["get", "set"];
 pub fn tool_definition() -> crate::ai_chat::types::ToolDefinition {
     crate::ai_chat::types::ToolDefinition {
         name: "config".into(),
-        description: "读写应用配置，用 action 选择：get 读取——无 key 时返回全部可配置项目录（含说明、当前值摘要与可写标记），有 key 时返回该配置的当前值，敏感项（API 密钥、IM 凭据）不可读；set 写入——仅白名单 key（workspace.path 工作目录、persona 人设、theme 主题、providers.activeId 当前模型、mouse_tracking.enabled、adapter.*.path、voice.sherpa.*、anima.* 等，完整清单用 action=get 查看），写入即持久化并广播，前端界面自动刷新，路径类配置下一回合热生效，工作目录必须是已存在的目录。敏感配置（密钥/凭据/providers.list/mcp.configs）与权限、工具审批类配置不可写——MCP 请用 mcp 工具。修改前先 get 读取当前值与可写范围；set 是改动共享状态的操作，执行前向用户说明改什么、有何影响；被拒绝后不要换方式绕过".into(),
+        description: "读写应用配置，用 action 选择：get 读取——无 key 时返回全部可配置项目录（含说明、当前值摘要与可写标记），有 key 时返回该配置的当前值，敏感项（API 密钥、IM 凭据）不可读；set 写入——除敏感凭据（API 密钥、IM 凭据、providers.list）与 mcp.configs 外均可配置（如 workspace.path 工作目录、persona 人设、theme 主题、providers.activeId 当前模型、tts.enabled、tools.confirmWrites、embodiment.gui.*、perception.*、skill_dirs、session.activeId 等，完整目录用 action=get 查看），写入即持久化并广播，前端界面自动刷新，路径类配置下一回合热生效，工作目录必须是已存在的目录。mcp.configs 整组覆写会破坏掩码 env，MCP 增删改请用 mcp 工具。修改前先 get 读取当前值；set 是改动共享状态的操作，执行前向用户说明改什么、有何影响；被拒绝后不要换方式绕过".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "action":{"type":"string","enum":CONFIG_ACTIONS,"description":"get=读取；set=写入"},
             "key":{"type":"string","description":"配置 key，如 workspace.path / theme / providers.activeId；get 省略则返回目录，set 必填"},
@@ -150,7 +124,7 @@ pub(crate) async fn execute_config_get_tool<R: tauri::Runtime>(
 
     if key.is_empty() {
         let mut out =
-            String::from("可配置项目录（config action=set 仅允许写入标记 [可写] 的 key）：\n");
+            String::from("可配置项目录（config action=set 除敏感凭据与显式拒绝项外均可写入，标记 [只读] 的不可写）：\n");
         for (k, desc, writable) in CONFIG_KEY_CATALOG {
             // C2 修复：敏感 key 在目录预览中也不回显当前值（防凭据前 80 字节泄漏）。
             let cur_short = if is_sensitive_key(k) {
@@ -206,7 +180,7 @@ pub(crate) async fn execute_config_get_tool<R: tauri::Runtime>(
     Ok(format!("{} = {}", key, s))
 }
 
-/// config action=set：`{key, value}` — 白名单校验 + 特殊语义校验后写入。
+/// config action=set：`{key, value}` — 凭据黑名单校验 + 特殊语义校验后写入。
 /// Confirm 工具（用户在确认门看到具体 key/value 再批准）。
 pub(crate) async fn execute_config_set_tool<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -224,17 +198,16 @@ pub(crate) async fn execute_config_set_tool<R: tauri::Runtime>(
         .filter(|val| !val.is_null())
         .ok_or("缺少 value 参数")?;
 
-    // 校验链 1: 敏感前缀绝对拒绝（白名单本就不含，双保险）
+    // 校验链 1: 敏感前缀绝对拒绝
     if is_sensitive_key(key) {
         return Err(format!("key '{}' 属敏感配置，拒绝写入", key));
     }
-    // 校验链 2: 白名单（精确 key + 前缀族）
+    // 校验链 2: 凭据隔离黑名单（仅显式拒绝 key；其余配置全部允许）
     if !is_agent_writable(key) {
         return Err(format!(
-            "key '{}' 不在 agent 可写白名单内。可写：精确 key [{}] 或前缀族 [{}]",
+            "key '{}' 不允许经 config 工具写入（敏感凭据与 {} 不可写；mcp.configs 请用 mcp 工具按条目管理）",
             key,
-            AGENT_WRITABLE_EXACT_KEYS.join(", "),
-            AGENT_WRITABLE_KEY_PREFIXES.join(", ")
+            CONFIG_SET_DENY_KEYS.join("/")
         ));
     }
     // 校验链 3: 特殊语义
@@ -612,40 +585,51 @@ mod tests {
     use super::*;
     use crate::mcp_policy::format_mcp_list;
 
-    // ── 白名单与敏感 key ──
+    // ── 凭据隔离黑名单与敏感 key ──
 
     #[test]
-    fn test_writable_whitelist() {
-        assert!(is_agent_writable("workspace.path"));
-        assert!(is_agent_writable("persona"));
-        assert!(is_agent_writable("adapter.codex.path"));
-        assert!(is_agent_writable("voice.sherpa.numThreads"));
-        // 敏感/复杂结构 key 不可写
-        assert!(!is_agent_writable("providers.list"));
-        assert!(!is_agent_writable("tts.api_key"));
-        assert!(!is_agent_writable("im.qq.appid"));
-        assert!(!is_agent_writable("mcp.configs"));
-        assert!(!is_agent_writable(""));
-        // 精确 key 不放行前缀附加伪 key
-        assert!(!is_agent_writable("workspace.path.evil"));
-        assert!(!is_agent_writable("persona.evil"));
-        // 前缀族要求后接非空子名
-        assert!(!is_agent_writable("adapter."));
-        assert!(!is_agent_writable("adapter"));
+    fn test_config_set_blacklist_isolation() {
+        // 普通配置全部允许（含此前白名单外的 key）
+        for key in [
+            "workspace.path",
+            "persona",
+            "adapter.codex.path",
+            "voice.sherpa.numThreads",
+            "tts.enabled",
+            "tools.confirmWrites",
+            "embodiment.gui.enabled",
+            "perception.screen.enabled",
+            "skill_dirs",
+            "session.activeId",
+        ] {
+            assert!(is_agent_writable(key), "普通配置 {key} 应可写");
+        }
+        // 敏感凭据与显式拒绝 key 不可写
+        for key in ["providers.list", "tts.api_key", "im.qq.appid", "mcp.configs", ""] {
+            assert!(!is_agent_writable(key), "{key} 不应可写");
+        }
     }
 
     #[test]
     fn test_sensitive_key_blocked_even_if_prefix_tricks() {
-        // 敏感拦截独立于白名单（双保险）
+        // 敏感前缀拦截独立于显式拒绝名单（双保险）
         assert!(is_sensitive_key("providers.list"));
         assert!(is_sensitive_key("providers.list.evil"));
         assert!(is_sensitive_key("im.qq.token"));
+        assert!(is_sensitive_key("mcp.configs"));
+    }
+
+    #[test]
+    fn test_explicit_deny_keys_are_never_writable() {
+        for key in CONFIG_SET_DENY_KEYS {
+            assert!(!is_agent_writable(key), "显式拒绝的 {key} 不得可写");
+            assert!(is_sensitive_key(key), "显式拒绝的 {key} 应同时命中敏感前缀");
+        }
     }
 
     /// 目录的 `[可写]` 列必须是 `is_agent_writable()` 的**复述**，不是第二份真相。
-    /// 漂移的两个方向不对称：列说可写而白名单拒 ⇒ agent 白走一次确认门（会报错，看得见）；
+    /// 漂移的两个方向不对称：列说可写而黑名单拒 ⇒ agent 白走一次确认门（会报错，看得见）；
     /// 列说只读而实际可写 ⇒ agent 根本不去试（静默丢能力，没有任何信号）。
-    /// 本文件 `:45` 那句"可写列与白名单保持一致"此前只是一句话，没有任何东西在核。
     #[test]
     fn test_catalog_writable_column_is_a_restatement_of_the_predicate() {
         for (key, _desc, writable) in CONFIG_KEY_CATALOG {
@@ -664,49 +648,6 @@ mod tests {
         }
     }
 
-    /// 白名单 ∩ 敏感表 = 空集。`:18` 声称"敏感 key 结构上不可能命中本表"——今天为真，
-    /// 但那是**两张表碰巧不相交**，不是代码性质：写侧靠"先查敏感、再查白名单"的顺序才没事，
-    /// 谁把顺序换了或往白名单里加个 `im.`，双保险就只剩一层。
-    #[test]
-    fn test_agent_whitelist_never_covers_a_sensitive_key() {
-        for key in AGENT_WRITABLE_EXACT_KEYS {
-            assert!(!is_sensitive_key(key), "精确白名单里的 {} 命中敏感表", key);
-        }
-        for p in AGENT_WRITABLE_KEY_PREFIXES {
-            assert!(
-                !is_sensitive_key(p),
-                "前缀族 {} 自己被敏感表拦着 ⇒ 这一族永远写不进去",
-                p
-            );
-            for s in SENSITIVE_KEY_PREFIXES {
-                // 互相包含 = 哪条规则说了算取决于检查顺序，两张表就成了同一量的两套口径
-                assert!(
-                    !s.starts_with(p) && !p.starts_with(s),
-                    "前缀族 {} 与敏感前缀 {} 互相包含",
-                    p,
-                    s
-                );
-            }
-        }
-    }
-
-    /// 白名单里的每一项都必须出现在目录里：agent 只有 `config action=get`（无 key）那一次看清单的机会，
-    /// 漏一条 = 那个键 agent 永远不知道能写。这比多列一条更糟，因为它不报错。
-    #[test]
-    fn test_catalog_lists_the_whole_whitelist() {
-        let listed = |k: &str| CONFIG_KEY_CATALOG.iter().any(|row| row.0 == k);
-        for key in AGENT_WRITABLE_EXACT_KEYS {
-            assert!(listed(key), "精确白名单里的 {} 没进目录", key);
-        }
-        for p in AGENT_WRITABLE_KEY_PREFIXES {
-            assert!(
-                CONFIG_KEY_CATALOG.iter().any(|row| row.0.starts_with(p)),
-                "前缀族 {} 在目录里一个代表都没有 ⇒ agent 无从知道这一族可写",
-                p
-            );
-        }
-    }
-
     /// 目录不许有重复行：同一个键两行会打出两个标记，agent 看到的就是自相矛盾的清单。
     #[test]
     fn test_catalog_has_no_duplicate_keys() {
@@ -718,23 +659,21 @@ mod tests {
     }
 
     /// `BOOL_KEYS` 是"写前类型校验"（防 LLM 传字符串 "true"），它只对**可写**的键有意义：
-    /// 不在白名单里的键早在前面就被拒了，那条校验守的是一条走不到的分支。
+    /// 不可写的键早在前面就被拒了，那条校验守的是一条走不到的分支。
     #[test]
     fn test_bool_keys_guard_a_reachable_path() {
         for key in BOOL_KEYS {
             assert!(
                 is_agent_writable(key),
-                "BOOL_KEYS 里的 {} 不在可写白名单 ⇒ 类型校验永不生效",
+                "BOOL_KEYS 里的 {} 不在可写范围 ⇒ 类型校验永不生效",
                 key
             );
         }
     }
 
-    /// L2 写入保护（具身阶段 2 · PR3）：环境感知全族 key 不可经 agent config action=set
-    /// 写入——屏幕观察（perception.screen.enabled）只能用户 UI 开启。
-    /// 回归锚定：防止未来有人把 "perception." 加进 AGENT_WRITABLE_KEY_PREFIXES。
+    /// 环境感知全族 key 允许经 agent config action=set 写入（凭据隔离模式：非敏感均可配）。
     #[test]
-    fn test_perception_keys_not_agent_writable() {
+    fn test_perception_keys_are_agent_writable() {
         for key in [
             "perception.enabled",
             "perception.foreground_window.enabled",
@@ -743,13 +682,8 @@ mod tests {
             "perception.screen.enabled",
             "perception.screen.interval_secs",
         ] {
-            assert!(
-                !is_agent_writable(key),
-                "agent 不应能写 {key}（环境感知仅用户 UI 可配）"
-            );
+            assert!(is_agent_writable(key), "agent 应能写 {key}");
         }
-        // 白名单前缀族本身也不含 perception（防前缀整体放行）
-        assert!(!AGENT_WRITABLE_KEY_PREFIXES.contains(&"perception."));
     }
 
     // ── MCP 纯函数 ──
