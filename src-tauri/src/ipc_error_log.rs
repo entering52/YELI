@@ -21,10 +21,8 @@ fn cmd_tag(cmd: &FrontendCmd) -> String {
         .unwrap_or_else(|| "<无法取 tag>".to_string())
 }
 
-/// 失败摘要（**只给文件层**）：命令名 + 码 + 服务器端原因。
-/// 原因走 `redact_log_message` 而不是 `sanitize_log_message`：后者带 200 字截断，会把
-/// rusqlite 的整条 cause 链拦腰切掉，而"文件层用前者"本来就是项目写下的分工
-/// （`crates/yeli-core/src/lib.rs:101`）。顺序是"先看什么最有用"排的：命令、码、原因。
+/// 失败摘要：命令名 + 码 + 服务器端原因（原因先经 `redact_log_message` 脱敏）。
+/// 同时用于文件层与广播层（`emit_log` 还会再过一遍 `sanitize_log_message` 脱敏 + 2000 字截断）。
 pub fn dispatch_summary(cmd: &FrontendCmd, err: &ErrorPayload) -> String {
     let reason = err
         .detail
@@ -40,24 +38,16 @@ pub fn denial_summary(window_label: &str, cmd: &FrontendCmd) -> String {
     format!("IPC 拒绝：窗口 {} 无权调用 {}", window_label, cmd_tag(cmd))
 }
 
-/// 给广播那一侧的摘要：**只有命令名与错误码，没有 detail**。
-/// `emit_log` 的 sanitize 只吃凭据形状 + 200 字截断，不吃路径 / 表名 / 上游响应体；
-/// 而 `system://log` 会被 hub 收下写进 AppLog 文件并显示在 console 里 ⇒
-/// 把 detail 交给广播 = 把内部细节送到前端（评审批次 101 的 B1）。
-pub fn public_summary(cmd: &FrontendCmd, err: &ErrorPayload) -> String {
-    format!("IPC {} 失败 [{}]（详情见日志文件）", cmd_tag(cmd), err.code)
-}
-
-/// 分发返回 `Err` 时的留痕。**两条通道、两份内容**：
-/// - 文件（`tracing`）：带 `detail`，也就是 rusqlite / IO 的原文 —— 排障要的就是这一句；
-/// - 广播（`emit_log` → 前端 console + 落盘）：只有命令名与错误码。
+/// 分发返回 `Err` 时的留痕：文件层（`tracing`）与广播层（`emit_log` → console + 落盘）
+/// 均携带脱敏后的真实原因（`dispatch_summary`），不再只发「详情见日志文件」空壳。
 pub fn log_dispatch_failure<R: tauri::Runtime>(
     app: &AppHandle<R>,
     cmd: &FrontendCmd,
     err: &ErrorPayload,
 ) {
-    tracing::error!(source = "IPC", "{}", dispatch_summary(cmd, err));
-    crate::emit_log(app, "error", "IPC", &public_summary(cmd, err));
+    let summary = dispatch_summary(cmd, err);
+    tracing::error!(source = "IPC", "{}", summary);
+    crate::emit_log(app, "error", "IPC", &summary);
 }
 
 /// ACL 拒绝的一行留痕（这一格今天**完全静默**：门禁有没有生效事后无从查证）。
@@ -174,11 +164,10 @@ mod tests {
         .contains("构造点未给出原因"));
     }
 
-    /// 可观察终态（评审批次 101 的 B1）：`emit_log` 不是"服务端日志"——它广播
-    /// `system://log`，hub 收下显示进 console 并落盘。所以**广播通道必须无 detail**，
-    /// 而**文件通道必须有 detail**：两头各钉一次，只钉 serde 形状挡不住这条通道。
+    /// 可观察终态：`emit_log` 广播 `system://log`，现与文件层一样携带脱敏后的真实原因
+    /// （`dispatch_summary`），不再是「详情见日志文件」空壳；凭据形状仍被脱敏。
     #[test]
-    fn broadcast_has_code_but_never_the_detail() {
+    fn broadcast_carries_code_and_redacted_reason() {
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
         let app = tauri::test::mock_builder()
@@ -209,13 +198,32 @@ mod tests {
             msgs[0]
         );
         assert!(
-            !msgs[0].contains("secret.txt"),
-            "内部路径进了广播 ⇒ 前端 console 可见、hub 会落盘：{}",
+            msgs[0].contains("secret.txt"),
+            "广播应携带脱敏后的真实原因：{}",
             msgs[0]
         );
         assert!(
-            dispatch_summary(&cmd, &p).contains("secret.txt"),
-            "文件那一行必须带着原因，否则这一格等于没修"
+            !msgs[0].contains("详情见日志文件"),
+            "不应再发空壳文案：{}",
+            msgs[0]
+        );
+        drop(msgs);
+
+        // 凭据形态仍然脱敏后再广播
+        let key_case = payload_from(&AppError::Config(
+            "upstream rejected api_key=sk-liveabcd1234efgh".into(),
+        ));
+        log_dispatch_failure(&handle, &cmd, &key_case);
+        let msgs = seen.lock().unwrap();
+        assert!(
+            !msgs[1].contains("sk-liveabcd1234efgh"),
+            "凭据进了广播：{}",
+            msgs[1]
+        );
+        assert!(
+            msgs[1].contains("***REDACTED***"),
+            "凭据应替换为脱敏占位符：{}",
+            msgs[1]
         );
     }
 
@@ -252,9 +260,8 @@ mod tests {
         String::from_utf8(bytes).unwrap_or_default()
     }
 
-    /// 两条通道的分工各钉一次：文件层有完整原因（且凭据形状被 `redact_log_message` 吃掉），
-    /// 广播层只有码。`emit_log` 自己也会写一行 tracing，所以断言取的是**整句**——
-    /// 只有文件那一行带原因，广播那一行不带，截断成子串就会两行都能满足。
+    /// 两条通道均携带原因（且凭据形状被 `redact_log_message` 吃掉）：文件层与广播层各钉一次，
+    /// `emit_log` 自己也会写一行 tracing。
     #[test]
     fn file_channel_writes_the_reason_and_redacts_credentials() {
         let app = tauri::test::mock_builder()

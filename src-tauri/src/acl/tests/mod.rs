@@ -593,6 +593,22 @@ fn matrix() -> Vec<(FrontendCmd, &'static [&'static str])> {
         ),
         (FrontendCmd::ChatHistoryStats, &["hub"]),
         (FrontendCmd::ClearFrontendTables, &["settings"]),
+        (
+            FrontendCmd::PushConsoleLog {
+                level: "error".into(),
+                source: "Test".into(),
+                message: "m".into(),
+            },
+            &[
+                "hub",
+                "chat-room",
+                "deskpet",
+                "settings",
+                "agent-space",
+                "console-room",
+                "anima-starmap",
+            ],
+        ),
         // 任务树 / 委托校验记录（阶段三 Commit 2）
         (
             FrontendCmd::TaskList {

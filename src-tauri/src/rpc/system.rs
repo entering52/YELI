@@ -328,6 +328,15 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
             }))
         }
 
+        // ── 前端本地日志上报（Step 3）：写入 Rust 内存环形缓冲（脱敏 + 2000 字截断）──
+        FrontendCmd::PushConsoleLog {
+            level,
+            source,
+            message,
+        } => {
+            crate::ai_chat::tools::read_console::push_log(&level, &source, &message);
+            Ok(Value::Null)
+        }
         // ── 线程管理（runtime/app_server.rs 透传层直调; UI 消费方待建）──
         // ListThreads: 返回 StoredThread[]（camelCase wire; codex thread/list 的 yeli 简化
         // ——无分页/过滤，仅 include_archived 开关）。

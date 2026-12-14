@@ -58,7 +58,7 @@ function onHelpFocusOut(e: FocusEvent) {
           </svg>
         </button>
         <span id="desktop-safety-tip" class="desktop-safety-tip" role="tooltip">
-          <span>默认关闭；此处仅展示状态，不提供开启或白名单编辑。</span>
+          <span>默认已开启电脑操作，支持物理键鼠抢权与 Ctrl+Alt+F12 急停；此处仅展示状态。</span>
           <span>已登记的电脑操作计划，不等于正在操作；取消或急停均需等待安全检查点。</span>
         </span>
       </span>

@@ -491,6 +491,12 @@ pub enum FrontendCmd {
         session_id: String,
         task_id: String,
     },
+    /// 前端本地日志上报（Step 3）：写入 yeli-core 内存环形缓冲，供 read_console 自省。
+    PushConsoleLog {
+        level: String,
+        source: String,
+        message: String,
+    },
 }
 
 fn default_cols() -> u16 {
@@ -672,7 +678,8 @@ async fn rpc_handler_impl<R: tauri::Runtime>(
         | FrontendCmd::PtyResize { .. }
         | FrontendCmd::PtyKill { .. }
         | FrontendCmd::PtyList { .. }
-        | FrontendCmd::PtyReadFrom { .. }) => system::dispatch(app, cmd).await,
+        | FrontendCmd::PtyReadFrom { .. }
+        | FrontendCmd::PushConsoleLog { .. }) => system::dispatch(app, cmd).await,
     }
 }
 

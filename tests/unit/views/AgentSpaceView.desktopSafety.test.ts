@@ -117,12 +117,12 @@ afterEach(() => {
 })
 
 describe('电脑操作看板：真实模板', () => {
-  it('默认关闭、热键真实可用、无登记任务；位置在 NOW 与目标卡之间，零授权编辑控件', async () => {
+  it('已关闭状态、热键真实可用、无登记任务；位置在 NOW 与目标卡之间，零授权编辑控件', async () => {
     mountView()
     await flushPromises()
     fire(EVENT.GOAL_STATE, { goalId: 'normal', status: 'Running', reason: null })
     await flushPromises()
-    expect(safety().text()).toContain('默认关闭')
+    expect(safety().text()).toContain('默认已开启电脑操作')
     expect(safety().get('.desktop-safety-switch').text()).toBe('已关闭')
     expect(safety().text()).toContain('急停热键可用（已注册）')
     expect(safety().text()).toContain('无登记任务')

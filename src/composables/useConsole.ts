@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { emit, listen } from '@tauri-apps/api/event';
 import { EVENT } from '@/types/events';
 import { createUnlistenRegistry } from '@/composables/useTauriEvents';
+import { pushConsoleLog } from '@/api/console';
 
 // 🌟 1. 引入 Tauri v2 的底层文件系统 API
 import { writeTextFile, mkdir, BaseDirectory } from '@tauri-apps/plugin-fs';
@@ -218,6 +219,12 @@ export function useConsole() {
     ipcBuffer.push(newLog);
     if (!ipcBatchTimer) {
       ipcBatchTimer = setTimeout(flushIpcBuffer, 100);
+    }
+
+    // 4. 本地产生的 error/warning 上报 Rust 环形缓冲（read_console 可检索）；
+    //    仅本地 addLog 路径上报——BROADCAST_LOG 监听直接写 logs，不回传，避免死循环。
+    if (level === 'error' || level === 'warning') {
+      void pushConsoleLog(level, source, message).catch(() => {});
     }
   };
 

@@ -226,6 +226,17 @@ fn allowed_windows(cmd: &FrontendCmd) -> &'static [&'static str] {
         FrontendCmd::ChatHistoryStats => &["hub"],
         // 前端业务表清除：与 ClearAllData 同级的隐私面，只开 settings。
         FrontendCmd::ClearFrontendTables => &["settings"],
+
+        // 前端本地日志上报（Step 3）：各业务窗口可写入内存日志环形缓冲（只写日志，无敏感面）。
+        FrontendCmd::PushConsoleLog { .. } => &[
+            "hub",
+            "chat-room",
+            "deskpet",
+            "settings",
+            "agent-space",
+            "console-room",
+            "anima-starmap",
+        ],
     }
 }
 

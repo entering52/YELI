@@ -1,7 +1,7 @@
 // 业务工具清算（2026-12-06）后新增的目录快照 / 合并工具契约测试（从 tests.rs 拆出：单文件不得超 800 行）。
 use super::*;
 
-/// 最终工作档固定内置工具名单（29 个）——快照：增删工具必须显式改本测试。
+/// 最终工作档固定内置工具名单（30 个）——快照：增删工具必须显式改本测试。
 #[test]
 fn test_final_builtin_tool_roster_snapshot() {
     let mut actual: Vec<String> = builtin_tool_definitions()
@@ -34,9 +34,10 @@ fn test_final_builtin_tool_roster_snapshot() {
         "skill",
         "config",
         "mcp",
-        // 桌面 / 视觉 / 媒体
+        // 桌面 / 视觉 / 媒体 / 日志自省
         "desktop_task",
         "vision",
+        "read_console",
         "media_image",
         "media_generate_video",
         // 表达与 IM
@@ -47,7 +48,7 @@ fn test_final_builtin_tool_roster_snapshot() {
         "im_send",
     ];
     expected.sort_unstable();
-    assert_eq!(expected.len(), 29);
+    assert_eq!(expected.len(), 30);
     assert_eq!(actual, expected, "最终工作档内置工具名单变化必须是有意的");
 }
 

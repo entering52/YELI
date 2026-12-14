@@ -80,7 +80,7 @@ pub const LEGACY_BACKUP_PREFIX: &str = "yeli_memory.db.bak-";
 
 /// A2 / R2.4.4 日志脱敏 — 覆盖历史前端脱敏器（阶段四随 `src/core/im/` 整目录删除）的 token 模式，
 /// 并补齐审计要求的 `sk-...` / `Bearer ...` 密钥形态。
-/// 策略：先脱敏再截断（避免 token 跨 200 字符截断边界泄漏部分明文）；
+/// 策略：先脱敏再截断（避免 token 跨 2000 字符截断边界泄漏部分明文）；
 /// 替换占位符统一 `***REDACTED***`，在 console-room 展示与日志文件两侧都可识别。
 /// 幂等，可在 emit_log 与 tracing 文件层复用。
 ///
@@ -96,7 +96,7 @@ static LOG_REDACT_RE: OnceLock<Result<Regex, regex::Error>> = OnceLock::new();
 
 /// 仅脱敏、不截断。供 logging.rs SanitizingWriter 逐行使用——文件/stderr 层收到的是
 /// tracing 格式化后的整行（JSON 行含时间戳/字段包装 ≈ 60 字符开销），若在此复用
-/// `sanitize_log_message` 的 200 字符截断，会把长 JSON 行拦腰截断成不可解析的半行
+/// `sanitize_log_message` 的截断，会把长 JSON 行拦腰截断成不可解析的半行
 /// （2026-08-22 委托计时分析盲区根因：带 UUID 的关键生命周期行恰好超限）。
 pub fn redact_log_message(input: &str) -> String {
     let re = LOG_REDACT_RE.get_or_init(|| Regex::new(LOG_REDACT_PATTERN));
@@ -109,7 +109,7 @@ pub fn redact_log_message(input: &str) -> String {
 /// 单条日志文本脱敏 + 展示截断（广播/前端展示路径）。文件层请用 `redact_log_message`。
 pub fn sanitize_log_message(input: &str) -> String {
     let s = redact_log_message(input);
-    const MAX_LEN: usize = 200;
+    const MAX_LEN: usize = 2000;
     if s.chars().count() > MAX_LEN {
         let mut out: String = s.chars().take(MAX_LEN).collect();
         out.push_str("...[truncated]");
@@ -154,6 +154,7 @@ pub fn emit_log<R: tauri::Runtime>(app: &AppHandle<R>, level: &str, source: &str
             % 99999) as u32
     );
     let message = sanitize_log_message(message);
+    crate::ai_chat::tools::read_console::push_log(level, source, &message);
 
     match level {
         "error" => tracing::error!(source, "{message}"),
@@ -299,12 +300,12 @@ mod sanitize_log_tests {
         assert_eq!(sanitize_log_message(s), s);
     }
 
-    // ── 修复项 3：先脱敏再截断（200 字符边界）──
+    // ── 修复项 3：先脱敏再截断（2000 字符边界）──
 
     #[test]
     fn redaction_happens_before_truncation() {
-        // 构造：明文 secret 跨 200 字符截断边界。若顺序错误（先截断后脱敏）会泄漏部分明文。
-        let prefix = "x".repeat(190);
+        // 构造：明文 secret 跨 2000 字符截断边界。若顺序错误（先截断后脱敏）会泄漏部分明文。
+        let prefix = "x".repeat(1990);
         let input = format!("{prefix}secret=leakyvalue123");
         let out = sanitize_log_message(&input);
         assert!(!out.contains("leakyvalue123"), "secret 值不得残留: {out}");
@@ -323,7 +324,7 @@ mod sanitize_log_tests {
 
     #[test]
     fn sk_crossing_truncation_boundary_fully_redacted() {
-        let prefix = "x".repeat(190);
+        let prefix = "x".repeat(1990);
         let input = format!("{prefix}sk-ABCDEFGH12345678XYZ");
         let out = sanitize_log_message(&input);
         assert!(!out.contains("ABCDEFGH"), "sk 密钥明文不得残留: {out}");

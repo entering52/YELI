@@ -82,7 +82,11 @@ pub async fn execute<R: tauri::Runtime>(
     // ③ 黑名单前置校验（仅拦截用户显式配置的 blocked_apps）
     let policy = crate::embodiment::gui::goal_hook::policy_from_config(app);
     if let Some(pn) = &process_name {
-        if policy.blocked_apps.iter().any(|a| a.eq_ignore_ascii_case(pn)) {
+        if policy
+            .blocked_apps
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(pn))
+        {
             return Err(format!(
                 "进程 {pn} 在用户黑名单（embodiment.gui.blocked_apps）中——拒绝操作"
             ));

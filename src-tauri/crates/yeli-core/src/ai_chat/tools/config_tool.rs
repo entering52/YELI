@@ -605,7 +605,13 @@ mod tests {
             assert!(is_agent_writable(key), "普通配置 {key} 应可写");
         }
         // 敏感凭据与显式拒绝 key 不可写
-        for key in ["providers.list", "tts.api_key", "im.qq.appid", "mcp.configs", ""] {
+        for key in [
+            "providers.list",
+            "tts.api_key",
+            "im.qq.appid",
+            "mcp.configs",
+            "",
+        ] {
             assert!(!is_agent_writable(key), "{key} 不应可写");
         }
     }

@@ -24,7 +24,7 @@ describe('DesktopSafetyPanel · 免责说明收进提示图标', () => {
     expect(w.findAll('.desktop-safety-note').map(n => n.text())).toEqual(['无登记任务'])
     const tip = w.get('.desktop-safety-tip')
     expect(tip.attributes('role')).toBe('tooltip')
-    expect(tip.text()).toContain('默认关闭；此处仅展示状态')
+    expect(tip.text()).toContain('默认已开启电脑操作')
     expect(tip.text()).toContain('取消或急停均需等待安全检查点')
     const info = w.get('.desktop-safety-info')
     expect(info.attributes('aria-label')).toBe('电脑操作说明')

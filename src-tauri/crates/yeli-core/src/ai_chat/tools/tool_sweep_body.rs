@@ -19,6 +19,7 @@ pub(super) const SWEPT_EMBODIMENT_TOOLS: &[&str] = &[
     "send_sticker",
     "desktop_task",
     "evolution_decide",
+    "read_console",
 ];
 
 #[tokio::test]
@@ -115,6 +116,26 @@ async fn sweep_embodiment_tools() {
     )
     .await
     .expect_err("未知 id 应报错而非回落");
+    cleanup(&app);
+}
+
+// ── read_console（日志自省，2026-12-14 Step 3）────────────────────────────────
+// 巡检钉确定性查询路径：不依赖当前环形缓冲内容，查询唯一不存在的关键词必返回「未找到」。
+#[tokio::test]
+async fn sweep_read_console_query_no_match() {
+    let (_app, app) = sweep_app("com.yeli.sweep.read_console");
+    let ws = tempfile::tempdir().unwrap();
+    let ws_path = ws.path().to_string_lossy().to_string();
+    let out = call(
+        &app,
+        "read_console",
+        r#"{"query":"__yeli_sweep_no_such_console_keyword__","level":"error","limit":5}"#,
+        &ws_path,
+    )
+    .await
+    .expect("read_console 应成功返回");
+    assert!(out.contains("未找到匹配的日志"), "out={out}");
+    assert!(out.contains("缓冲共"), "应附缓冲统计: {out}");
     cleanup(&app);
 }
 

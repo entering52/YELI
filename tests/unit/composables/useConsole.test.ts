@@ -3,6 +3,7 @@ import { mockEmit, mockListen } from '../../mocks/tauri-event'
 import { mockWriteTextFile, mockMkdir, mockExists } from '../../mocks/tauri-fs'
 import { mockWebviewWindow } from '../../mocks/tauri-webview'
 import { mockGetCurrentWindow } from '../../mocks/tauri-window'
+import { mockInvoke } from '../../mocks/tauri-core'
 import { useConsole } from '@/composables/useConsole'
 
 /** 冲掉落盘链路里的异步（mkdir → writeTextFile 两跳 + 定时器宏任务） */
@@ -54,6 +55,20 @@ describe('useConsole', () => {
       message: 'world',
     }))
     vi.useRealTimers()
+  })
+
+  it('本地 error/warning 上报 Rust 环形缓冲，info 不上报', async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    await c.addLog('info', 'Test', 'info-line')
+    await c.addLog('warning', 'Test', 'warn-line')
+    await c.addLog('error', 'Test', 'err-line')
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'rpc_handler').length).toBe(2)
+    expect(mockInvoke).toHaveBeenCalledWith('rpc_handler', {
+      cmd: { type: 'pushConsoleLog', level: 'warning', source: 'Test', message: 'warn-line' },
+    })
+    expect(mockInvoke).toHaveBeenCalledWith('rpc_handler', {
+      cmd: { type: 'pushConsoleLog', level: 'error', source: 'Test', message: 'err-line' },
+    })
   })
 
   it('clearLogs empties logs and calls emit', async () => {

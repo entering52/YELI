@@ -74,6 +74,8 @@ fn test_catalog_danger_matches_legacy_whitelist() {
         "desktop_task",
         // 2026-11-27：主人的回答即确认，offered 闸拦「替主人决定」
         "evolution_decide",
+        // 2026-12-14：日志自省只读工具
+        "read_console",
     ];
     for m in TOOL_CATALOG {
         assert_eq!(
@@ -89,7 +91,15 @@ fn test_catalog_danger_matches_legacy_whitelist() {
 /// 迁移快照：原 tool_loop::is_concurrency_safe 并行组
 #[test]
 fn test_catalog_concurrent_matches_legacy_classifier() {
-    let legacy_concurrent = ["read", "grep", "glob", "websearch", "webfetch", "memory"];
+    let legacy_concurrent = [
+        "read",
+        "grep",
+        "glob",
+        "websearch",
+        "webfetch",
+        "memory",
+        "read_console",
+    ];
     for m in TOOL_CATALOG {
         assert_eq!(
             m.concurrent,
@@ -115,6 +125,7 @@ fn test_catalog_report_safe_matches_legacy_const() {
         "memory",
         "memory_write",
         "config",
+        "read_console",
     ];
     for m in TOOL_CATALOG {
         assert_eq!(
@@ -144,9 +155,9 @@ fn test_catalog_matches_builtin_definitions() {
     }
 }
 
-/// 日常集定型：14 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
-/// + todo + ask + evolution_decide + send_sticker + read + glob + edit + write + vision + speak + websearch。
-/// task / config / skill / mcp 等仍不属于日常集。
+/// 日常集定型：15 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
+/// + todo + ask + evolution_decide + send_sticker + read + glob + edit + write + vision + speak
+/// + websearch + read_console。task / config / skill / mcp 等仍不属于日常集。
 #[test]
 fn test_minimal_tool_set_is_the_daily_roster() {
     use crate::exec_runtime::ExecBackendKind;
@@ -172,11 +183,14 @@ fn test_minimal_tool_set_is_the_daily_roster() {
             "vision",
             "speak",
             "websearch",
+            "read_console",
         ];
         expected.sort_unstable();
-        assert_eq!(names, expected, "{kind:?} 日常集应恰为 14 件套");
+        assert_eq!(names, expected, "{kind:?} 日常集应恰为 15 件套");
         assert!(!names.contains(&other), "{kind:?} 下 {other} 不得出现");
-        for dropped in ["task", "config", "skill", "mcp", "grep", "webfetch", "im_send"] {
+        for dropped in [
+            "task", "config", "skill", "mcp", "grep", "webfetch", "im_send",
+        ] {
             assert!(
                 !names.contains(&dropped),
                 "{dropped} 不属于日常集: {names:?}"
@@ -226,7 +240,7 @@ fn test_exec_tool_injection_is_mutually_exclusive() {
     );
 }
 
-/// 本地日常回合 = 日常 14 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
+/// 本地日常回合 = 日常 15 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
 #[test]
 fn test_local_minimal_tools_adds_delegates_only() {
     use crate::ai_chat::types::{DangerLevel, ToolDefinition};
@@ -248,7 +262,7 @@ fn test_local_minimal_tools_adds_delegates_only() {
     ];
     let tools = local_minimal_tools(&front, ExecBackendKind::GitBash);
     let names: Vec<&str> = tools.iter().map(|d| d.name.as_str()).collect();
-    assert_eq!(names.len(), 14 + 2, "14 件套 + 2 个委派: {names:?}");
+    assert_eq!(names.len(), 15 + 2, "15 件套 + 2 个委派: {names:?}");
     assert!(names.contains(&"delegate_to_opencode") && names.contains(&"delegate_to_codex"));
     assert!(
         names.contains(&"read") && !names.contains(&"shell"),
@@ -259,10 +273,10 @@ fn test_local_minimal_tools_adds_delegates_only() {
         1,
         "memory 不重复"
     );
-    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 14 件套
+    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 15 件套
     assert_eq!(
         local_minimal_tools(&[], ExecBackendKind::PowerShell).len(),
-        14
+        15
     );
 }
 
@@ -282,6 +296,7 @@ fn test_remote_minimal_tools_exclude_command_line() {
             "memory",
             "memory_write",
             "read",
+            "read_console",
             "send_sticker",
             "speak",
             "todo",
@@ -289,7 +304,7 @@ fn test_remote_minimal_tools_exclude_command_line() {
             "websearch",
             "write",
         ],
-        "IM 日常集 = 14 件套 − 命令行（共 13 个）"
+        "IM 日常集 = 15 件套 − 命令行（共 14 个）"
     );
     assert!(!names.iter().any(|n| n.starts_with("delegate_to_")));
 }
@@ -451,7 +466,12 @@ fn test_report_safe_and_minimal_imply_safe_or_unconditional_gate() {
         }
         // action 分级例外：目录级 Confirm + 只读 action 为 Safe + 不进汇报回合
         if ACTION_GRADED_EXCEPTIONS.contains(&m.name) {
-            assert_eq!(m.danger, DangerLevel::Confirm, "{} 目录级应为 Confirm", m.name);
+            assert_eq!(
+                m.danger,
+                DangerLevel::Confirm,
+                "{} 目录级应为 Confirm",
+                m.name
+            );
             assert!(!m.report_safe, "{} 不得进汇报回合", m.name);
             assert_eq!(
                 effective_danger_level(m.name, r#"{"action":"read"}"#),
@@ -528,16 +548,17 @@ fn test_catalog_irreversible_snapshot() {
 /// 对"两边同时漏登记一个新工具"是盲的。本测试提供一个**必须显式改**的锚点：
 /// 加工具时被迫停下来问一句"五列都填了吗"。
 ///
-/// ⚠️ 它**不**断言 `builtin_tool_definitions`（那是 29 条，见 `stream.rs` 的
-/// `all.len() == 29` 锚——catalog 多出的 1 条是 memory 回忆工具，
+/// ⚠️ 它**不**断言 `builtin_tool_definitions`（那是 30 条，见 `stream.rs` 的
+/// `all.len() == 30` 锚——catalog 多出的 1 条是 memory 回忆工具，
 /// 由 runtime 侧注入而非前端定义表）。两个数字不同是**正确的**，勿"对齐"它们。
 #[test]
 fn test_catalog_len_snapshot() {
-    // 30 = 29 内置 + memory 回忆工具 1 条。2026-12-06 业务工具清算：删文件删除 / 复制 /
+    // 31 = 30 内置 + memory 回忆工具 1 条（2026-12-14 新增 read_console）。
+    // 2026-12-06 业务工具清算：删文件删除 / 复制 /
     // 列目录 / 补丁 / plan / history 共 6 个工具，8 个任务工具 → task、配置读+写 → config、
     // 技能库读+管理 → skill、MCP 管理+说明 → mcp、截屏+读图 → vision、
     // 图像生成/改画 → media_image（共 -12）：48 - 6 - 12 = 30
-    const EXPECTED: usize = 30;
+    const EXPECTED: usize = 31;
     assert_eq!(
         TOOL_CATALOG.len(),
         EXPECTED,

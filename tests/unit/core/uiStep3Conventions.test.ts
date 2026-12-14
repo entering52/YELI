@@ -210,7 +210,7 @@ describe('任务 3 · AgentSpaceView 拆分', () => {
     const panel = read('src/components/DesktopSafetyPanel.vue')
     const body = panel.slice(panel.indexOf('<template>'), panel.indexOf('</template>'))
     const outsideTip = body.replace(/<span id="desktop-safety-tip"[\s\S]*?<\/span>\s*<\/span>/, '')
-    expect(outsideTip).not.toContain('默认关闭；此处仅展示状态')
+    expect(outsideTip).not.toContain('默认已开启电脑操作')
     expect(outsideTip).not.toContain('已登记的电脑操作计划，不等于正在操作')
     expect(read('src/views/AgentSpaceView.vue')).not.toMatch(/:deep\(\.desktop-safety/)
     // 提示气泡只动 opacity + transform

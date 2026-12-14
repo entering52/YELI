@@ -23,6 +23,7 @@ pub mod mcp_tool;
 pub mod media_tools;
 pub mod memory_tool;
 pub mod path_gate;
+pub mod read_console;
 pub mod recall_tool;
 pub mod skill_tool;
 pub mod speak;
@@ -301,6 +302,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
     // vision：读图 + 截屏；task：子代理/待办任务（原 8 个 task_* 合并）；config / mcp / skill：自我配置。
     // 合并工具的目录等级取最严的 Confirm，实际等级由 `effective_danger_level` 按 action 细分。
     vision::META,
+    read_console::META,
     float_window::META,
     live2d_act::META,
     speak::META,
@@ -420,7 +422,6 @@ pub fn is_concurrency_safe(name: &str) -> bool {
 }
 
 /// 写确认开关读取（安全修复 2026-09-12：**降级态 fail-closed**）。
-///
 /// 此前 tool_loop 用 `try_state::<ConfigManager<R>>().and_then(get).unwrap_or(false)`，
 /// 把两种完全不同的状态压成同一个 `false`：
 ///   ① ConfigManager 不可用（B4 降级态）——**必须按「确认开启」处理**，否则写确认门
@@ -444,7 +445,6 @@ pub(crate) fn resolve_confirm_writes<R: tauri::Runtime>(app: &tauri::AppHandle<R
 }
 
 /// 工具级确认门策略（**单一真相源**，2026-09-12）。
-///
 /// 「不再询问」的粒度必须与工具语义匹配——这是本轮收敛的核心：
 /// - `unconditional`：无条件走确认门，auto 模式也不绕过。
 ///   `ask`（提问语义：问了就等于确认，grant 无意义）/ `im_send`（以 owner 名义给真人发消息）。
@@ -452,7 +452,6 @@ pub(crate) fn resolve_confirm_writes<R: tauri::Runtime>(app: &tauri::AppHandle<R
 ///   **bash / shell 无意义**：会话级 grant 放行的是该会话内*任意*命令，比用户点那一刻宽得多；
 ///   它唯一的「不再询问」入口是命令白名单「始终允许此命令」（逐条、持久、可手改）。
 ///   其余 Confirm 级工具（write/edit/task(create/update/stop)/webfetch/exec_job(kill)/…）保持会话级 grant。
-///
 /// 前端不复刻本表——策略经 `ToolConfirmRequiredPayload.session_grantable` 下发，
 /// 弹窗只按收到的布尔量渲染按钮（工具名硬编码在前端即为第二真相源，已删）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -596,12 +595,11 @@ pub fn recall_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> {
 }
 
 /// 日常模式工具集（AgentMode::Minimal）——由 TOOL_CATALOG 的 minimal 标记派生：
-/// `bash` 或 `shell`（按 `exec.backend` 互斥选 1 个）+ `memory` + `memory_write` + `todo` + `ask`
-/// + `evolution_decide` + `send_sticker` + `read` + `glob` + `edit` + `write` + `vision` + `speak` + `websearch`。
-/// 再经 `select_exec_tool` 收敛命令行槽位；本地日常回合还会叠加本机可用的 `delegate_to_<agent>`
-/// （见 `local_minimal_tools`）。消费方：本地日常回合（turn.rs build_request）与 IM 回合
-/// （经 `remote_minimal_tool_definitions` 剔除命令行）。写类工具（bash/shell、write、edit、vision）
-/// 为 Confirm 级：安全边界是 dispatch 确认门（`tools.confirmWrites`）+ `ExecPolicy` / action 分级。
+/// `bash`/`shell`（按 `exec.backend` 互斥选 1）+ `memory` + `memory_write` + `todo` + `ask`
+/// + `evolution_decide` + `send_sticker` + `read` + `glob` + `edit` + `write` + `vision`
+/// + `speak` + `websearch` + `read_console`。再经 `select_exec_tool` 收敛命令行槽位；本地日常
+/// 回合叠加 `delegate_to_<agent>`（见 `local_minimal_tools`）；IM 回合剔除命令行
+/// （`remote_minimal_tool_definitions`）。写类工具为 Confirm 级，边界是确认门/ExecPolicy。
 pub fn minimal_tool_definitions(
     kind: crate::exec_runtime::ExecBackendKind,
 ) -> Vec<crate::ai_chat::types::ToolDefinition> {
@@ -730,6 +728,7 @@ pub async fn execute_builtin_tool<R: tauri::Runtime>(
         // ── IM 主动发送（2026-08-22）：确认门批准后到达，直连 Rust `ImManager::send`（阶段四：不再经前端往返）──
         "im_send" => im_send::execute_im_send_tool(app, args).await,
         "websearch" | "webfetch" => web_tools::execute_web_tool(app, name, args).await,
+        "read_console" => read_console::execute_read_console_tool(args).await,
         "todo" => todo::execute_todo_tool(app, name, args).await,
         // 单一 `task` 工具：按 action 分流（view 仅用户对话回合）
         "task" => task_tools::execute_task(app, args, session_id, workspace, turn_kind).await,
@@ -859,6 +858,7 @@ pub fn builtin_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> 
         config_tool::tool_definition(),
         mcp_tool::tool_definition(),
         vision::tool_definition(),
+        read_console::tool_definition(),
         media_tools::image_tool_definition(),
     ]
 }
