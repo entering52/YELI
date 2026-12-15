@@ -132,7 +132,7 @@ Agent Loop（工具循环 + 批执行 + 反馈轮 + MCP 工具侧助手）整体
 
 | 日期 | 变更 |
 |------|------|
-| 2026-12-15 | **`show_float` 下放日常模式**：`float_window.rs` 的 `META.minimal` 改 true，日常集 16 → 17 件套（IM 15 → 16 件）。 |
+| 2026-12-15 | **`show_float` 下放日常模式 + 移除浮窗频率限制**：`float_window.rs` 的 `META.minimal` 改 true（日常集 16 → 17 件套，IM 15 → 16 件）；删除 `MIN_GAP_MS`/`RATE_WINDOW_MS`/`MAX_PER_WINDOW`/`SHOW_HISTORY`/`rate_limit_check`，保留 perception 安全门控与窗口复用状态，连续调用不再被频率限制拦截。 |
 | 2026-12-14 | **Step 4：新增 `yeli_window` 自主窗口控制与屏幕定位工具**：`yeli_window.rs`（Safe/minimal/非并发/非汇报放行；list/open/close/focus/move；7 窗口；位置预设与边界钳制纯函数；未建窗经 `yeli://window-control` 通知 hub）；内置工具 30 → 31、catalog 31 → 32、日常集 15 → 16（IM 15 件）。 |
 | 2026-12-14 | **Step 3：错误报告链路升级 + `read_console` 日志自省工具**：`sanitize_log_message` 截断 200 → 2000；新增 `read_console.rs`（500 条环形缓冲、脱敏+2000 字截断、level/query/limit 过滤）并登记进 `TOOL_CATALOG`/`builtin_tool_definitions`/`execute_builtin_tool` 与日常集（15 件套；IM 14 件）；内置工具总数 29 → 30，catalog 31 条；`tool_sweep_body` 增巡检用例。 |
 | 2026-12-14 | **日常集扩容 + `config` 工具凭据隔离黑名单**：`read`/`glob`/`edit`/`write`/`websearch` 的 `ToolMeta.minimal` 与 `vision`/`speak` 的 `META.minimal` 改 true，日常集 7 → 14 件套（IM 13 件仍剔除命令行）；`config_tool.rs` 删静态可写白名单，改为 `SENSITIVE_KEY_PREFIXES` + `CONFIG_SET_DENY_KEYS`（`mcp.configs`/`providers.list`）黑名单隔离，其余配置可写；目录 `[可写]` 标记与工具描述同步。 |

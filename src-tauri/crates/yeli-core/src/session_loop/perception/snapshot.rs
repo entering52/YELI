@@ -1923,7 +1923,7 @@ fn is_night_phase<R: tauri::Runtime>(_app: &AppHandle<R>) -> bool {
 }
 
 /// 命中分发（sampler sync 线程 → spawn async）：
-/// 气泡直调 show_float 内部实现（复用全屏检测 + 频率限制）；观察模板走
+/// 气泡直调 show_float 内部实现（复用全屏检测安全门）；观察模板走
 /// RuntimeState 三道丢弃闸投递。PR4：双产出独立分发。PR5：心境联动——
 /// moodLink 开启时按规则语义小幅扰动 MoodState（EMA；受规则冷却限频，
 /// 不会高频刷情绪）。失败均静默——观察是「有则更好」不是依赖。

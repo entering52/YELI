@@ -12,7 +12,7 @@
 //   ✗ 用户主动对话触发的 `FloatWindow` 工具（用户要的东西不该被系统冷却拦下）
 //
 // 语义：**先占位后弹窗，弹失败则回滚**。`try_acquire` 原子地检查并写入时间戳（同一 tick 内两个
-// 并发弹窗任务不会双双通过）；真正弹出失败（被门/5s 限流拦下）用 `rollback` 还回去——
+// 并发弹窗任务不会双双通过）；真正弹出失败（被门/工具失败拦下）用 `rollback` 还回去——
 // 否则一次没弹出的尝试也会吃掉整整 180s 的名额，让用户什么都没看到却被静默 3 分钟。
 //
 // 状态挂在 `AppHandle` 的 managed state 上（生产里一个进程一个 App ⇒ 即「进程级」），而不是
@@ -90,7 +90,7 @@ fn cooldown<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::State<'_, Ui
 }
 
 /// 带全局冷却的 `show_float`：主动弹窗的**唯一入口**（`dispatch_hit` 与 `deliver_channels` 共用）。
-/// 返回 `true` = 真的弹出了。冷却内 / 被门或 5s·3 次限流拦下 = `false`。
+/// 返回 `true` = 真的弹出了。冷却内 / 被门拦下 = `false`。
 pub(crate) async fn show_float_cooled<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     args: &str,

@@ -398,7 +398,7 @@ async fn normal_session_without_visible_chat_room_defaults_to_float() {
     let _live = crate::session_loop::perception::blockers::pin_detect_live(
         crate::session_loop::perception::blockers::HardState::default,
     );
-    crate::ai_chat::tools::float_window::reset_rate_limit_for_test();
+    crate::ai_chat::tools::float_window::reset_float_state_for_test();
     assert!(
         handle.get_webview_window("chat-room").is_none(),
         "前提：没有聊天室窗口"

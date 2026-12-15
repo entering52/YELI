@@ -1,6 +1,6 @@
 //! 功能验证（2026-08-18）— 三大用户路径端到端验收（tauri mock runtime + 真实文件/真实 git 进程）
 //!
-//! 1. show_float：浮窗创建 focusable=false（不抢焦点）→ shown；5s 内第二次 blocked；参数 fail-closed
+//! 1. show_float：浮窗创建 focusable=false（不抢焦点）→ shown；连续调用不被频率限制拦截；参数 fail-closed
 //! 2. Git 项目树：真实 git 仓库新提交 → record_if_committed 生成「项目→任务→agent→commit」节点 → 持久化/恢复
 //! 3. 自我进化：harvest 落盘 → 循环证据不足短路（不触发 LLM）→ staging adopt 写入技能列表 + 备份 + staging 清空
 //!
@@ -82,10 +82,10 @@ async fn show_float_window_never_steals_focus() {
     );
     let app = mock_app("com.yeli.verify.float", false);
     use crate::ai_chat::tools::float_window::{
-        execute_show_float_tool, reset_rate_limit_for_test, FLOAT_WINDOW_LABEL,
+        execute_show_float_tool, reset_float_state_for_test, FLOAT_WINDOW_LABEL,
     };
 
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
 
     // 首次调用：shown + 浮窗惰性创建
     let r1 = execute_show_float_tool(
@@ -107,11 +107,11 @@ async fn show_float_window_never_steals_focus() {
         "显示浮窗不应持有焦点（不抢鼠标/键盘）"
     );
 
-    // 5s 内第二次：频率限制 blocked（防骚扰，不弹第二个窗）
+    // 连续调用：不再受频率限制，第二次仍应 shown
     let r2 = execute_show_float_tool(&app, r#"{"content":"又一次提醒"}"#)
         .await
-        .expect("频率限制走 Ok(blocked:) 而非 Err");
-    assert!(r2.starts_with("blocked:"), "应触发频率限制: {r2}");
+        .expect("连续调用不应报错");
+    assert!(r2.starts_with("shown:"), "连续调用不应被频率限制拦截: {r2}");
 
     // 参数校验 fail-closed
     assert!(execute_show_float_tool(&app, r#"{"content":"  "}"#)

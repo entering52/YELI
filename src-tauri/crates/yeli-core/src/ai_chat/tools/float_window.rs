@@ -1,5 +1,5 @@
 // show_float Agent Tool — 屏幕浮窗（LLM 主动提醒/确认/状态展示）
-// 架构：LLM（是否值得显示+内容+样式+偏好位置）→ Rust（安全裁决 + 最终位置 + 频率限制）
+// 架构：LLM（是否值得显示+内容+样式+偏好位置）→ Rust（安全裁决 + 最终位置）
 //       → 透明置顶不抢焦窗口（float-overlay）→ Vue 浮窗 UI/动画。
 // 安全规则（优先于 LLM 决策）：
 //   - 窗口 focusable(false) + set_ignore_cursor_events(true)：永不抢焦点、永不挡鼠标
@@ -7,11 +7,8 @@
 //     全屏 / 演示放映 / 会议中 / 影音全屏）与"无人在屏幕前"一律 blocked。
 //     门是纯函数、编译期常量表、无配置键、LLM 无权覆盖；判据在 `perception::blockers`
 //     （QUNS + 几何 + 类别调制 + 注册表会议检测），本文件不自带判据。
-//   - 频率限制：最小间隔 5s，60s 内最多 3 次，超出 blocked（投递层防洪水位，
-//     与门的"关怀通道节流"是两件事，两者都不能少）
 //   - position 仅是偏好：Rust 依据鼠标位置/屏幕边缘计算最终坐标（避开鼠标 ±80px）
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use tauri::Manager;
@@ -39,7 +36,7 @@ pub(super) const META: super::ToolMeta = super::ToolMeta {
 
 /// 模型看见的 schema（builtin_tool_definitions 引用）
 pub fn tool_definition() -> ToolDefinition {
-    ToolDefinition { name: "show_float".into(), description: "在屏幕安全位置显示一个不抢焦点的临时浮窗，用于需要用户注意、确认或展示任务状态时。不可滥用：仅在用户确实需要立即注意时调用（如长任务进度、待确认事项、任务完成），用户正在专注时不因不重要的信息打断；全屏应用运行中会被拒绝、频繁调用会被抑制，返回 blocked 时不要重试或换方式再弹。style: notice 微型提醒 / conversation 对话气泡 / workspace 任务面板 / presence 极简存在；notice 与 conversation 默认自带一张猫娘表情（左图右文），可用 emotion / sticker 指定表情，不传则温和日常向轮换；position 是偏好而非强制，系统按鼠标位置自动避让；返回 shown 或 blocked 及原因".into(),
+    ToolDefinition { name: "show_float".into(), description: "在屏幕安全位置显示一个不抢焦点的临时浮窗，用于需要用户注意、确认或展示任务状态时。不可滥用：仅在用户确实需要立即注意时调用（如长任务进度、待确认事项、任务完成），用户正在专注时不因不重要的信息打断；全屏应用运行中会被拒绝，返回 blocked 时不要重试或换方式再弹。style: notice 微型提醒 / conversation 对话气泡 / workspace 任务面板 / presence 极简存在；notice 与 conversation 默认自带一张猫娘表情（左图右文），可用 emotion / sticker 指定表情，不传则温和日常向轮换；position 是偏好而非强制，系统按鼠标位置自动避让；返回 shown 或 blocked 及原因".into(),
         input_schema: serde_json::json!({"type":"object","properties":{"content":{"type":"string","description":"显示内容（简洁，notice 建议 50 字内）"},"style":{"type":"string","enum":["notice","conversation","workspace","presence"]},"position":{"type":"string","enum":["top_right","bottom_right","near_cursor","left","right","center","auto"]},"duration":{"type":"number","description":"显示秒数（默认按样式：notice 6 / conversation 25 / workspace 40 / presence 5）"},"emotion":{"type":"string","enum":CANONICAL_EMOTIONS,"description":"按情绪选配图表情（可选；notice/conversation 不传时自动配一张温和日常表情）"},"sticker":{"type":"string","description":"指定表情 id 或关键词（可选，如 s17、晚安；找不到则回退到 emotion/默认表情）"}},"required":["content"]}),
         output_schema: None, danger_level: DangerLevel::Safe }
 }
@@ -47,10 +44,6 @@ pub fn tool_definition() -> ToolDefinition {
 /// 浮窗窗口 label（windowLabels.ts / window_manager.rs 镜像）
 pub const FLOAT_WINDOW_LABEL: &str = "float-overlay";
 
-/// 频率限制参数
-const MIN_GAP_MS: u64 = 5_000;
-const RATE_WINDOW_MS: u64 = 60_000;
-const MAX_PER_WINDOW: usize = 3;
 /// 鼠标保护区半径（逻辑 px）
 const CURSOR_GUARD: f64 = 80.0;
 /// 屏幕边距 + 底部任务栏预留（逻辑 px）
@@ -94,8 +87,6 @@ fn style_geometry(style: &str, with_image: bool) -> ((f64, f64), u64) {
         _ => ((380.0, 112.0), 6),         // notice
     }
 }
-
-static SHOW_HISTORY: LazyLock<Mutex<VecDeque<u64>>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
 
 /// 待显示载荷暂存（首建窗口竞态修复，2026-08-24）：
 /// 浮窗首次创建时 webview 尚未加载，`float://show` 事件在 Vue 挂载监听前
@@ -185,46 +176,12 @@ pub async fn get_pending_float<R: tauri::Runtime>(
     pending.map(|(p, _)| p)
 }
 
-/// 调用方须持 test_store_lock，与所有浮窗测试隔离共享历史。
+/// 调用方须持 test_store_lock，与所有浮窗测试隔离共享窗口/暂存状态。
 #[cfg(test)]
-pub(crate) fn reset_rate_limit_for_test() {
-    SHOW_HISTORY
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
+pub(crate) fn reset_float_state_for_test() {
     *PENDING_FLOAT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     FLOAT_READY.store(false, Ordering::SeqCst);
     *LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-}
-
-/// 频率检查：通过则记录本次时间并返回 Ok，否则返回 Err(原因)
-fn rate_limit_check(now_ms: u64) -> Result<(), String> {
-    let mut hist = SHOW_HISTORY.lock().unwrap_or_else(|e| e.into_inner());
-    while let Some(&oldest) = hist.front() {
-        if now_ms.saturating_sub(oldest) > RATE_WINDOW_MS {
-            hist.pop_front();
-        } else {
-            break;
-        }
-    }
-    if let Some(&last) = hist.back() {
-        if now_ms.saturating_sub(last) < MIN_GAP_MS {
-            return Err(format!(
-                "距上次弹出不足 {}s（防骚扰最小间隔）",
-                MIN_GAP_MS / 1000
-            ));
-        }
-    }
-    if hist.len() >= MAX_PER_WINDOW {
-        return Err(format!(
-            "最近 {}s 内已弹出 {} 次（上限 {} 次）",
-            RATE_WINDOW_MS / 1000,
-            hist.len(),
-            MAX_PER_WINDOW
-        ));
-    }
-    hist.push_back(now_ms);
-    Ok(())
 }
 
 // 全屏/演示/会议判据已收敛到 `session_loop::perception::blockers`（单一真相源），
@@ -432,7 +389,7 @@ fn ensure_float_window<R: tauri::Runtime>(
 
 /// 空闲预热：后台把 float-overlay 的 WebView2 与 Vue 挂载提前跑完，首次弹窗不再承担冷启动卡顿。
 /// 只在窗口尚不存在时以 `visible(false)` 创建（返回 true），已存在则什么都不做（返回 false）。
-/// 绝不 `show()`、不写 PENDING_FLOAT、不走安全门、不占 `rate_limit_check` 额度（它不显示任何东西）。
+/// 绝不 `show()`、不写 PENDING_FLOAT、不走安全门、不发 `float://show`（它不显示任何东西）。
 /// 前端入口：`prewarmAuxWindows()` 末尾（hub 窗口，ACL 见 capabilities/hub.json）。
 #[tauri::command]
 pub async fn prewarm_float_window<R: tauri::Runtime>(
@@ -451,7 +408,7 @@ pub async fn prewarm_float_window<R: tauri::Runtime>(
 /// 关怀浮窗提示）原本写的是 `let _ = execute_show_float_tool(…).await;` ——
 /// 后果：气泡没弹出来，而**这条内容不会重试**（不像队列那样有下一次），事后无从查证弹过没弹过。
 /// 收成一份包装而不是在两处各写一行 `if let Err` ⇒ 同一个动作的留痕只有一种写法。
-/// 返回 `bool` = **真的弹出了**（`shown`）：被门 / 5s·3 次限流拦下的 `Ok("blocked…")` 与 `Err` 都是 false
+/// 返回 `bool` = **真的弹出了**（`shown`）：被门拦下的 `Ok("blocked…")` 与 `Err` 都是 false
 /// （关怀投递据此决定「已送达」，不再把被拦下的渠道计为送达）；旧调用点忽略返回值，行为不变。
 pub(crate) async fn show_float_tool_best_effort<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -515,7 +472,7 @@ pub(crate) async fn execute_show_float_tool<R: tauri::Runtime>(
     execute_show_float_inner(app, args, None).await
 }
 
-/// 与 show_float 共用同一条裁决链（门 + 防洪限流 + 位置裁决）的内部入口；
+/// 与 show_float 共用同一条裁决链（门 + 位置裁决）的内部入口；
 /// `image` 仅由 send_sticker 传入（style 此时可为 "sticker"）。LLM 经 show_float 直传的
 /// style=sticker 一律拒绝（image 为 None 时不放行）。image 为 None 时由本函数按 `emotion` / `sticker`
 /// 参数或样式默认值解析配图（见 `pick_float_sticker`）；image 为 Some 时原样沿用。
@@ -602,10 +559,9 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
         user_chatting: false,
         quiet_hours: false,
         quiet_hours_exempt: false,
-        // 门的冷却/通道日限/全局预算是**关怀通道**的节流（防 AI 太想说话）。
-        // 浮窗的节流在投递层有更严的一道（`rate_limit_check`：5s 最小间隔 +
-        // 60s 内 3 次，全局共享），故这三步在此**不参与**——绝不做成两份阈值
-        // 互相漂移。注意顺序：门先裁决，限流随后仍必须通过，两者都不能少。
+        // 门的冷却/通道日限/全局预算是**关怀通道**的节流（防 AI 太想说话）；
+        // 浮窗工具自身不设频率限制，故这些不参与（主动弹窗的跨通道 180s 冷却
+        // 由投递层 ui_cooldown 负责，与本工具无关）。
         last_delivery_at: None,
         cooldown_secs: 0,
         delivered_today: 0,
@@ -621,12 +577,6 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
         ));
     }
     let fullscreen = blockers::is_immersive(hard.blockers);
-
-    if let Err(reason) = rate_limit_check(now_ms) {
-        return Ok(format!(
-            "blocked: 触发频率限制（{reason}）。如内容确实重要，请稍后再试或合并为一次提醒。"
-        ));
-    }
 
     // ── 配图 + 几何（裁决已过再扫表情目录：被拦下的调用不产生磁盘扫描）──
     let mut picked_id: Option<String> = None;
@@ -720,29 +670,6 @@ mod tests {
             w: 1920.0,
             h: 1080.0,
         }
-    }
-
-    #[test]
-    fn test_rate_limit_gap() {
-        let _store_lock = crate::config::test_store_lock();
-        SHOW_HISTORY.lock().unwrap().clear();
-        assert!(rate_limit_check(1000).is_ok());
-        assert!(rate_limit_check(3000).is_err()); // <5s 间隔
-        assert!(rate_limit_check(7000).is_ok());
-    }
-
-    #[test]
-    fn test_rate_limit_window_cap() {
-        let _store_lock = crate::config::test_store_lock();
-        SHOW_HISTORY.lock().unwrap().clear();
-        // 3 次成功后第 4 次被拒（时间间隔均 >5s）
-        for t in [1000, 7000, 13000] {
-            assert!(rate_limit_check(t).is_ok(), "t={t} 应通过");
-        }
-        assert!(rate_limit_check(19000).is_err());
-        // 滑出 60s 窗口后恢复
-        assert!(rate_limit_check(65000).is_ok());
-        SHOW_HISTORY.lock().unwrap().clear();
     }
 
     #[test]

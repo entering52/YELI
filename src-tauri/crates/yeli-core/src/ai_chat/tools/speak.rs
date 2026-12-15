@@ -6,7 +6,7 @@
 //   - 沉浸态（全屏游戏/演示/会议/影音全屏）一律 blocked：门 `perception::gate::evaluate`
 //     是唯一出口，判据在 `perception::blockers`，本文件不自带；LLM 无权覆盖。
 //   - 静音：`tts.enabled=false`（设置页语音开关）即视为静音，直接 blocked，不下发事件。
-//   - 防洪：最小间隔 3s，60s 内最多 5 次（与 float_window 的 5s/3 次是各自独立水位）。
+//   - 防洪：最小间隔 3s，60s 内最多 5 次。
 //   - 事件 fire-and-forget：返回 queued 只代表已下发，不代表已出声。
 
 use std::collections::VecDeque;

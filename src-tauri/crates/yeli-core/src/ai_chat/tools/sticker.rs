@@ -1,6 +1,6 @@
 // send_sticker Agent Tool — 表情包（夜璃用图片表达情绪）
 // 架构：LLM（选 id / emotion / query；或 list 看目录）→ Rust（清单解析 + 通道裁决）→
-//   float：复用 show_float 的同一条裁决链（perception 门的全屏/会议硬否决 + 5s/3 次防洪限流），
+//   float：复用 show_float 的同一条裁决链（perception 门的全屏/会议硬否决），
 //          经 `float_window::execute_show_float_inner` 以 style="sticker" + image 路径下发；
 //   chat ：Rust 直接落库一条 assistant 表情消息并 emit `sticker://chat`，前端追加气泡——
 //          不依赖 LLM 把 markdown 照抄进正文（旧路径不可靠：模型可能不放/改写 URL）；
@@ -43,7 +43,7 @@ pub const META: ToolMeta = ToolMeta {
 pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "send_sticker".into(),
-        description: "发送一张表情包来表达情绪（内置 66 张猫娘表情 + 用户目录自定义表情）。先不确定有哪些时传 list:true 获取紧凑目录（id:标签）；之后用 id 精确指定，或用 emotion（neutral/happy/sad/angry/surprised/shy/thinking/sleepy）/query（如「晚安」「加油」）让系统匹配。channel 可以省略：系统会按当前场景自动选通道——在 QQ 等 IM 会话里发给主人（im，免确认）；聊天室窗口开着时直接插入聊天气泡（chat，无需在正文贴图）；其余（桌面、后台）走屏幕浮窗（float，受全屏/会议否决与频率限制，可能返回 blocked）。只有需要跨端指定时才显式填写 float/chat/im。表情已进聊天气泡时不要在正文重复贴图；返回 blocked 就作罢，不要重试。克制使用：情绪到位时偶尔一张，不要每句都发。".into(),
+        description: "发送一张表情包来表达情绪（内置 66 张猫娘表情 + 用户目录自定义表情）。先不确定有哪些时传 list:true 获取紧凑目录（id:标签）；之后用 id 精确指定，或用 emotion（neutral/happy/sad/angry/surprised/shy/thinking/sleepy）/query（如「晚安」「加油」）让系统匹配。channel 可以省略：系统会按当前场景自动选通道——在 QQ 等 IM 会话里发给主人（im，免确认）；聊天室窗口开着时直接插入聊天气泡（chat，无需在正文贴图）；其余（桌面、后台）走屏幕浮窗（float，受全屏/会议否决，可能返回 blocked）。只有需要跨端指定时才显式填写 float/chat/im。表情已进聊天气泡时不要在正文重复贴图；返回 blocked 就作罢，不要重试。克制使用：情绪到位时偶尔一张，不要每句都发。".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "id":{"type":"string","description":"表情 id，如 s17（list 可得）"},
             "emotion":{"type":"string","enum":CANONICAL_EMOTIONS,"description":"按情绪挑选"},

@@ -17,9 +17,9 @@
 //! 2. **工具链**：`live2d_act` / `speak` / `send_sticker` 走 `execute_builtin_tool`
 //!    （与 `tool_loop::dispatch_tool` 同一入口），断言下发的前端事件。
 //!
-//! 并发约束：`float://show` 的 5s/3 次防洪水位、`speak` 的 3s/5 次水位都是**进程内全局态**，
+//! 并发约束：`float://show` 的窗口暂存/就绪状态、`speak` 的 3s/5 次水位都是**进程内全局态**，
 //! 与 `feature_verify` / `tool_sweep` 共享。本文件所有用例持 `config::test_store_lock()` 串行，
-//! 并在断言浮窗前 `reset_rate_limit_for_test()`；与其它模块的并行竞争窗口只有毫秒级。
+//! 并在断言浮窗前 `reset_float_state_for_test()`；与其它模块的并行竞争窗口只有毫秒级。
 //! 另外 `blockers::detect_live()` 读的是**真实**桌面状态——凡断言「浮窗/朗读真的出来」的
 //! 用例开头 pin 一个确定值（`pin_detect_live`，非全屏/有人在屏），真机全屏跑游戏/放映/会议
 //! 不再误红（2026-11-03 拆引信，账本 §7.296 连锁 81 挂的点火源）；断言「被门拦下」的用例
@@ -33,7 +33,7 @@ use tauri::test::MockRuntime;
 use tauri::{AppHandle, Listener, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::ai_chat::tools::float_window::reset_rate_limit_for_test;
+use crate::ai_chat::tools::float_window::reset_float_state_for_test;
 use crate::events::{EVENT_BODY_ACT, EVENT_FLOAT_SHOW};
 use crate::session_loop::perception::activity::ContextState;
 use crate::session_loop::perception::blockers::HardState;
@@ -283,7 +283,7 @@ where
     }
     let float_ev = collect(&handle, EVENT_FLOAT_SHOW);
     let body_ev = collect(&handle, EVENT_BODY_ACT);
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
 
     let event = build_event(&handle);
     let care = care_runner::spawn(&handle).expect("关怀流水线应在 AnimaState 就绪时启动");
@@ -354,7 +354,7 @@ async fn run_care_case(
 ///
 /// float 与 bubble 二选一（2026-10-14 用户决策）：二者都走 `show_float`、落在同一个浮窗上。
 /// 这里故意把配置写成**四个都在**（老配置可能这样）——`parse_channels` 只保留先出现的 float，
-/// 丢掉 bubble 并记日志，所以只出现 1 次 `float://show`，且不再靠 5s 限流「碰巧」挡掉第二个。
+/// 丢掉 bubble 并记日志，所以只出现 1 次 `float://show`。
 #[tokio::test]
 async fn smoke_mock_care_pipeline_gate_allowed_fans_out_all_channels() {
     let _store_lock = crate::config::test_store_lock();
@@ -421,7 +421,7 @@ async fn smoke_mock_care_pipeline_bubble_only_emits_notice() {
     let app = smoke_app();
     let handle = app.handle().clone();
     let float_ev = collect(&handle, EVENT_FLOAT_SHOW);
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     let input = crate::session_loop::perception::delivery::live_gate_input(
         &handle,
         crate::session_loop::perception::gate::Purpose::ProactiveBubble,
@@ -501,7 +501,7 @@ async fn smoke_mock_care_off_switch_drops_event_without_llm() {
     assert_eq!(run.memories, 0);
 }
 
-/// 「已送达」以 show_float 实际 shown 为准：5s 水位内第二次被限流（`Ok("blocked…")`）不得计入返回值，
+/// 「已送达」以 show_float 实际 shown 为准：跨通道 180s 全局冷却内第二次被拦下不得计入返回值，
 /// 也不得发事件。（修复前 `deliver_channels` 不看返回文本，被拦下的渠道仍被记为已送达。）
 #[tokio::test]
 async fn smoke_mock_delivery_counts_only_actually_shown_float() {
@@ -515,18 +515,18 @@ async fn smoke_mock_delivery_counts_only_actually_shown_float() {
     let app = smoke_app();
     let h = app.handle().clone();
     let float_ev = collect(&h, EVENT_FLOAT_SHOW);
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     let input = live_gate_input(&h, Purpose::ProactiveBubble);
     let first = deliver_channels(&h, &[CareChannel::Float], &input, CARE_REASON, None).await;
-    let second = deliver_channels(&h, &[CareChannel::Bubble], &input, CARE_REASON, None).await; // 5s 内 ⇒ 被限流
+    let second = deliver_channels(&h, &[CareChannel::Bubble], &input, CARE_REASON, None).await; // 180s 全局冷却内 ⇒ 被拦下
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(first, vec![CareChannel::Float], "首个浮窗应真的弹出并计入");
     assert!(
         second.is_empty(),
-        "被 5s 水位拦下的渠道不得计为已送达: {second:?}"
+        "被跨通道冷却拦下的渠道不得计为已送达: {second:?}"
     );
     assert_eq!(snapshot(&float_ev).len(), 1, "只发出 1 次 float://show");
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
 }
 
 // ── 2. 默认值（2026-10-14 用户决策：care / emotion 前缀 / 感知 / 主动观察 / 自发想念默认开，TTS 仍关）──

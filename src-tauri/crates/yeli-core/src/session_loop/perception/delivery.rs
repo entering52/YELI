@@ -79,8 +79,8 @@ impl CareChannel {
 }
 
 /// 白名单解析：未知项丢弃、去重保序；结果为空 → 默认通道。
-/// **float 与 bubble 二选一**：二者都走 `show_float` 落在同一个浮窗上，同时出现只会互相覆盖并
-/// 触发 5s 限流；同时出现时只保留先出现的那个并记日志（老配置可能同时勾过两者）。
+/// **float 与 bubble 二选一**：二者都走 `show_float` 落在同一个浮窗上，同时出现只会互相覆盖；
+/// 同时出现时只保留先出现的那个并记日志（老配置可能同时勾过两者）。
 pub fn parse_channels(raw: &[String]) -> Vec<CareChannel> {
     let mut out: Vec<CareChannel> = Vec::new();
     for s in raw {
@@ -185,7 +185,7 @@ pub async fn deliver_channels<R: tauri::Runtime>(
     let mut delivered = Vec::with_capacity(allowed.len());
     for ch in allowed {
         match ch {
-            // 浮窗 / 气泡的「已送达」以 show_float 实际返回 shown 为准：被门或 5s·3 次限流拦下
+            // 浮窗 / 气泡的「已送达」以 show_float 实际返回 shown 为准：被门拦下
             // （`Ok("blocked…")`）或跨通道 180s 全局冷却拦下的，不得计入返回值。
             CareChannel::Float => {
                 if !show_float_cooled(app, &float_args(content, "conversation", emotion)).await {
@@ -576,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn act_and_float_fan_out_with_one_identical_canonical_emotion() {
         use crate::ai_chat::tools::live2d_act::CANONICAL_EMOTIONS;
-        use crate::ai_chat::tools::{float_window::reset_rate_limit_for_test, sticker};
+        use crate::ai_chat::tools::{float_window::reset_float_state_for_test, sticker};
         use crate::events::EVENT_FLOAT_SHOW;
         let _store_lock = crate::config::test_store_lock();
         let _live = blockers::pin_detect_live(blockers::HardState::default);
@@ -597,7 +597,7 @@ mod tests {
         ];
         for ch in [CareChannel::Float, CareChannel::Bubble] {
             for (raw, want) in cases {
-                reset_rate_limit_for_test();
+                reset_float_state_for_test();
                 crate::session_loop::perception::ui_cooldown::reset_for_test(&handle);
                 acts.lock().unwrap().clear();
                 floats.lock().unwrap().clear();
@@ -634,7 +634,7 @@ mod tests {
                 assert!(CANONICAL_EMOTIONS.contains(&act_emotion));
             }
         }
-        reset_rate_limit_for_test();
+        reset_float_state_for_test();
     }
 
     /// 规则轻气泡的 show_float 参数带规范情绪：规则 id → `care_emotion_for_rule` → 归一（缺省 happy）。
@@ -656,12 +656,10 @@ mod tests {
     /// 跨通道 180s 全局冷却：规则轻气泡与关怀 Float/Bubble 共用同一个名额。
     /// ① 规则气泡先弹 → 同窗内关怀气泡/浮窗被拦下、不计入已送达，而 Act 不受影响；
     /// ② 冷却过期后放行（过期语义由 `ui_cooldown` 的单元测试精确验证，这里用重置模拟）；
-    /// ③ 没真弹出（被 5s 限流拦下）的尝试不消耗名额。
+    /// ③ 没真弹出（门/工具失败）的尝试不消耗名额。
     #[tokio::test]
     async fn proactive_popups_share_one_cross_channel_cooldown() {
-        use crate::ai_chat::tools::float_window::{
-            reset_rate_limit_for_test, show_float_tool_best_effort,
-        };
+        use crate::ai_chat::tools::float_window::reset_float_state_for_test;
         use crate::events::EVENT_FLOAT_SHOW;
         let _store_lock = crate::config::test_store_lock();
         let _live = blockers::pin_detect_live(blockers::HardState::default);
@@ -673,10 +671,10 @@ mod tests {
         let acts = collect(&handle, EVENT_BODY_ACT);
 
         // ① 规则轻气泡先弹，占名额
-        reset_rate_limit_for_test();
+        reset_float_state_for_test();
         assert!(show_rule_notice(&handle, "focus_streak", "连续专注了 45 分钟").await);
-        // 排除 5s 限流干扰：下面被拦下的只能是 180s 冷却
-        reset_rate_limit_for_test();
+        // 清浮窗暂存/就绪状态；下面被拦下的只能是 180s 冷却
+        reset_float_state_for_test();
         for ch in [CareChannel::Bubble, CareChannel::Float] {
             let got = deliver_channels(
                 &handle,
@@ -702,7 +700,7 @@ mod tests {
 
         // ② 冷却过期 → 放行
         crate::session_loop::perception::ui_cooldown::reset_for_test(&handle);
-        reset_rate_limit_for_test();
+        reset_float_state_for_test();
         let got = deliver_channels(
             &handle,
             &[CareChannel::Bubble],
@@ -713,21 +711,17 @@ mod tests {
         .await;
         assert_eq!(got, vec![CareChannel::Bubble]);
 
-        // ③ 没真弹出的尝试不吃名额：先用非冷却路径占满 5s 限流，再弹规则气泡
+        // ③ 没真弹出的尝试不吃名额：先用非法参数让 show_float 失败（占位后回滚），再弹规则气泡
         crate::session_loop::perception::ui_cooldown::reset_for_test(&handle);
-        reset_rate_limit_for_test();
+        reset_float_state_for_test();
         assert!(
-            show_float_tool_best_effort(&handle, &rule_notice_args("focus_streak", "占位")).await
+            !show_float_cooled(&handle, "{invalid").await,
+            "非法参数应失败"
         );
         assert!(
-            !show_rule_notice(&handle, "focus_streak", "被限流").await,
-            "5s 限流内弹不出来"
-        );
-        reset_rate_limit_for_test();
-        assert!(
-            show_rule_notice(&handle, "focus_streak", "限流解除后").await,
+            show_rule_notice(&handle, "focus_streak", "失败后仍可弹").await,
             "上一次没弹出，名额必须已回滚"
         );
-        reset_rate_limit_for_test();
+        reset_float_state_for_test();
     }
 }

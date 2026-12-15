@@ -12,7 +12,7 @@ use tauri::test::MockRuntime;
 use tauri::{AppHandle, Manager};
 
 use crate::ai_chat::tools::execute_builtin_tool;
-use crate::ai_chat::tools::float_window::reset_rate_limit_for_test;
+use crate::ai_chat::tools::float_window::reset_float_state_for_test;
 use crate::ai_chat::types::TurnKind;
 use crate::companion_smoke::{
     collect, llm_decision, run_care_pipeline_with, smoke_app, snapshot, CARE_REASON,
@@ -54,7 +54,7 @@ async fn smoke_mock_body_tools_dispatch_emit_frontend_events() {
     let h = app.handle().clone();
     let body_ev = collect(&h, EVENT_BODY_ACT);
     let float_ev = collect(&h, EVENT_FLOAT_SHOW);
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     let settle = || tokio::time::sleep(Duration::from_millis(100));
 
     // live2d_act：emotion（别名「开心」→ canonical happy）/ motion / expression 三种 kind
@@ -219,10 +219,9 @@ async fn smoke_mock_default_config_care_triggers_reach_their_delivery_paths() {
         read_config as read_perception, EnvSnapshot, ProactiveEngine,
     };
     use crate::session_loop::perception::types::{AppCategory, ContextKind, EndReason};
-    // 本用例会 `reset_rate_limit_for_test()` 并让真实关怀链往全局 5s 浮窗节流历史里写入——
+    // 本用例会 `reset_float_state_for_test()` 并让真实关怀链改写全局浮窗暂存/就绪状态——
     // 与同模块其它浮窗用例共享这份进程级静态状态，必须与它们一样持串行锁，否则并行时
-    // 互相清空 / 互相占满水位（本用例曾因没持锁，让 `smoke_mock_body_tools_dispatch_emit_frontend_events`
-    // 等邻居偶发 blocked: 触发频率限制，自己也偶发拿不到「应弹出一次」）。
+    // 互相清空 / 互相覆盖（本用例曾因没持锁导致邻居偶发拿不到「应弹出一次」）。
     let _store_lock = crate::config::test_store_lock();
     // ② 的 show_float_best_effort 与 ③ 关怀链末端都读真机沉浸态：pin 成非全屏（拆 §7.296 引信）
     let _live = crate::session_loop::perception::blockers::pin_detect_live(
@@ -365,7 +364,7 @@ async fn smoke_mock_default_config_care_triggers_reach_their_delivery_paths() {
     let bubble_app = smoke_app();
     let hb = bubble_app.handle().clone();
     let float_ev = collect(&hb, EVENT_FLOAT_SHOW);
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     assert!(
         crate::session_loop::perception::delivery::show_rule_notice(&hb, hit.rule_id, &notice)
             .await,

@@ -561,9 +561,9 @@ async fn sweep_multimodal_tools() {
     // 缺省 / 未知 action
     assert!(call(&app, "vision", "{}", &ws_path).await.is_err());
 
-    // show_float：首次 shown + 5s 内二次 blocked（复用 feature_verify 契约）
-    use crate::ai_chat::tools::float_window::reset_rate_limit_for_test;
-    reset_rate_limit_for_test();
+    // show_float：首次 shown + 连续调用不被频率限制拦截（复用 feature_verify 契约）
+    use crate::ai_chat::tools::float_window::reset_float_state_for_test;
+    reset_float_state_for_test();
     let r1 = call(
         &app,
         "show_float",
@@ -575,8 +575,8 @@ async fn sweep_multimodal_tools() {
     assert!(r1.starts_with("shown:"), "首次应显示: {r1}");
     let r2 = call(&app, "show_float", r#"{"content":"巡检提示2"}"#, &ws_path)
         .await
-        .expect("频率限制走 Ok(blocked:)");
-    assert!(r2.starts_with("blocked:"), "应触发频率限制: {r2}");
+        .expect("连续调用应成功");
+    assert!(r2.starts_with("shown:"), "连续调用不得被频率限制拦截: {r2}");
     cleanup(&app);
 }
 

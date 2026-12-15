@@ -5,10 +5,8 @@
 //! call 调用点"）都已把本文件并入——名单 `SWEPT_EMBODIMENT_TOOLS` 与驱动用例写在一起，
 //! 先写用例、再登记名字的纪律不变。
 //!
-//! 只跑确定性路径（只下发前端事件 / 返回文本，无外部副作用）。不驱动 send_sticker 的 float 通道：
-//! 它与 show_float 共用同一个进程内 5s/3 次限流水位，并行跑会让 `sweep_multimodal_tools` 里
-//! "重置后首次必 shown"的断言抖动；float 通道的 shown/blocked 与裁决链在 sticker.rs /
-//! float_window.rs 自己的单测里钉。
+//! 只跑确定性路径（只下发前端事件 / 返回文本，无外部副作用）。send_sticker 的 float 通道
+//! 由 sticker.rs / float_window.rs 自己的单测钉（本巡检只驱动 send_sticker 的明确错误/通道路径）。
 
 use super::tool_sweep::{call, cleanup, sweep_app};
 

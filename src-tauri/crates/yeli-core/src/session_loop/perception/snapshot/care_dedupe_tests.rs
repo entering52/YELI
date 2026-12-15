@@ -131,7 +131,7 @@ async fn score_and_submit_reports_true_only_when_really_queued() {
 /// ③ 端到端：被抑制的命中不弹窗；未入队的照弹；紧接着的第二个轻气泡被 180s 全局冷却拦下。
 #[tokio::test]
 async fn queued_hit_pops_nothing_while_unqueued_hit_pops_once_under_the_cooldown() {
-    use crate::ai_chat::tools::float_window::reset_rate_limit_for_test;
+    use crate::ai_chat::tools::float_window::reset_float_state_for_test;
     use crate::events::EVENT_FLOAT_SHOW;
     let _store_lock = crate::config::test_store_lock();
     let _live = blockers::pin_detect_live(blockers::HardState::default);
@@ -147,7 +147,7 @@ async fn queued_hit_pops_nothing_while_unqueued_hit_pops_once_under_the_cooldown
         }
     });
     let settle = || tokio::time::sleep(Duration::from_millis(300));
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
 
     // 已入队 → 轻气泡被抑制 → 不弹窗
     dispatch_hit(
@@ -180,8 +180,8 @@ async fn queued_hit_pops_nothing_while_unqueued_hit_pops_once_under_the_cooldown
         );
     }
 
-    // 180s 全局冷却内再来一个（先清 5s 限流，排除它的干扰）→ 被拦下
-    reset_rate_limit_for_test();
+    // 180s 全局冷却内再来一个（清浮窗状态，排除干扰）→ 被拦下
+    reset_float_state_for_test();
     dispatch_hit(
         &h,
         suppress_notice_if_queued(bubble_only("再提醒"), false),
@@ -189,5 +189,5 @@ async fn queued_hit_pops_nothing_while_unqueued_hit_pops_once_under_the_cooldown
     );
     settle().await;
     assert_eq!(shows.lock().unwrap().len(), 1, "冷却内不得再弹");
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
 }

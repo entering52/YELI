@@ -753,7 +753,7 @@ async fn test_reminder_tick_deliver_or_defer() {
     )
     .await
     .unwrap();
-    crate::ai_chat::tools::float_window::reset_rate_limit_for_test();
+    crate::ai_chat::tools::float_window::reset_float_state_for_test();
     let mut attempts = std::collections::HashMap::new();
     let marked = reminder_tick(&app, &mut attempts).await;
     let t = store.snapshot().await.todos[0].clone();
@@ -808,7 +808,7 @@ async fn test_reminder_float_emotion_follows_lateness() {
         )
         .await
         .unwrap();
-        crate::ai_chat::tools::float_window::reset_rate_limit_for_test();
+        crate::ai_chat::tools::float_window::reset_float_state_for_test();
         got.lock().unwrap().clear();
         let marked = reminder_tick(&app, &mut std::collections::HashMap::new()).await;
         assert_eq!(marked, 1, "{title}: 应投递成功");

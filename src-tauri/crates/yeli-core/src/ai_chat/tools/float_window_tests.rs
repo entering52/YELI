@@ -1,8 +1,8 @@
 //! show_float 的配图（emotion / sticker / 默认表情）、空闲预热与「就绪才直接 emit」时序测试。
 //! 从 float_window.rs 拆出（file-size 棘轮：该文件不许破 800 行）。
 //!
-//! 共享进程级静态（SHOW_HISTORY / PENDING_FLOAT / FLOAT_READY / LAST_FLOAT_SIZE）：
-//! 所有用例持 `test_store_lock` 串行，并在开头 `reset_rate_limit_for_test()`。
+//! 共享进程级静态（PENDING_FLOAT / FLOAT_READY / LAST_FLOAT_SIZE）：
+//! 所有用例持 `test_store_lock` 串行，并在开头 `reset_float_state_for_test()`。
 
 use super::*;
 use std::sync::Arc;
@@ -184,11 +184,6 @@ async fn settle() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 }
 
-/// 清掉 5s/3 次频率水位（不动 FLOAT_READY / LAST_FLOAT_SIZE / PENDING_FLOAT）
-fn clear_rate_history() {
-    SHOW_HISTORY.lock().unwrap().clear();
-}
-
 fn last_size() -> Option<(f64, f64)> {
     *LAST_FLOAT_SIZE.lock().unwrap()
 }
@@ -203,7 +198,7 @@ async fn show_float_attaches_default_sticker_and_widens_notice() {
     let _live = crate::session_loop::perception::blockers::pin_detect_live(
         crate::session_loop::perception::blockers::HardState::default,
     );
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     let app = float_app();
     let h = app.handle().clone();
     let evs = collect_float(&h);
@@ -217,37 +212,31 @@ async fn show_float_attaches_default_sticker_and_widens_notice() {
     assert_eq!(last_size(), Some((420.0, 124.0)));
 
     // conversation 同样默认带图，尺寸不随图变化
-    clear_rate_history();
     execute_show_float_tool(&h, r#"{"content":"聊聊","style":"conversation"}"#)
         .await
         .unwrap();
     assert_eq!(last_size(), Some((500.0, 300.0)));
 
     // 显式 emotion：解析到该情绪的表情
-    clear_rate_history();
     execute_show_float_tool(&h, r#"{"content":"别难过","emotion":"sad"}"#)
         .await
         .unwrap();
 
     // 显式 sticker id
-    clear_rate_history();
     let id = builtin()[0].id.clone();
     execute_show_float_tool(&h, &format!(r#"{{"content":"看","sticker":"{id}"}}"#))
         .await
         .unwrap();
 
     // presence / workspace 默认不带图（presence 也不放宽，保持 72×72）
-    clear_rate_history();
     execute_show_float_tool(&h, r#"{"content":"在","style":"presence"}"#)
         .await
         .unwrap();
     assert_eq!(last_size(), Some((72.0, 72.0)));
-    clear_rate_history();
     execute_show_float_tool(&h, r#"{"content":"$ ls","style":"workspace"}"#)
         .await
         .unwrap();
     // 显式 emotion 才给 workspace 配图
-    clear_rate_history();
     execute_show_float_tool(
         &h,
         r#"{"content":"$ ls","style":"workspace","emotion":"thinking"}"#,
@@ -287,7 +276,6 @@ async fn show_float_attaches_default_sticker_and_widens_notice() {
     assert_eq!(emotion_of(&img(6).unwrap()), "thinking");
 
     // 非法 emotion fail-closed
-    clear_rate_history();
     assert!(
         execute_show_float_tool(&h, r#"{"content":"x","emotion":"furious"}"#)
             .await
@@ -301,7 +289,7 @@ async fn send_sticker_image_is_passed_through_untouched() {
     let _live = crate::session_loop::perception::blockers::pin_detect_live(
         crate::session_loop::perception::blockers::HardState::default,
     );
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     let app = float_app();
     let h = app.handle().clone();
     let evs = collect_float(&h);
@@ -319,7 +307,7 @@ async fn send_sticker_image_is_passed_through_untouched() {
 #[tokio::test]
 async fn prewarm_creates_hidden_window_without_side_effects() {
     let _store_lock = crate::config::test_store_lock();
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     let app = float_app();
     let h = app.handle().clone();
     let evs = collect_float(&h);
@@ -337,7 +325,6 @@ async fn prewarm_creates_hidden_window_without_side_effects() {
         "预热绝不 show()（窗口以 visible(false) 创建）"
     );
     assert!(!pending_is_some(), "预热不写 PENDING_FLOAT");
-    assert!(SHOW_HISTORY.lock().unwrap().is_empty(), "预热不占频率额度");
     assert!(
         !FLOAT_READY.load(Ordering::SeqCst),
         "握手要等前端挂载后才算"
@@ -348,7 +335,6 @@ async fn prewarm_creates_hidden_window_without_side_effects() {
 
     // 幂等：窗口已存在 → 什么都不做
     assert!(!prewarm_float_window(h.clone()).await.unwrap());
-    assert!(SHOW_HISTORY.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -357,7 +343,7 @@ async fn ready_window_is_shown_by_frontend_not_by_rust() {
     let _live = crate::session_loop::perception::blockers::pin_detect_live(
         crate::session_loop::perception::blockers::HardState::default,
     );
-    reset_rate_limit_for_test();
+    reset_float_state_for_test();
     let app = float_app();
     let h = app.handle().clone();
     let evs = collect_float(&h);
@@ -383,7 +369,6 @@ async fn ready_window_is_shown_by_frontend_not_by_rust() {
 
     // 就绪后：Rust 只发事件、不 show、不再暂存；同尺寸不再 resize
     let shows1 = RUST_SHOWS.load(Ordering::SeqCst);
-    clear_rate_history();
     execute_show_float_tool(&h, r#"{"content":"第二条"}"#)
         .await
         .unwrap();
