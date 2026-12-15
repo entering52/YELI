@@ -594,7 +594,7 @@ pub fn recall_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> {
 /// 日常模式工具集（AgentMode::Minimal）——由 TOOL_CATALOG 的 minimal 标记派生：
 /// `bash`/`shell`（按 `exec.backend` 互斥选 1）+ `memory` + `memory_write` + `todo` + `ask`
 /// + `evolution_decide` + `send_sticker` + `read` + `glob` + `edit` + `write` + `vision`
-/// + `speak` + `websearch` + `read_console` + `yeli_window`。再经 `select_exec_tool` 收敛命令行槽位；本地日常
+/// + `speak` + `websearch` + `read_console` + `yeli_window` + `show_float`。再经 `select_exec_tool` 收敛命令行槽位；本地日常
 /// 回合叠加 `delegate_to_<agent>`（见 `local_minimal_tools`）；IM 回合剔除命令行
 /// （`remote_minimal_tool_definitions`）。写类工具为 Confirm 级，边界是确认门/ExecPolicy。
 pub fn minimal_tool_definitions(

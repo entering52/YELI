@@ -51,10 +51,12 @@ fn code_only(src: &str) -> String {
 
 /// 枚举体里的变体（4 空格缩进、首字母大写的行）。
 fn enum_variants() -> BTreeSet<String> {
-    let start = MOD_SRC
+    // 兼容 CRLF 工作区（Windows git checkout）：统一成 LF 再切片，避免 `\n}\n` 找不到。
+    let src = MOD_SRC.replace("\r\n", "\n");
+    let start = src
         .find("pub enum FrontendCmd {")
         .expect("找不到 FrontendCmd 定义");
-    let body = &MOD_SRC[start..];
+    let body = &src[start..];
     let end = body.find("\n}\n").expect("找不到 FrontendCmd 结束");
     body[..end]
         .lines()

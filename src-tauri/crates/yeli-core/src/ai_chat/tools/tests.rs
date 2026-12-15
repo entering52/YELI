@@ -157,9 +157,9 @@ fn test_catalog_matches_builtin_definitions() {
     }
 }
 
-/// 日常集定型：16 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
+/// 日常集定型：17 件套 = `bash` 或 `shell`（按 exec.backend 互斥选 1 个）+ memory + memory_write
 /// + todo + ask + evolution_decide + send_sticker + read + glob + edit + write + vision + speak
-/// + websearch + read_console + yeli_window。task / config / skill / mcp 等仍不属于日常集。
+/// + websearch + read_console + yeli_window + show_float。task / config / skill / mcp 等仍不属于日常集。
 #[test]
 fn test_minimal_tool_set_is_the_daily_roster() {
     use crate::exec_runtime::ExecBackendKind;
@@ -187,9 +187,10 @@ fn test_minimal_tool_set_is_the_daily_roster() {
             "websearch",
             "read_console",
             "yeli_window",
+            "show_float",
         ];
         expected.sort_unstable();
-        assert_eq!(names, expected, "{kind:?} 日常集应恰为 16 件套");
+        assert_eq!(names, expected, "{kind:?} 日常集应恰为 17 件套");
         assert!(!names.contains(&other), "{kind:?} 下 {other} 不得出现");
         for dropped in [
             "task", "config", "skill", "mcp", "grep", "webfetch", "im_send",
@@ -243,7 +244,7 @@ fn test_exec_tool_injection_is_mutually_exclusive() {
     );
 }
 
-/// 本地日常回合 = 日常 16 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
+/// 本地日常回合 = 日常 17 件套 + 前端声明的 `delegate_to_*`；其它前端工具丢弃、重名去重。
 #[test]
 fn test_local_minimal_tools_adds_delegates_only() {
     use crate::ai_chat::types::{DangerLevel, ToolDefinition};
@@ -265,7 +266,7 @@ fn test_local_minimal_tools_adds_delegates_only() {
     ];
     let tools = local_minimal_tools(&front, ExecBackendKind::GitBash);
     let names: Vec<&str> = tools.iter().map(|d| d.name.as_str()).collect();
-    assert_eq!(names.len(), 16 + 2, "16 件套 + 2 个委派: {names:?}");
+    assert_eq!(names.len(), 17 + 2, "17 件套 + 2 个委派: {names:?}");
     assert!(names.contains(&"delegate_to_opencode") && names.contains(&"delegate_to_codex"));
     assert!(
         names.contains(&"read") && !names.contains(&"shell"),
@@ -276,10 +277,10 @@ fn test_local_minimal_tools_adds_delegates_only() {
         1,
         "memory 不重复"
     );
-    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 16 件套
+    // 前端什么都没声明（或委派全不可用）→ 仍是完整的 17 件套
     assert_eq!(
         local_minimal_tools(&[], ExecBackendKind::PowerShell).len(),
-        16
+        17
     );
 }
 
@@ -301,6 +302,7 @@ fn test_remote_minimal_tools_exclude_command_line() {
             "read",
             "read_console",
             "send_sticker",
+            "show_float",
             "speak",
             "todo",
             "vision",
@@ -308,7 +310,7 @@ fn test_remote_minimal_tools_exclude_command_line() {
             "write",
             "yeli_window",
         ],
-        "IM 日常集 = 16 件套 − 命令行（共 15 个）"
+        "IM 日常集 = 17 件套 − 命令行（共 16 个）"
     );
     assert!(!names.iter().any(|n| n.starts_with("delegate_to_")));
 }
