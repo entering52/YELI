@@ -382,3 +382,66 @@ async fn ready_window_is_shown_by_frontend_not_by_rust() {
     assert_eq!(evs.lock().unwrap().len(), 2, "两次都发了 float://show");
     assert_eq!(last_size(), Some((420.0, 124.0)));
 }
+
+// ── 近期浮窗记录（供下一回合对话注入上下文） ─────────────────────────────
+
+#[tokio::test]
+async fn shown_float_is_recorded_and_queryable_with_limit_and_expiry() {
+    let _store_lock = crate::config::test_store_lock();
+    let _live = crate::session_loop::perception::blockers::pin_detect_live(
+        crate::session_loop::perception::blockers::HardState::default,
+    );
+    reset_float_state_for_test();
+    let app = float_app();
+    let h = app.handle().clone();
+    execute_show_float_tool(&h, r#"{"content":"第一条"}"#)
+        .await
+        .unwrap();
+    execute_show_float_tool(&h, r#"{"content":"第二条","style":"presence"}"#)
+        .await
+        .unwrap();
+    // sticker 纯表情不进记录
+    execute_show_float_inner(
+        &h,
+        r#"{"content":"表情","style":"sticker"}"#,
+        Some("/stickers/s17.png".into()),
+    )
+    .await
+    .unwrap();
+
+    let now = chrono::Utc::now().timestamp();
+    let all = recent_shown_floats(now + 1, 5);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[0].content, "第一条");
+    assert_eq!(all[0].style, "notice");
+    assert_eq!(all[1].content, "第二条");
+    assert_eq!(all[1].style, "presence");
+    for f in &all {
+        assert_eq!(f.time_hhmm.len(), 5);
+        assert_eq!(f.time_hhmm.as_bytes()[2], b':');
+    }
+    let latest = recent_shown_floats(now + 1, 1);
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].content, "第二条");
+    assert!(recent_shown_floats(now + 1 + RECENT_FLOAT_TTL_SECS + 1, 5).is_empty());
+    reset_float_state_for_test();
+}
+
+#[test]
+fn recent_float_queue_is_bounded_and_evicts_expired() {
+    let _store_lock = crate::config::test_store_lock();
+    reset_float_state_for_test();
+    for i in 0..12 {
+        record_shown_float(1000 + i, format!("00:{i:02}"), "notice", &format!("c{i}"));
+    }
+    let all = recent_shown_floats(1020, 50);
+    assert_eq!(all.len(), RECENT_FLOAT_LIMIT);
+    assert_eq!(all.first().unwrap().content, "c2");
+    assert_eq!(all.last().unwrap().content, "c11");
+    let expiry = 1020 + RECENT_FLOAT_TTL_SECS + 1;
+    record_shown_float(expiry, "01:00".into(), "notice", "new");
+    let after = recent_shown_floats(expiry, 50);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].content, "new");
+    reset_float_state_for_test();
+}

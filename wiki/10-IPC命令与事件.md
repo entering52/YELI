@@ -63,7 +63,7 @@ flowchart LR
 | Shell | `runProjectCommand`（命令白名单）`runSimpleCommand` |
 | MCP | `getAllMcpTools` `executeMcpTool` |
 | 音频/语音 | `transcribeAudio`（base64）`ttsSynthesize` `ttsTestVoice` `ttsHotSwitchModel` `voiceGetStatus` |
-| 文件/资产 | `fileExists` `copyToAppData` `clearHubBackground`（B1 门禁）`deleteModelFolder` `attachmentsCopy` `imageAdmit` `imageRefPath` |
+| 文件/资产 | `fileExists` `copyToAppData` `clearHubBackground`（B1 门禁）`deleteModelFolder` `attachmentsCopy` `imageAdmit` `imageAdmitBytes`（2026-12-15，base64 粘贴图片入场）`imageRefPath` |
 | 生命周期 | `clearAllData` `setClickThrough` `motionAliasSet` |
 | 插件 | `pluginList` `pluginInstallFromDir` `pluginApprove` `pluginSetEnabled` `pluginUninstall` |
 | PTY | `ptySpawn` `ptyWrite` `ptyResize` `ptyKill` `ptyList` `ptyReadFrom` |
@@ -177,6 +177,7 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | **新增 `FrontendCmd::ImageAdmitBytes{dataBase64}`**（wire `imageAdmitBytes`，路由 `rpc/media.rs`，base64 解码 ≤20MB → `image_store::admit`，返回与 `ImageAdmit` 相同引用事实）；ACL：`ImageAdmitBytes` 与 `ImageAdmit`/`AttachmentsCopy`/`ImageRefPath` 同臂，放行 hub / chat-room / deskpet（适配 hub 快捷输入与聊天室粘贴）。 |
 | 2026-12-14 | **Step 4：新增事件 `yeli://window-control`**（`EVENT_YELI_WINDOW_CONTROL`，Rust → hub；载荷 `{target, action, position, x, y}`）：`yeli_window` 工具在目标窗口未创建时请求 hub 建窗/聚焦（action=open/focus），直接操作后发 action=refresh 刷新 `useWindowManager` 可见态；前端 `useAuxWindows` 监听，类型 `YeliWindowControlPayload`。 |
 | 2026-12-14 | **Step 3：`FrontendCmd::PushConsoleLog`**（`{level, source, message}`，路由 `rpc/system.rs` → `yeli_core::ai_chat::tools::read_console::push_log`，ACL 放行 7 个业务窗口），前端仅本地 error/warning 经 `src/api/console.ts` 上报；`ipc_error_log::log_dispatch_failure` 广播改为携带脱敏后的 `dispatch_summary`（真实原因），删除 `public_summary` 空壳。 |
 | 2026-12-10 | **P2 桌宠点击穿透死锁修复**：新增 `deskpet://click-through`（`EVENT_DESKPET_CLICK_THROUGH`，Rust → deskpet，载荷 `{clickThrough, x, y}`，x/y 为窗口内物理像素）。`SetClickThrough{enabled:true}` 后 Rust（`src-tauri/src/rpc/click_through.rs`）每 ~90ms 比对 `cursor_position` 与 `outer_position/outer_size`：光标从窗外进入 ⇒ `set_ignore_cursor_events(false)`、停轮询、发 clickThrough=false；开启时光标已在窗内 ⇒ 不恢复（避免「恢复 ↔ 再开」震荡），改发 clickThrough=true + 坐标由前端命中测试；隐藏 / 最小化 / 销毁 / 被新设置取代即停。命令集与 ACL 不变。 |

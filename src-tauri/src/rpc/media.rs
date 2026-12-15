@@ -32,6 +32,18 @@ fn invalid_media_group() -> ErrorPayload {
     }
 }
 
+/// ImageAdmit / ImageAdmitBytes 共用的响应结构（前端 `ImageAdmitResult` 镜像）。
+fn image_admit_value(r: crate::ai_chat::tools::image_store::ImageRef) -> Value {
+    serde_json::json!({
+        "id": r.id,
+        "path": r.path.to_string_lossy(),
+        "mediaType": r.media_type,
+        "bytes": r.bytes,
+        "width": r.width,
+        "height": r.height,
+    })
+}
+
 pub(super) async fn dispatch<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     cmd: FrontendCmd,
@@ -289,17 +301,35 @@ pub(super) async fn dispatch<R: tauri::Runtime>(
                 crate::ai_chat::tools::image_store::init_root(&app_data);
                 let r = crate::ai_chat::tools::image_store::admit(&bytes)
                     .map_err(|e| AppError::Config(format!("ImageAdmit: {e}")))?;
-                Ok::<serde_json::Value, AppError>(serde_json::json!({
-                    "id": r.id,
-                    "path": r.path.to_string_lossy(),
-                    "mediaType": r.media_type,
-                    "bytes": r.bytes,
-                    "width": r.width,
-                    "height": r.height,
-                }))
+                Ok::<serde_json::Value, AppError>(image_admit_value(r))
             })
             .await
             .map_err(|e| AppError::Internal(format!("ImageAdmit task failed: {e}")))?;
+            Ok(admit_result?)
+        }
+        FrontendCmd::ImageAdmitBytes { data_base64 } => {
+            // 粘贴图片字节入场（输入框 Ctrl+V / 文件转 base64）：解码后走与 ImageAdmit
+            // 完全相同的 image_store::admit 管线，返回同一引用事实结构。
+            let app_data = resolve_app_data_dir(&app)?;
+            let admit_result = tokio::task::spawn_blocking(move || {
+                use base64::Engine as _;
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(data_base64.as_bytes())
+                    .map_err(|e| {
+                        AppError::Config(format!("ImageAdmitBytes: base64 解码失败: {e}"))
+                    })?;
+                if bytes.len() > 20 * 1024 * 1024 {
+                    return Err(AppError::Config(
+                        "ImageAdmitBytes: 源图片超过 20MB 上限".into(),
+                    ));
+                }
+                crate::ai_chat::tools::image_store::init_root(&app_data);
+                let r = crate::ai_chat::tools::image_store::admit(&bytes)
+                    .map_err(|e| AppError::Config(format!("ImageAdmitBytes: {e}")))?;
+                Ok::<serde_json::Value, AppError>(image_admit_value(r))
+            })
+            .await
+            .map_err(|e| AppError::Internal(format!("ImageAdmitBytes task failed: {e}")))?;
             Ok(admit_result?)
         }
         FrontendCmd::ImageRefPath { id } => {

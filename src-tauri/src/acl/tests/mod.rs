@@ -433,19 +433,25 @@ fn matrix() -> Vec<(FrontendCmd, &'static [&'static str])> {
             FrontendCmd::AttachmentsCopy {
                 source_path: "s".into(),
             },
-            &["chat-room"],
+            &["hub", "chat-room", "deskpet"],
         ),
         (
             FrontendCmd::ImageAdmit {
                 source_path: "s".into(),
             },
-            &["chat-room"],
+            &["hub", "chat-room", "deskpet"],
+        ),
+        (
+            FrontendCmd::ImageAdmitBytes {
+                data_base64: "AA==".into(),
+            },
+            &["hub", "chat-room", "deskpet"],
         ),
         (
             FrontendCmd::ImageRefPath {
                 id: "sha256:x".into(),
             },
-            &["chat-room"],
+            &["hub", "chat-room", "deskpet"],
         ),
         (
             FrontendCmd::TtsSynthesize {

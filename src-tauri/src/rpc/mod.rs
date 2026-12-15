@@ -301,6 +301,12 @@ pub enum FrontendCmd {
     ImageAdmit {
         source_path: String,
     },
+    // 粘贴图片字节入场（2026-12-15，输入框 Ctrl+V）：前端把剪贴板图片转 base64 经 IPC
+    // 传入，Rust 解码（≤20MB）后走与 ImageAdmit 相同的 image_store::admit 管线，返回结构一致。
+    // 序列化 wire：{ type: 'imageAdmitBytes', dataBase64 }。
+    ImageAdmitBytes {
+        data_base64: String,
+    },
     // 图片引用解析：历史消息中 `[image:sha256:...]` 标记 → 持久化路径 + mediaType
     // （前端渲染用；bucket 目录扫描 `<hex>.*`）。未命中返回 null。
     // 序列化 wire：{ type: 'imageRefPath', id }。
@@ -618,6 +624,7 @@ async fn rpc_handler_impl<R: tauri::Runtime>(
         | FrontendCmd::DeleteModelFolder { .. }
         | FrontendCmd::AttachmentsCopy { .. }
         | FrontendCmd::ImageAdmit { .. }
+        | FrontendCmd::ImageAdmitBytes { .. }
         | FrontendCmd::ImageRefPath { .. }
         | FrontendCmd::TtsSynthesize { .. }
         | FrontendCmd::TtsTestVoice { .. }

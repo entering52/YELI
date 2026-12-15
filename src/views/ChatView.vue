@@ -13,9 +13,7 @@ import { EVENT } from '@/types/events'
 import type { ContextCompactedPayload, MediaGeneratedPayload, MediaTaskProgressPayload, StickerChatPayload } from '@/types/events'
 import { readStickerPlacement, type ChatEntry, type ChatPart } from '@/core/chatFlow'
 
-import { open } from '@tauri-apps/plugin-dialog'
-import { attachmentsCopy, imageAdmit } from '@/api/fs'
-import { rememberImageRef, toAssetUrl } from '@/composables/useImageRefs'
+import { composeMessageWithAttachments, useComposerAttachments } from '@/composables/useComposerAttachments'
 import { goalConfirm } from '@/api/goal'
 import { isConfigDegradedError } from '@/api/rpc'
 import { SKILLS_LIST_KEY } from '@/core/SkillManager'
@@ -152,6 +150,7 @@ const createNewSession = async () => {
   const id = 'session_' + Date.now()
   sessions.value.unshift({ id, title: '新建对话', updatedAt: Date.now(), type: 'local' })
   activeSessionId.value = id
+  clearAttachments()
   // N-1：新建会话重置显式 session（poll 内部同步写 explicitSessionId）——否则旧 explicitSessionId
   // 永久钉住：新会话 turn://available 漏认领、旧会话在飞事件被接受写入新会话历史（I-2 反方向污染）
   pollClaimedTurns(id)
@@ -164,6 +163,7 @@ const switchSession = async (id: string) => {
   if (activeSessionId.value === id) return
   await cancelChat()
   activeSessionId.value = id
+  clearAttachments()
   // I-2：切会话先同步设置显式 session（poll 内部同步写 explicitSessionId），
   // 使随后 turn://available 过滤与 poll 立即用新 session——不等 cfg.sessionId 的
   // config://changed 异步同步，避免跨会话污染/漏认领。
@@ -222,6 +222,8 @@ const activeSessionTitle = computed(() =>
 // ── 消息操作 ──
 const copiedId = ref<string | null>(null)
 const previewImageUrl = ref<string | null>(null)
+const { pendingAttachments, handleAttachMedia, handlePasteFiles, removeAttachment, clearAttachments } =
+  useComposerAttachments()
 
 const copyToClipboard = async (text: string, id: string) => {
   await navigator.clipboard.writeText(text)
@@ -247,15 +249,29 @@ const clearChat = async () => {
 // source 必须透传给核心 —— 批 261 P0 第一次修复在这里翻车：包装零参，把 'voice' 吞掉，
 // 语音仍走默认 'text' 从而保留命令权限（`vue-tsc` TS2554 才把它暴露出来）。
 const sendMessage = async (source: SendSource) => {
-  const text = inputText.value.trim()
+  const original = inputText.value
+  const body = original.trim()
+  const attachments = pendingAttachments.value.slice()
+  const text = composeMessageWithAttachments(body, attachments)
   if (!text) return
   const currentSession = sessions.value.find(s => s.id === activeSessionId.value)
   if (currentSession && currentSession.title === '新建对话') {
-    currentSession.title = text.length > 15 ? text.slice(0, 15) + '...' : text
+    const titleBase = body || (attachments.some(a => a.kind === 'image') ? '[图片]' : '[视频]')
+    currentSession.title = titleBase.length > 15 ? titleBase.slice(0, 15) + '...' : titleBase
     currentSession.updatedAt = Date.now()
     await saveSessions()
   }
-  await coreSendMessage(source)
+  const hasAttachments = attachments.length > 0
+  if (hasAttachments) inputText.value = text
+  try {
+    await coreSendMessage(source)
+  } finally {
+    if (hasAttachments) {
+      // 发送成功时 useChat 会清空 chatInputText；未被消费（未就绪/发送中/失败）则恢复正文并保留附件
+      if (inputText.value.trim() === text) inputText.value = original
+      else pendingAttachments.value = []
+    }
+  }
   if (currentSession) { currentSession.updatedAt = Date.now(); await saveSessions() }
 }
 
@@ -295,31 +311,6 @@ const attachMediaPart = (payload: MediaGeneratedPayload) => {
       timestamp: Date.now(),
     })
   }
-}
-
-// ── 附件 ──
-const handleAttachMedia = async () => {
-  try {
-    const selected = await open({ multiple: false, filters: [{ name: 'Media', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'mp4', 'webm'] }] })
-    if (selected && typeof selected === 'string') {
-      if (selected.match(/\.(mp4|webm)$/i)) {
-        // 视频：走 attachmentsCopy 旧链路（asset:// scope 已收窄到 $APPDATA/**，
-        // 任意路径文件必须先复制进 attachments/ 再 convertFileSrc）
-        const dest = await attachmentsCopy(selected)
-        const url = toAssetUrl(dest)
-        inputText.value += `\n[video](${url})\n`
-      } else {
-        // 图片（2026-08-22 统一附件链路）：imageAdmit 规范化（EXIF/长边≤2048px/
-        // ≤2MiB）+ content-addressed 持久存储，返回 [image:sha256:...] 引用标记——
-        // 与 vision action=read 工具同管线，请求构建期 Rust 侧展开为多模态 image 块，
-        // 模型真正看到图片字节（旧链路只发 asset:// URL 文本，模型无法视觉理解）。
-        // 渲染由 MessageBubble 经 useImageRefs 解析；此处预热缓存跳过 RPC 回查。
-        const ref = await imageAdmit(selected)
-        rememberImageRef(ref.id, ref.path)
-        inputText.value += `\n[image:${ref.id}]\n`
-      }
-    }
-  } catch (err) { console.error("选择文件失败:", err) }
 }
 
 // ── 生命周期 ──
@@ -566,11 +557,15 @@ onUnmounted(() => { stopAutoVoice(); stopTTS(); destroySessionListener(); destro
         :is-playing-tts="isPlayingTTS"
         :is-voice-active="isAutoVoiceMode"
         :is-recording="isRecording"
+        :attachments="pendingAttachments"
         @send="() => sendMessage('text')"
         @stop="cancelChat"
         @stop-tts="stopTTS"
         @toggle-voice="toggleVoice"
         @attach-media="handleAttachMedia"
+        @paste-files="handlePasteFiles"
+        @remove-attachment="removeAttachment"
+        @preview-attachment="(url: string) => previewImageUrl = url"
       />
     </main>
   </div>

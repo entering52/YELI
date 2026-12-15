@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // L6/L7 · Shared chat composer; state stays with callers. Limits §44/45/58.
-import { onMounted, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, useTemplateRef, watch } from 'vue'
+import type { ComposerAttachment } from '@/composables/useComposerAttachments'
 
 const props = withDefaults(defineProps<{
   modelValue: string
@@ -11,7 +12,8 @@ const props = withDefaults(defineProps<{
   isVoiceActive?: boolean
   isRecording?: boolean
   placeholder?: string
-}>(), { isThinking: false, isPlayingTts: false, allowAttachments: false, allowVoice: false, isVoiceActive: false, isRecording: false, placeholder: '发消息给夜璃…' })
+  attachments?: ComposerAttachment[]
+}>(), { isThinking: false, isPlayingTts: false, allowAttachments: false, allowVoice: false, isVoiceActive: false, isRecording: false, placeholder: '发消息给夜璃…', attachments: () => [] })
 const emit = defineEmits<{
   'update:modelValue': [value: string]
   send: []
@@ -19,8 +21,12 @@ const emit = defineEmits<{
   stopTts: []
   attachMedia: []
   toggleVoice: []
+  pasteFiles: [files: File[]]
+  removeAttachment: [id: string]
+  previewAttachment: [url: string]
 }>()
 const textarea = useTemplateRef<HTMLTextAreaElement>('textarea')
+const canSend = computed(() => !!props.modelValue.trim() || (props.attachments?.length ?? 0) > 0)
 function autoGrow() {
   const el = textarea.value
   if (!el) return
@@ -30,7 +36,27 @@ function autoGrow() {
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
   event.preventDefault()
-  if (props.modelValue.trim()) emit('send')
+  if (canSend.value) emit('send')
+}
+function onPaste(event: ClipboardEvent) {
+  const data = event.clipboardData
+  if (!data) return
+  const files: File[] = []
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile()
+      if (file) files.push(file)
+    }
+  }
+  if (files.length === 0) {
+    for (const file of Array.from(data.files ?? [])) {
+      if (file.type.startsWith('image/')) files.push(file)
+    }
+  }
+  if (files.length === 0) return
+  const plainText = data.getData ? data.getData('text/plain') : ''
+  if (!plainText) event.preventDefault()
+  emit('pasteFiles', files)
 }
 watch(() => props.modelValue, autoGrow, { flush: 'post' })
 onMounted(autoGrow)
@@ -39,9 +65,23 @@ defineExpose({ focus: () => textarea.value?.focus() })
 
 <template>
   <div class="message-composer" :class="{ 'is-busy': isThinking || isPlayingTts }">
+    <div v-if="attachments?.length" class="composer-attachments">
+      <div v-for="item in attachments" :key="item.id" class="composer-attachment">
+        <button v-if="item.kind === 'image'" type="button" class="attachment-thumb" title="预览图片"
+          aria-label="预览图片" @click="emit('previewAttachment', item.previewUrl)">
+          <img :src="item.previewUrl" alt="" />
+        </button>
+        <div v-else class="attachment-video" :title="item.previewUrl">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 8 6 4-6 4V8Z" /><rect x="3" y="5" width="18" height="14" rx="2" /></svg>
+          <span>视频</span>
+        </div>
+        <button type="button" class="attachment-remove" title="移除附件" aria-label="移除附件"
+          @click="emit('removeAttachment', item.id)">×</button>
+      </div>
+    </div>
     <textarea ref="textarea" class="composer-text" :value="modelValue" rows="1"
       :placeholder="isThinking ? '夜璃正在回复…' : placeholder" aria-label="消息"
-      title="Enter 发送，Shift+Enter 换行" @keydown="onKeydown"
+      title="Enter 发送，Shift+Enter 换行" @keydown="onKeydown" @paste="onPaste"
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"></textarea>
     <div class="composer-toolbar">
       <div class="composer-tools">
@@ -62,7 +102,7 @@ defineExpose({ focus: () => textarea.value?.focus() })
         aria-label="停止回复" @click="emit('stop')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1" /></svg>
       </button>
-      <button v-else type="button" class="composer-send" :disabled="!modelValue.trim()" title="发送"
+      <button v-else type="button" class="composer-send" :disabled="!canSend" title="发送"
         aria-label="发送" @click="emit('send')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>
       </button>
@@ -85,6 +125,25 @@ defineExpose({ focus: () => textarea.value?.focus() })
   font: inherit; font-size: 13px; line-height: 1.6; letter-spacing: 0;
 }
 .composer-text::placeholder { color: var(--text-secondary); opacity: 1; }
+.composer-attachments { display: flex; gap: 10px; overflow-x: auto; padding: 0 2px 8px; }
+.composer-attachment { position: relative; flex: 0 0 auto; }
+.attachment-thumb, .attachment-video {
+  display: flex; align-items: center; justify-content: center; width: 56px; height: 56px;
+  box-sizing: border-box; padding: 0; overflow: hidden; cursor: pointer;
+  border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  background: var(--surface-1); color: var(--text-secondary);
+}
+.attachment-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attachment-video { flex-direction: column; gap: 2px; font-size: 10px; line-height: 1; cursor: default; }
+.attachment-video svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.attachment-remove {
+  position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border-default); border-radius: var(--radius-full);
+  background: var(--surface-3); color: var(--text-primary);
+  font-size: 12px; line-height: 1; cursor: pointer;
+}
+.attachment-remove:hover { background: var(--interactive-pressed); }
 .composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .composer-tools { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .composer-tool, .composer-send {

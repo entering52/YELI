@@ -162,11 +162,12 @@ fn allowed_windows(cmd: &FrontendCmd) -> &'static [&'static str] {
         // hub + deskpet —— 语音输入（STT）
         FrontendCmd::TranscribeAudio { .. } => &["hub", "deskpet"],
 
-        // 仅 chat-room —— 附件复制（chat 会话文件）+ 图片统一入场/引用解析
-        //（2026-08-22 附件链路：ChatView 发图 + MessageBubble 渲染历史标记）
+        // hub + chat-room + deskpet —— 附件复制（chat 会话文件）+ 图片统一入场/引用解析
+        //（2026-08-22 附件链路；2026-12-15 输入框粘贴/快捷输入接入，与聊天命令同域）
         FrontendCmd::AttachmentsCopy { .. }
         | FrontendCmd::ImageAdmit { .. }
-        | FrontendCmd::ImageRefPath { .. } => &["chat-room"],
+        | FrontendCmd::ImageAdmitBytes { .. }
+        | FrontendCmd::ImageRefPath { .. } => &["hub", "chat-room", "deskpet"],
 
         // 仅 deskpet —— 见 allowed_windows 顶部 SetClickThrough 注释
         FrontendCmd::SetClickThrough { .. } => &["deskpet"],

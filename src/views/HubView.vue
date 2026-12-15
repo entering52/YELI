@@ -32,6 +32,7 @@ import { isConfigDegradedError } from '@/api/rpc'
 import { useAgentState } from '@/composables/useAgentState'
 import { useDeskPetRelay } from '@/composables/useDeskPetRelay'
 import { useBubbleDismiss } from '@/composables/useBubbleDismiss'
+import { composeMessageWithAttachments, useComposerAttachments } from '@/composables/useComposerAttachments'
 
 const rc = useRustConfig()
 const appWindow = getCurrentWindow()
@@ -122,6 +123,7 @@ const { companionDays, memoryCount, currentMood, initialize } = useAppInit()
 
 // ── UI 状态 ──
 const quickMessage = ref('')
+const { pendingAttachments, handleAttachMedia, handlePasteFiles, removeAttachment } = useComposerAttachments()
 const showInput = ref(false)
 // 主题不在组件里管：`.light-theme` 由 main.ts 挂在 <html> 上（锚见 scripts/theme-mount.test.mjs）
 const mouseTrackingEnabled = ref(true)  // default: enabled
@@ -205,12 +207,14 @@ const retryLoadModel = async () => {
 }
 
 // ── 快捷消息发送 ──
+const previewAttachmentUrl = ref<string | null>(null)
 const sendQuickMessage = async () => {
-  const text = quickMessage.value.trim()
+  const text = composeMessageWithAttachments(quickMessage.value, pendingAttachments.value)
   if (!text || isSpeaking.value) return
   chatInputText.value = text
   await sendMessage('text')
   quickMessage.value = ''
+  pendingAttachments.value = []
 }
 
 // ── 窗口拖拽 ──
@@ -583,7 +587,7 @@ onUnmounted(() => {
       <Transition name="input-fade">
         <MessageComposer v-if="showInput" ref="quickInputRef" v-model="quickMessage"
           class="hub-composer" :is-thinking="isThinking" :is-playing-tts="isPlayingTTS"
-          placeholder="与夜璃说点什么…" @send="sendQuickMessage" @stop="cancelChat" @stop-tts="stopTTS">
+          placeholder="与夜璃说点什么…" :attachments="pendingAttachments" allow-attachments @send="sendQuickMessage" @stop="cancelChat" @stop-tts="stopTTS" @attach-media="handleAttachMedia" @paste-files="handlePasteFiles" @remove-attachment="removeAttachment" @preview-attachment="(url: string) => previewAttachmentUrl = url">
           <template #tools>
           <button
             class="mic-btn"
@@ -615,6 +619,11 @@ onUnmounted(() => {
       @inspect="(taskId: string) => inspectDelegation(taskId, agent.open, (msg: string) => triggerSpeechBubble(msg, 6000))"
       @clear="delegationStore.clearFinished"
     />
+
+    <!-- 待发送图片预览 -->
+    <div v-if="previewAttachmentUrl" class="attachment-preview-overlay" @click="previewAttachmentUrl = null">
+      <img :src="previewAttachmentUrl" @click.stop />
+    </div>
   </div>
 </template>
 
@@ -780,50 +789,7 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* ── 输入框 ── */
-.input-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 440px;
-  max-width: 100%;
-  height: 42px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 0.5px solid var(--input-border);
-  border-radius: var(--radius-full);
-  box-shadow:
-    var(--panel-shadow-in),
-    0 0 12px rgba(255,255,255,0.02),
-    var(--panel-shadow-out);
-  padding: 3px 10px 3px 18px;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.input-wrapper:focus-within {
-  border-color: var(--border-focus);
-  background: var(--glass-bg);
-  box-shadow:
-    var(--panel-shadow-in),
-    0 0 0 3px var(--interactive-focus),
-    0 0 16px var(--focus-glow);
-}
-.quick-input {
-  flex: 1;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--input-text);
-  font-size: 13px;
-  padding: 6px 0;
-  font-family: inherit;
-  letter-spacing: -0.01em;
-  min-width: 0;
-}
-.quick-input::placeholder {
-  color: var(--input-placeholder);
-}
-
+/* ── 共享输入框适配 ── */
 /* Shared composer adapts the Hub shell while retaining its placement. */
 .hub-composer { width: 440px; max-width: 100%; }
 .hub-composer :deep(.composer-tool) { width: 30px; height: 30px; }
@@ -863,31 +829,13 @@ onUnmounted(() => {
   50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--status-danger) 0%, transparent); }
 }
 
-/* ── 发送按钮 ── */
-.send-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-full);
-  background: var(--btn-send-bg);
-  border: 0.5px solid var(--btn-send-border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+/* ── 待发送图片预览 ── */
+.attachment-preview-overlay {
+  position: fixed; inset: 0; z-index: var(--z-lightbox);
+  background: var(--overlay-bg);
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
-.send-btn.disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.send-btn:not(.disabled):hover {
-  background: var(--btn-send-bg);
-  transform: scale(1.06);
-}
-.send-btn:not(.disabled):active {
-  transform: scale(0.96);
-}
+.attachment-preview-overlay img { max-width: 90vw; max-height: 90vh; object-fit: contain; border-radius: var(--radius-lg); cursor: default; }
 
 .input-fade-enter-active,
 .input-fade-leave-active {
@@ -899,9 +847,7 @@ onUnmounted(() => {
   transform: translateY(10px);
 }
 
-
 /* Theme and keyboard adaptation only; preserve the original desktop geometry. */
 .hub-container::before { content: none; }
-.quick-input::placeholder { color: var(--text-secondary); opacity: 1; }
 .hub-container :deep(:is(button, input):focus-visible) { outline: 2px solid var(--border-focus); outline-offset: 3px; }
 </style>

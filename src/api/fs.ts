@@ -61,6 +61,16 @@ export function imageAdmit(sourcePath: string): Promise<ImageAdmitResult> {
 }
 
 /**
+ * 粘贴图片字节入场（2026-12-15）：输入框 Ctrl+V / File 转 base64 经 IPC 传入，
+ * Rust 解码后走与 imageAdmit 相同的规范化 + content-addressed 存储管线，
+ * 返回同一引用事实结构。
+ * @param dataBase64 不带 `data:...;base64,` 前缀的标准 base64 字符串
+ */
+export function imageAdmitBytes(dataBase64: string): Promise<ImageAdmitResult> {
+  return invokeRpc<ImageAdmitResult>({ type: 'imageAdmitBytes', dataBase64 })
+}
+
+/**
  * 图片引用解析：历史消息中的 [image:sha256:...] 标记 → 持久化存储路径。
  * 前端渲染历史时调用（ImageRefPath RPC），配合 convertFileSrc 出 asset URL。
  * @param id 引用 id（sha256:<hex>）

@@ -13,6 +13,9 @@ const EXCHANGE_LIMIT: usize = 3;
 const USER_CHARS: usize = 240;
 const REPLY_CHARS: usize = 360;
 const HEADER: &str = "## 近期互动原文（跨会话背景）";
+const FLOAT_HEADER: &str = "## 近期主动提醒（浮窗/气泡）";
+const FLOAT_LIMIT: usize = 5;
+const FLOAT_CHARS: usize = 200;
 
 pub(super) async fn inject<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -28,16 +31,38 @@ pub(super) async fn inject<R: tauri::Runtime>(
     // 同一道门（本地主人的普通消息回合）也是「在聊天里问要不要采纳进化提案」的入口：
     // 待问提案同属动态区，不混入稳定人设。选哪条、何时不再问、工具闸见 skill_evolution/offer.rs。
     crate::skill_evolution::inject_offer(app, req);
-    let Some(dir) = crate::db_open::app_data_dir_logged(app, "近期互动") else {
+    let now = (input.created_at_ms / 1000) as i64;
+    let chat_block = load_chat_block(app, &req.session_id, &input.turn_id, now).await;
+    append_block(req, &chat_block);
+    let float_block = render_recent_floats(now);
+    append_block(req, &float_block);
+}
+
+fn append_block(req: &mut ChatRequest, block: &str) {
+    if block.is_empty() {
         return;
+    }
+    if !req.system_prompt.is_empty() {
+        req.system_prompt.push_str("\n\n");
+    }
+    req.system_prompt.push_str(block);
+}
+
+async fn load_chat_block<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+    turn_id: &str,
+    now: i64,
+) -> String {
+    let Some(dir) = crate::db_open::app_data_dir_logged(app, "近期互动") else {
+        return String::new();
     };
     let path = dir.join("data/yeli.db");
     if !path.is_file() {
-        return;
+        return String::new();
     }
-    let session_id = req.session_id.clone();
-    let turn_id = input.turn_id.clone();
-    let now = (input.created_at_ms / 1000) as i64;
+    let session_id = session_id.to_string();
+    let turn_id = turn_id.to_string();
     let result = tokio::task::spawn_blocking(move || -> Result<String, rusqlite::Error> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_millis(100))?;
@@ -45,16 +70,38 @@ pub(super) async fn inject<R: tauri::Runtime>(
     })
     .await;
     match result {
-        Ok(Ok(block)) if !block.is_empty() => {
-            if !req.system_prompt.is_empty() {
-                req.system_prompt.push_str("\n\n");
-            }
-            req.system_prompt.push_str(&block);
+        Ok(Ok(block)) => block,
+        Ok(Err(error)) => {
+            tracing::warn!("近期互动读取失败，本回合不注入：{error}");
+            String::new()
         }
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => tracing::warn!("近期互动读取失败，本回合不注入：{error}"),
-        Err(error) => tracing::warn!("近期互动读取任务失败，本回合不注入：{error}"),
+        Err(error) => {
+            tracing::warn!("近期互动读取任务失败，本回合不注入：{error}");
+            String::new()
+        }
     }
+}
+
+fn render_recent_floats(now: i64) -> String {
+    let floats = crate::ai_chat::tools::float_window::recent_shown_floats(now, FLOAT_LIMIT);
+    if floats.is_empty() {
+        return String::new();
+    }
+    let mut block = String::from(FLOAT_HEADER);
+    for float in floats {
+        let content = flatten_float_content(&float.content, FLOAT_CHARS);
+        block.push_str(&format!(
+            "\n- [{}] ({}) {}",
+            float.time_hhmm, float.style, content
+        ));
+    }
+    block
+}
+
+fn flatten_float_content(text: &str, limit: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let escaped = flat.replace('<', "\\u003c").replace('>', "\\u003e");
+    crate::runtime::history::truncate_str(&escaped, limit)
 }
 
 struct Exchange {
@@ -430,5 +477,79 @@ mod tests {
         assert!(load_recent(&conn, "new", "current", NOW)
             .unwrap()
             .is_empty());
+    }
+
+    fn chat_request_for_inject() -> ChatRequest {
+        ChatRequest {
+            session_id: "sess-1".into(),
+            messages: vec![],
+            system_prompt: String::new(),
+            provider: crate::ai_chat::types::ProviderConfig {
+                id: "p1".into(),
+                name: "test".into(),
+                provider: String::new(),
+                base_url: "http://localhost".into(),
+                model_name: "m".into(),
+                api_key: String::new(),
+                temperature: None,
+                thinking_level: None,
+                max_tokens: None,
+            },
+            tools: vec![],
+            workspace_path: String::new(),
+            temperature: None,
+            round: 0,
+            request_id: "turn-1".into(),
+            turn_kind: TurnKind::Normal,
+            tools_curated: false,
+            agent_mode: Default::default(),
+            subject: "owner".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn injects_recent_shown_floats_even_without_yeli_db() {
+        use crate::runtime::protocol::TurnInputPayload;
+        let _store_lock = crate::config::test_store_lock();
+        let _live = crate::session_loop::perception::blockers::pin_detect_live(
+            crate::session_loop::perception::blockers::HardState::default,
+        );
+        crate::ai_chat::tools::float_window::reset_float_state_for_test();
+        let app = tauri::test::mock_builder()
+            .build(crate::test_support::isolated_mock_context())
+            .expect("mock app build failed");
+        let handle = app.handle().clone();
+        crate::ai_chat::tools::float_window::execute_show_float_tool(
+            &handle,
+            r#"{"content":"该喝水啦，别忘了","style":"notice"}"#,
+        )
+        .await
+        .expect("show_float");
+        let mut req = chat_request_for_inject();
+        let input = TurnInputRequest {
+            turn_id: "turn-1".into(),
+            session_id: "sess-1".into(),
+            thread_id: None,
+            turn_kind: TurnKind::Normal,
+            source: TurnSource::UserMessage,
+            payload: TurnInputPayload::Instruction {
+                user_message: Some("在吗".into()),
+                system_prompt_override: None,
+            },
+            limits: None,
+            created_at_ms: chrono::Utc::now().timestamp_millis(),
+        };
+        inject(&handle, &mut req, &input).await;
+        assert!(
+            req.system_prompt.contains("## 近期主动提醒（浮窗/气泡）"),
+            "{}",
+            req.system_prompt
+        );
+        assert!(
+            req.system_prompt.contains("(notice) 该喝水啦，别忘了"),
+            "{}",
+            req.system_prompt
+        );
+        crate::ai_chat::tools::float_window::reset_float_state_for_test();
     }
 }

@@ -9,6 +9,7 @@
 //     （QUNS + 几何 + 类别调制 + 注册表会议检测），本文件不自带判据。
 //   - position 仅是偏好：Rust 依据鼠标位置/屏幕边缘计算最终坐标（避开鼠标 ±80px）
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use tauri::Manager;
@@ -100,6 +101,58 @@ static PENDING_FLOAT: LazyLock<Mutex<Option<(FloatShowPayload, u64)>>> =
 /// 暂存载荷保鲜期（ms）：正常 webview 首载远短于此；超期视为幽灵载荷
 const PENDING_FRESH_MS: u64 = 120_000;
 
+/// 近期实际弹出的浮窗（供下一回合对话注入上下文，避免「浮窗提醒后夜璃认不得」）。
+/// 进程级有界队列：最多保留 RECENT_FLOAT_LIMIT 条，查询只看 RECENT_FLOAT_TTL_SECS 内。
+#[derive(Clone, Debug)]
+pub(crate) struct RecentFloat {
+    pub(crate) shown_at_secs: i64,
+    pub(crate) time_hhmm: String,
+    pub(crate) style: String,
+    pub(crate) content: String,
+}
+
+const RECENT_FLOAT_LIMIT: usize = 10;
+const RECENT_FLOAT_TTL_SECS: i64 = 30 * 60;
+static RECENT_SHOWN_FLOATS: LazyLock<Mutex<VecDeque<RecentFloat>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+fn record_shown_float(shown_at_secs: i64, time_hhmm: String, style: &str, content: &str) {
+    let mut queue = RECENT_SHOWN_FLOATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let cutoff = shown_at_secs.saturating_sub(RECENT_FLOAT_TTL_SECS);
+    queue.retain(|f| f.shown_at_secs >= cutoff);
+    queue.push_back(RecentFloat {
+        shown_at_secs,
+        time_hhmm,
+        style: style.to_string(),
+        content: content.to_string(),
+    });
+    while queue.len() > RECENT_FLOAT_LIMIT {
+        queue.pop_front();
+    }
+}
+
+/// 最近 `limit` 条 30 分钟内的浮窗记录（按时间正序）。
+pub(crate) fn recent_shown_floats(now_secs: i64, limit: usize) -> Vec<RecentFloat> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let queue = RECENT_SHOWN_FLOATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let cutoff = now_secs.saturating_sub(RECENT_FLOAT_TTL_SECS);
+    let mut recent: Vec<RecentFloat> = queue
+        .iter()
+        .filter(|f| f.shown_at_secs >= cutoff)
+        .cloned()
+        .collect();
+    if recent.len() > limit {
+        recent.drain(..recent.len() - limit);
+    }
+    recent
+}
+
 /// 兜底隐藏代数：每次重新武装自增，旧任务醒来发现代数已变则放弃隐藏
 /// （拉取路径会重新武装，避免 webview 加载耗时吃掉显示时长）。
 static HIDE_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -180,6 +233,10 @@ pub async fn get_pending_float<R: tauri::Runtime>(
 #[cfg(test)]
 pub(crate) fn reset_float_state_for_test() {
     *PENDING_FLOAT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    RECENT_SHOWN_FLOATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     FLOAT_READY.store(false, Ordering::SeqCst);
     *LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
@@ -538,8 +595,10 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
     //   ② 用户不在电脑前（锁屏/离开）会被拦——弹了也看不见，且浮窗 6s 就自动消失
     //   ③ 感知关闭时（默认）以上两项判定**自动退化为"不判定"**：快照缺失 →
     //      `ContextKind::Unknown`，而 `Unknown` 不是 `NO_VIEWER`，故默认路径行为不变
-    let now = chrono::Utc::now().timestamp();
-    let now_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let now_dt = chrono::Local::now();
+    let now = now_dt.timestamp();
+    let time_hhmm = now_dt.format("%H:%M").to_string();
+    let now_ms = now_dt.timestamp_millis().max(0) as u64;
     let hard = blockers::detect_live();
     let snap = app
         .try_state::<EnvSnapshotCache>()
@@ -641,7 +700,12 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
         rust_show(&win);
     }
     use tauri::Emitter;
-    let _ = app.emit(EVENT_FLOAT_SHOW, payload);
+    if app.emit(EVENT_FLOAT_SHOW, payload).is_ok()
+        && style != "sticker"
+        && !content.trim().is_empty()
+    {
+        record_shown_float(now, time_hhmm, style, &content);
+    }
     // 兜底自动隐藏（Vue 侧 duration 到点也隐藏 + 拉取时重排，多保险）
     arm_fallback_hide(app, duration);
 

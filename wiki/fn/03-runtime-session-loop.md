@@ -23,6 +23,7 @@
 
 - `input_history::request_history` 将当前及本次 pending 用户回合 ID 交给 `ContextManager::prompt_history_messages_for_turn` 排除；这些输入由 `build_request` 明确补入。按 ID 而非文本去重，真正重复说同一句话的不同回合仍保留；已消费的 steer 和当前 hook 继续保留其来源语义。
 - 新模块 `turn/recent_interactions.rs`：只读现有 `chat_history`，最多扫描最新128行，从中按 session_id + turn_id 配对近30分钟、最多3轮已完成本地用户对话；仅 `normal/ok`，排除当前会话、当前回合、IM、后台汇报、失败/取消/孤立行与分叉副本。用户原话最多240字符、回复最多360字符，带截断标记和距本回合开始的秒数。
+- 2026-12-15：除 `chat_history` 成对外，`inject` 同时读取 `float_window::recent_shown_floats(now, 5)`（30 分钟内最近 5 条，排除 sticker），动态区追加 `## 近期主动提醒（浮窗/气泡）`（`- [HH:MM] (style) content`，单条 200 字截断）；即使 `yeli.db` 不存在或无配对聊天也照常注入浮窗区块。
 - `inject → load_recent → excerpt` 生成来源明确的 JSON 原文片段，尖括号转义；由 `build_request` 的本地 Normal 分支加入 `system_prompt` 动态尾部。OpenAI/Anthropic 最终协议沿既有背景数据路径装配，不改变稳定人设前缀；不新建表、不写 Anima、不缓存已删除记录，不向 IM/其他主体注入。
 - `turn/tests.rs` 覆盖当前消息只发送一次、真实重复保留、三档及双协议的片段注入与非本地回合排除；模块测试覆盖时间、来源、状态、并发配对、删除、分叉去重、Unicode及注入边界。
 
@@ -143,6 +144,7 @@ RuntimeState（app_server.rs，Tauri managed 全局状态）
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | **近期主动提醒注入**：`turn/recent_interactions.rs::inject` 拆出 `load_chat_block` / `append_block` / `render_recent_floats` / `flatten_float_content`；读取 `float_window::recent_shown_floats(now, 5)`，动态区追加 `## 近期主动提醒（浮窗/气泡）`，`yeli.db` 不存在也照常注入；新增 `injects_recent_shown_floats_even_without_yeli_db`。 |
 | 2026-11-26 | **感知观察回合的内心笔记不再落 `chat_history`**。此前 `persist_chat_row` 对所有回合一视同仁：`TurnKind::Perception` 的产物（提示词明写「不会被用户看到」）以 assistant/`local` 落库 ⇒ `HISTORY_UPDATED` refetch 后渲染成她的气泡（前端 `fetchHistory` 不读 `meta`，无法区分）；`anima::spontaneous::load_recent_chat` 不按 turn_kind 筛 ⇒ 笔记以「你：…」喂回主动消息生成；压缩源 `load_rows_since` 与全文检索同样把它当已说出口的话。真库实测 3 行（id 11/21/24）。修 = 新纯函数 `turn/input_history.rs::chat_row_source`（穷举 `TurnKind`，新增变体必须表态），原 source 映射一并搬入；异常分支（partial）同走此门。笔记仍在 rollout（带运行时指令标签，模型上下文里语义正确）与 anima。跨会话 `recent_interactions` 早已只收 `turn_kind=normal`，不受影响。本文件 983→982 行。**已在库的旧行不动**（用户数据，另行决定）。 |
 | 2026-11-12 | `turn/input_history.rs` 区分用户与内部指令归档；`build_request` 将当前回合及 pending 的 turn_id 传入历史投影，hook/steer 不误标旧指令。配套 Custom 检索保留来源、Unicode 裁片与回归测试。 |
 | 2026-11-12 | `run_turn` 在每次采样及工具反馈 future 外绑定真实 Session 线程来源，覆盖内部重试；离开作用域自动清除，TaskBriefing/模型参数不参与来源判定。 |

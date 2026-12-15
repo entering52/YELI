@@ -154,6 +154,67 @@ async fn test_rpc_image_admit_rejects_garbage() {
     let _ = std::fs::remove_file(&src);
 }
 
+/// 粘贴图片字节入场：base64 → image_store::admit 与 ImageAdmit 同管线、同响应结构。
+#[tokio::test]
+async fn test_rpc_image_admit_bytes_roundtrip_and_rejects_bad_base64() {
+    use base64::Engine as _;
+    let _img_lock = crate::ai_chat::tools::image_store::test_lock();
+    let (_app, handle, _store_lock) = mock_app();
+    crate::ai_chat::tools::image_store::mem_clear();
+    let png = crate::ai_chat::tools::image_store::test_png_bytes(5, 4, [10, 20, 30]);
+    let data_b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    let r = rpc_handler_impl::<tauri::test::MockRuntime>(
+        handle.clone(),
+        FrontendCmd::ImageAdmitBytes {
+            data_base64: data_b64.clone(),
+        },
+    )
+    .await
+    .expect("ImageAdmitBytes 不应失败");
+    let obj = r.as_object().expect("应返回引用对象");
+    let id = obj["id"].as_str().expect("id 字段").to_string();
+    assert!(id.starts_with("sha256:"), "id 形状: {id}");
+    let path = obj["path"].as_str().expect("path 字段").to_string();
+    assert!(
+        std::path::Path::new(&path).exists(),
+        "持久化文件必须存在: {path}"
+    );
+    assert_eq!(obj["mediaType"], "image/png");
+    assert_eq!(obj["width"], 5);
+    assert_eq!(obj["height"], 4);
+    assert!(obj["bytes"].as_u64().unwrap() > 0);
+
+    // 同一份字节走 ImageAdmit → 同一引用 id（同一 image_store 管线）
+    let src = std::env::temp_dir().join(format!("yeli-img-{}.png", uuid::Uuid::new_v4()));
+    std::fs::write(&src, &png).expect("write source");
+    let r2 = rpc_handler_impl::<tauri::test::MockRuntime>(
+        handle.clone(),
+        FrontendCmd::ImageAdmit {
+            source_path: src.to_string_lossy().into_owned(),
+        },
+    )
+    .await
+    .expect("ImageAdmit 不应失败");
+    assert_eq!(r2["id"], id, "两条入场路径必须产出同一引用 id");
+
+    // 非法 base64 → CONFIG_ERROR
+    let err = rpc_handler_impl::<tauri::test::MockRuntime>(
+        handle,
+        FrontendCmd::ImageAdmitBytes {
+            data_base64: "%%%not-base64%%%".into(),
+        },
+    )
+    .await
+    .expect_err("非法 base64 必须被拒绝");
+    assert_eq!(
+        err.code, "CONFIG_ERROR",
+        "错误码应为 CONFIG_ERROR: {}",
+        err.message
+    );
+    let _ = std::fs::remove_file(&src);
+    let _ = std::fs::remove_file(&path);
+}
+
 // ---------- VoiceGetStatus arm（mock SherpaState + ConfigManager） ----------
 
 /// 默认（voice.engine 未设）：返回 sherpa-onnx + 当前 init 状态 + error 原文。
