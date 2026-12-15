@@ -55,7 +55,7 @@ describe('window startup', () => {
     expect(show).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['hub', 'float-overlay'])('never takes over native-owned %s visibility', async label => {
+  it.each(['hub', 'float-overlay', 'float-overlay-1', 'float-overlay-7'])('never takes over native-owned %s visibility', async label => {
     const startup = await import('../../../src/core/windowStartup')
     const show = vi.fn()
     await startup.showInitialWindow({ label, show })

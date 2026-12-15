@@ -315,7 +315,7 @@ fn collect_events(app: &tauri::App<tauri::test::MockRuntime>, event: &str) -> Ev
     use tauri::Listener;
     let got: Events = Events::default();
     let g = got.clone();
-    app.listen(event, move |e| {
+    app.listen_any(event, move |e| {
         if let Ok(v) = serde_json::from_str(e.payload()) {
             g.lock().unwrap().push(v);
         }

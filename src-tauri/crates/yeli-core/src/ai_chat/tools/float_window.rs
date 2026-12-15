@@ -9,11 +9,15 @@
 //     （QUNS + 几何 + 类别调制 + 注册表会议检测），本文件不自带判据。
 //   - position 仅是偏好：Rust 依据鼠标位置/屏幕边缘计算最终坐标（避开鼠标 ±80px）
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use tauri::Manager;
 
+use super::float_pool::{self, FloatRect};
+pub(crate) use super::float_pool::{recent_shown_floats, record_shown_float};
+#[cfg(test)]
+pub(crate) use super::float_pool::{RecentFloat, RECENT_FLOAT_LIMIT, RECENT_FLOAT_TTL_SECS};
 use super::live2d_act::CANONICAL_EMOTIONS;
 use super::sticker::{self, Sticker};
 use crate::ai_chat::types::{DangerLevel, ToolDefinition};
@@ -89,103 +93,35 @@ fn style_geometry(style: &str, with_image: bool) -> ((f64, f64), u64) {
     }
 }
 
-/// 待显示载荷暂存（首建窗口竞态修复，2026-08-24）：
-/// 浮窗首次创建时 webview 尚未加载，`float://show` 事件在 Vue 挂载监听前
-/// 发出即丢失。工具执行时先暂存载荷；FloatOverlayView 挂载后经
-/// `get_pending_float` 命令拉取（拉取即取走，避免双渲染）。
-/// 附暂存时间戳：拉取时超过 PENDING_FRESH_MS 的陈旧载荷直接丢弃
-/// （防 webview 异常重载后弹出早已过期的幽灵通知）。
-static PENDING_FLOAT: LazyLock<Mutex<Option<(FloatShowPayload, u64)>>> =
-    LazyLock::new(|| Mutex::new(None));
-
-/// 暂存载荷保鲜期（ms）：正常 webview 首载远短于此；超期视为幽灵载荷
-const PENDING_FRESH_MS: u64 = 120_000;
-
-/// 近期实际弹出的浮窗（供下一回合对话注入上下文，避免「浮窗提醒后夜璃认不得」）。
-/// 进程级有界队列：最多保留 RECENT_FLOAT_LIMIT 条，查询只看 RECENT_FLOAT_TTL_SECS 内。
-#[derive(Clone, Debug)]
-pub(crate) struct RecentFloat {
-    pub(crate) shown_at_secs: i64,
-    pub(crate) time_hhmm: String,
-    pub(crate) style: String,
-    pub(crate) content: String,
-}
-
-const RECENT_FLOAT_LIMIT: usize = 10;
-const RECENT_FLOAT_TTL_SECS: i64 = 30 * 60;
-static RECENT_SHOWN_FLOATS: LazyLock<Mutex<VecDeque<RecentFloat>>> =
-    LazyLock::new(|| Mutex::new(VecDeque::new()));
-
-fn record_shown_float(shown_at_secs: i64, time_hhmm: String, style: &str, content: &str) {
-    let mut queue = RECENT_SHOWN_FLOATS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let cutoff = shown_at_secs.saturating_sub(RECENT_FLOAT_TTL_SECS);
-    queue.retain(|f| f.shown_at_secs >= cutoff);
-    queue.push_back(RecentFloat {
-        shown_at_secs,
-        time_hhmm,
-        style: style.to_string(),
-        content: content.to_string(),
-    });
-    while queue.len() > RECENT_FLOAT_LIMIT {
-        queue.pop_front();
-    }
-}
-
-/// 最近 `limit` 条 30 分钟内的浮窗记录（按时间正序）。
-pub(crate) fn recent_shown_floats(now_secs: i64, limit: usize) -> Vec<RecentFloat> {
-    if limit == 0 {
-        return Vec::new();
-    }
-    let queue = RECENT_SHOWN_FLOATS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let cutoff = now_secs.saturating_sub(RECENT_FLOAT_TTL_SECS);
-    let mut recent: Vec<RecentFloat> = queue
-        .iter()
-        .filter(|f| f.shown_at_secs >= cutoff)
-        .cloned()
-        .collect();
-    if recent.len() > limit {
-        recent.drain(..recent.len() - limit);
-    }
-    recent
-}
-
-/// 兜底隐藏代数：每次重新武装自增，旧任务醒来发现代数已变则放弃隐藏
-/// （拉取路径会重新武装，避免 webview 加载耗时吃掉显示时长）。
-static HIDE_EPOCH: AtomicU64 = AtomicU64::new(0);
-
 /// 兜底隐藏宽限（秒）：前端从「真正显示」起算 duration 再淡出，兜底在 duration + 宽限 后才隐藏，不切断淡出。
 const FALLBACK_HIDE_GRACE_SECS: u64 = 2;
 
+fn now_millis() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
 /// 兜底自动隐藏：duration 秒后仍无人接管（Vue 侧到点隐藏 + 拉取时重排）
-/// 才隐藏窗口，防止 webview 加载失败时透明窗口永久滞留。
-fn arm_fallback_hide<R: tauri::Runtime>(app: &tauri::AppHandle<R>, duration_secs: u64) {
-    let epoch = HIDE_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+/// 才隐藏该槽位窗口，防止 webview 加载失败时透明窗口永久滞留。
+fn arm_fallback_hide<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    slot: usize,
+    duration_secs: u64,
+) {
+    let epoch = float_pool::next_hide_epoch(slot);
     let app = app.clone();
+    let label = float_pool::slot_label(slot);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(
             duration_secs.max(1) + FALLBACK_HIDE_GRACE_SECS,
         ))
         .await;
-        if HIDE_EPOCH.load(Ordering::SeqCst) == epoch {
-            if let Some(w) = app.get_webview_window(FLOAT_WINDOW_LABEL) {
+        if float_pool::hide_epoch_matches(slot, epoch) {
+            if let Some(w) = app.get_webview_window(&label) {
                 let _ = w.hide();
             }
         }
     });
 }
-
-/// 浮窗前端已完成挂载握手（已订阅 `float://show` 后调过 `get_pending_float`）。
-/// true = 窗口常驻且监听已就绪：后续弹窗直接发事件，由前端提交新卡片后自己 `show()`（不再先露出旧内容）；
-/// false = 窗口刚创建/预热中，webview 尚未就绪，走 PENDING_FLOAT + get_pending_float 兜底。
-/// 窗口每次重建都会把它置回 false（见 `ensure_float_window`）。
-static FLOAT_READY: AtomicBool = AtomicBool::new(false);
-
-/// 上次设置的浮窗逻辑尺寸。目标尺寸不变时不再 `set_size`：每次 resize 都会触发 WebView2 重排。
-static LAST_FLOAT_SIZE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
 /// 建窗互斥：预热与首次弹窗可能同时创建同 label 窗口，后到者会因 label 已存在报错。
 static FLOAT_CREATE_LOCK: Mutex<()> = Mutex::new(());
@@ -205,40 +141,27 @@ fn needs_resize(last: Option<(f64, f64)>, target: (f64, f64)) -> bool {
 }
 
 /// 浮窗挂载后拉取暂存载荷（前端 `get_pending_float` 命令）。
-/// 前端只在「已订阅 float://show」之后调用它，所以调用本身即握手：置 FLOAT_READY。
-/// 取走载荷并重新武装兜底隐藏 + 重新显示窗口（webview 加载慢于兜底计时的
-/// 场景：窗口已被兜底隐藏，此处拉起并从实际显示时刻重排时长）。
+/// 通过注入的窗口定位对应槽位：置该槽位 ready、取走该槽位 pending，
+/// 有载荷时只为该槽位重新武装兜底隐藏并重新显示窗口。
 #[tauri::command]
 pub async fn get_pending_float<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
 ) -> Option<FloatShowPayload> {
-    FLOAT_READY.store(true, Ordering::SeqCst);
-    let pending = PENDING_FLOAT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .filter(|(_, ts)| {
-            chrono::Utc::now().timestamp_millis().max(0) as u64 - ts < PENDING_FRESH_MS
-        });
-    if let Some((p, _)) = &pending {
-        arm_fallback_hide(&app, p.duration_secs);
-        if let Some(w) = app.get_webview_window(FLOAT_WINDOW_LABEL) {
-            rust_show(&w);
-        }
+    let slot = float_pool::parse_slot_label(window.label())?;
+    let pending = float_pool::handshake_and_take_pending(slot, now_millis());
+    if let Some(p) = &pending {
+        arm_fallback_hide(&app, slot, p.duration_secs);
+        rust_show(&window);
     }
-    pending.map(|(p, _)| p)
+    pending
 }
 
 /// 调用方须持 test_store_lock，与所有浮窗测试隔离共享窗口/暂存状态。
 #[cfg(test)]
 pub(crate) fn reset_float_state_for_test() {
-    *PENDING_FLOAT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    RECENT_SHOWN_FLOATS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
-    FLOAT_READY.store(false, Ordering::SeqCst);
-    *LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    float_pool::reset_all();
+    float_pool::clear_recent_floats();
 }
 
 // 全屏/演示/会议判据已收敛到 `session_loop::perception::blockers`（单一真相源），
@@ -342,13 +265,15 @@ fn near_cursor(x: f64, y: f64, win_w: f64, win_h: f64, cx: f64, cy: f64) -> bool
     ix && iy
 }
 
-/// 最终位置裁决：偏好优先，冲突则按 候补（远离鼠标优先）→ 中心 兜底，全部钳制屏幕内
+/// 最终位置裁决：偏好优先；auto（或偏好被鼠标占用）时避开鼠标保护区与已活跃浮窗矩形，
+/// 在全部被占用的场景下选重叠最小且离鼠标/其他浮窗最远的候选；全部钳制屏幕内。
 fn resolve_position(
     preference: &str,
     geo: &ScreenGeo,
     win_w: f64,
     win_h: f64,
     cursor: (f64, f64),
+    active_rects: &[FloatRect],
 ) -> (f64, f64) {
     let candidates = candidate_positions(geo, win_w, win_h);
     let (cx, cy) = cursor;
@@ -375,88 +300,110 @@ fn resolve_position(
         };
         return clamp(x, y);
     }
-    if let Some((_, x, y)) = candidates.iter().find(|(name, _, _)| *name == preference) {
-        let (x, y) = clamp(*x, *y);
-        if !near_cursor(x, y, win_w, win_h, cx, cy) {
-            return (x, y);
+    if preference != "auto" {
+        if let Some((_, x, y)) = candidates.iter().find(|(name, _, _)| *name == preference) {
+            let (x, y) = clamp(*x, *y);
+            if !near_cursor(x, y, win_w, win_h, cx, cy) {
+                return (x, y);
+            }
         }
     }
-    // 2. auto / 偏好位置被鼠标占用：选离鼠标最远的角落候选
-    let mut best: Option<(f64, &str, f64, f64)> = None;
-    for (name, x, y) in &candidates {
-        if *name == "center" {
-            continue;
+    // 2. auto / 偏好位置与鼠标冲突：对候选打分，重叠面积最小优先，
+    //    同重叠时与鼠标及其他活跃浮窗的最小中心距离最大者优先。
+    let cursor_rect = FloatRect {
+        x: cx - CURSOR_GUARD,
+        y: cy - CURSOR_GUARD,
+        w: CURSOR_GUARD * 2.0,
+        h: CURSOR_GUARD * 2.0,
+    };
+    let mut best: Option<(f64, f64, f64, f64)> = None; // (overlap, -separation, x, y)
+    for (_, raw_x, raw_y) in &candidates {
+        let (x, y) = clamp(*raw_x, *raw_y);
+        let rect = FloatRect {
+            x,
+            y,
+            w: win_w,
+            h: win_h,
+        };
+        let mut overlap = rect.overlap_area(&cursor_rect);
+        for other in active_rects {
+            overlap += rect.overlap_area(other);
         }
-        let (x, y) = clamp(*x, *y);
-        if near_cursor(x, y, win_w, win_h, cx, cy) {
-            continue;
+        let (ccx, ccy) = rect.center();
+        let mut sep = ((ccx - cx).powi(2) + (ccy - cy).powi(2)).sqrt();
+        for other in active_rects {
+            let (ox, oy) = other.center();
+            sep = sep.min(((ccx - ox).powi(2) + (ccy - oy).powi(2)).sqrt());
         }
-        // 屏幕四角到鼠标的距离（矩形中心近似）
-        let dist = ((x + win_w / 2.0 - cx).powi(2) + (y + win_h / 2.0 - cy).powi(2)).sqrt();
-        if best.as_ref().map(|(d, ..)| dist > *d).unwrap_or(true) {
-            best = Some((dist, name, x, y));
+        let better = match &best {
+            None => true,
+            Some((best_overlap, best_neg_sep, _, _)) => {
+                overlap + 1e-6 < *best_overlap
+                    || ((overlap - *best_overlap).abs() <= 1e-6 && -sep < *best_neg_sep)
+            }
+        };
+        if better {
+            best = Some((overlap, -sep, x, y));
         }
     }
     if let Some((_, _, x, y)) = best {
         return (x, y);
     }
-    // 3. 全部冲突 → center
+    // 3. 理论兜底 → center
     clamp((geo.w - win_w) / 2.0, (geo.h - win_h) / 2.0)
 }
 
-/// 确保 float-overlay 窗口存在（首次惰性创建，常驻复用；不抢焦 + 点击穿透）。
-/// 返回 `(窗口, 是否本次新建)`。新建时：尺寸已由 `inner_size` 定下（记入 LAST_FLOAT_SIZE），
-/// 握手标记置回 false（新 webview 尚未挂载）。建窗全程持 FLOAT_CREATE_LOCK。
+/// 确保指定槽位窗口存在（首次惰性创建，常驻复用；不抢焦 + 点击穿透）。
+/// 返回 `(窗口, 是否本次新建)`。新建时：尺寸已由 `inner_size` 定下（记入槽位 last_size），
+/// 该槽位握手标记置回 false（新 webview 尚未挂载）。建窗全程持 FLOAT_CREATE_LOCK。
 fn ensure_float_window<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
+    slot: usize,
+    label: &str,
     w: f64,
     h: f64,
 ) -> Result<(tauri::WebviewWindow<R>, bool), String> {
     let _guard = FLOAT_CREATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(win) = app.get_webview_window(FLOAT_WINDOW_LABEL) {
+    if let Some(win) = app.get_webview_window(label) {
         return Ok((win, false));
     }
-    let win = tauri::WebviewWindowBuilder::new(
-        app,
-        FLOAT_WINDOW_LABEL,
-        tauri::WebviewUrl::App("/".into()),
-    )
-    .title("夜璃 浮窗")
-    .decorations(false)
-    .transparent(true)
-    .shadow(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .resizable(false)
-    .minimizable(false)
-    .maximizable(false)
-    .closable(false)
-    .visible(false)
-    .focused(false)
-    .focusable(false)
-    .inner_size(w, h)
-    .build()
-    .map_err(|e| format!("创建浮窗失败: {}", e))?;
+    let win = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("/".into()))
+        .title("夜璃 浮窗")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .closable(false)
+        .visible(false)
+        .focused(false)
+        .focusable(false)
+        .inner_size(w, h)
+        .build()
+        .map_err(|e| format!("创建浮窗失败: {}", e))?;
     // 永不拦截鼠标（不挡用户当前交互）
     let _ = win.set_ignore_cursor_events(true);
-    *LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = Some((w, h));
-    FLOAT_READY.store(false, Ordering::SeqCst);
+    float_pool::on_window_created(slot, (w, h));
     Ok((win, true))
 }
 
-/// 空闲预热：后台把 float-overlay 的 WebView2 与 Vue 挂载提前跑完，首次弹窗不再承担冷启动卡顿。
+/// 空闲预热：后台把第 0 号槽位（float-overlay）的 WebView2 与 Vue 挂载提前跑完，首次弹窗不再承担冷启动卡顿。
 /// 只在窗口尚不存在时以 `visible(false)` 创建（返回 true），已存在则什么都不做（返回 false）。
-/// 绝不 `show()`、不写 PENDING_FLOAT、不走安全门、不发 `float://show`（它不显示任何东西）。
+/// 绝不 `show()`、不写该槽位 pending、不走安全门、不发 `float://show`（它不显示任何东西）。
 /// 前端入口：`prewarmAuxWindows()` 末尾（hub 窗口，ACL 见 capabilities/hub.json）。
 #[tauri::command]
 pub async fn prewarm_float_window<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<bool, String> {
-    if app.get_webview_window(FLOAT_WINDOW_LABEL).is_some() {
+    let label = float_pool::slot_label(0);
+    if app.get_webview_window(&label).is_some() {
         return Ok(false);
     }
     let (w, h) = style_geometry("notice", true).0;
-    let (_win, created) = ensure_float_window(&app, w, h)?;
+    let (_win, created) = ensure_float_window(&app, 0, &label, w, h)?;
     Ok(created)
 }
 
@@ -663,25 +610,49 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
     // 屏幕几何（逻辑坐标；主显示器）
     let (geo, scale) = primary_monitor_geo(app);
 
-    let (x, y) = resolve_position(position, &geo, win_w, win_h, (cx, cy));
+    let max_windows = float_pool::max_windows(app);
+    let allocated = float_pool::allocate_slot(max_windows, now_ms, duration, |label| {
+        app.get_webview_window(label).is_some()
+    });
+    let slot = allocated.index;
+    let slot_label = allocated.label.clone();
+    let (x, y) = resolve_position(
+        position,
+        &geo,
+        win_w,
+        win_h,
+        (cx, cy),
+        &allocated.active_rects,
+    );
 
     // ── 显示 ──
     // 时序（消除「先露出旧内容/空白，再换新内容」的闪烁）：
-    //   就绪（前端已握手）：窗口保持隐藏时先改尺寸/位置，只发 float://show，由前端把新卡片提交到 DOM 后自己 show()；
-    //   未就绪（刚建/预热中）：载荷先暂存并发事件，webview 还没有任何旧内容可露（卡片初始透明），所以照旧先 show()；
-    //   挂载后 get_pending_float 取走载荷并重排兜底隐藏（冷启动边缘竞态也不丢弹窗）。
+    //   就绪（前端已握手）：窗口保持隐藏时先改尺寸/位置，只发该槽位的 float://show，由前端提交新卡片后自己 show()；
+    //   未就绪（刚建/预热中）：载荷先暂存到该槽位，webview 还没有任何旧内容可露（卡片初始透明），所以照旧先 show()；
+    //   挂载后该槽位 get_pending_float 取走载荷并重排兜底隐藏（冷启动边缘竞态也不丢弹窗）。
     //   两条路径都不调用 set_focus，且窗口 focusable(false) → 不抢焦点。
-    let (win, created) = ensure_float_window(app, win_w, win_h)?;
-    let ready = !created && FLOAT_READY.load(Ordering::SeqCst);
-    {
-        // 尺寸不变就不 resize：每次 set_size 都会触发 WebView2 重排
-        let mut last = LAST_FLOAT_SIZE.lock().unwrap_or_else(|e| e.into_inner());
-        if needs_resize(*last, (win_w, win_h)) {
-            let _ = win.set_size(tauri::LogicalSize::new(win_w, win_h));
-            *last = Some((win_w, win_h));
+    let (win, created) = match ensure_float_window(app, slot, &slot_label, win_w, win_h) {
+        Ok(v) => v,
+        Err(e) => {
+            float_pool::release_slot_claim(slot);
+            return Err(e);
         }
+    };
+    let ready = !created && float_pool::slot_ready(slot);
+    if needs_resize(float_pool::slot_last_size(slot), (win_w, win_h)) {
+        let _ = win.set_size(tauri::LogicalSize::new(win_w, win_h));
+        float_pool::set_slot_last_size(slot, (win_w, win_h));
     }
     let _ = win.set_position(tauri::LogicalPosition::new(x, y));
+    float_pool::set_slot_rect(
+        slot,
+        FloatRect {
+            x,
+            y,
+            w: win_w,
+            h: win_h,
+        },
+    );
     // 当前主题随载荷下发（try_state：mock 测试未管理 ConfigManager 时回退 dark）
     let theme = app
         .try_state::<crate::config::ConfigManager<R>>()
@@ -695,19 +666,23 @@ pub(crate) async fn execute_show_float_inner<R: tauri::Runtime>(
         image,
     };
     if !ready {
-        // 先暂存再广播：webview 未就绪时事件丢失，挂载后经 get_pending_float 拉取
-        *PENDING_FLOAT.lock().unwrap_or_else(|e| e.into_inner()) = Some((payload.clone(), now_ms));
+        // 先暂存到该槽位再广播：webview 未就绪时事件丢失，挂载后经该槽位 get_pending_float 拉取
+        float_pool::set_slot_pending(slot, Some((payload.clone(), now_ms)));
         rust_show(&win);
+    } else {
+        float_pool::set_slot_pending(slot, None);
     }
     use tauri::Emitter;
-    if app.emit(EVENT_FLOAT_SHOW, payload).is_ok()
+    if app
+        .emit_to(slot_label.as_str(), EVENT_FLOAT_SHOW, payload)
+        .is_ok()
         && style != "sticker"
         && !content.trim().is_empty()
     {
         record_shown_float(now, time_hhmm, style, &content);
     }
     // 兜底自动隐藏（Vue 侧 duration 到点也隐藏 + 拉取时重排，多保险）
-    arm_fallback_hide(app, duration);
+    arm_fallback_hide(app, slot, duration);
 
     let _ = scale; // scale 已并入 geo（逻辑坐标）
     let sticker_note = picked_id.map_or(String::new(), |id| format!("配图 {id}，"));
@@ -740,7 +715,7 @@ mod tests {
     fn test_position_preference_respected_when_free() {
         let g = geo();
         // 鼠标在左上角，top_right 无冲突 → 尊重偏好
-        let (x, y) = resolve_position("top_right", &g, 340.0, 72.0, (50.0, 50.0));
+        let (x, y) = resolve_position("top_right", &g, 340.0, 72.0, (50.0, 50.0), &[]);
         assert!((x - (1920.0 - 340.0 - 16.0)).abs() < 1.0 && (y - 16.0).abs() < 1.0);
     }
 
@@ -748,7 +723,7 @@ mod tests {
     fn test_position_conflict_falls_away_from_cursor() {
         let g = geo();
         // 鼠标正好在 top_right 区域 → auto 选远离鼠标的位置
-        let (x, y) = resolve_position("auto", &g, 340.0, 72.0, (1750.0, 40.0));
+        let (x, y) = resolve_position("auto", &g, 340.0, 72.0, (1750.0, 40.0), &[]);
         let near_top_right = near_cursor(x, y, 340.0, 72.0, 1750.0, 40.0);
         assert!(!near_top_right, "auto 不应落在鼠标保护区内");
         assert!(x >= 16.0 && x + 340.0 <= 1920.0 && y >= 16.0 && y + 72.0 <= 1080.0);
@@ -758,7 +733,7 @@ mod tests {
     fn test_near_cursor_flips_at_right_edge() {
         let g = geo();
         // 鼠标贴右下 → 翻转到左上侧
-        let (x, y) = resolve_position("near_cursor", &g, 340.0, 72.0, (1900.0, 1060.0));
+        let (x, y) = resolve_position("near_cursor", &g, 340.0, 72.0, (1900.0, 1060.0), &[]);
         assert!(
             x + 340.0 <= 1920.0 && y + 72.0 <= 1080.0,
             "必须在屏幕内 ({x},{y})"
@@ -768,9 +743,37 @@ mod tests {
     #[test]
     fn test_clamp_small_screen() {
         let g = ScreenGeo { w: 400.0, h: 300.0 };
-        let (x, y) = resolve_position("center", &g, 560.0, 340.0, (200.0, 150.0));
+        let (x, y) = resolve_position("center", &g, 560.0, 340.0, (200.0, 150.0), &[]);
         // 窗口比屏幕大：钳制到 MARGIN 起点，不 panic
         assert!((x - 16.0).abs() < 1.0 && (y - 16.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn test_auto_avoids_active_float_rectangles() {
+        let g = geo();
+        let active = FloatRect {
+            x: 1524.0,
+            y: 16.0,
+            w: 380.0,
+            h: 112.0,
+        };
+        // 鼠标位于中心，活跃浮窗占用 top_right → auto 不应与活跃矩形重叠
+        let (x, y) = resolve_position("auto", &g, 380.0, 112.0, (960.0, 540.0), &[active]);
+        let chosen = FloatRect {
+            x,
+            y,
+            w: 380.0,
+            h: 112.0,
+        };
+        assert_eq!(
+            chosen.overlap_area(&active),
+            0.0,
+            "auto 应避开活跃浮窗: {x},{y}"
+        );
+        assert!(
+            !near_cursor(x, y, 380.0, 112.0, 960.0, 540.0),
+            "auto 仍应避开鼠标保护区"
+        );
     }
 
     #[test]

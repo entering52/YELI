@@ -9,7 +9,7 @@ import { listen } from '@tauri-apps/api/event'
 import { EVENT } from '@/types/events'
 import type { Window } from '@tauri-apps/api/window'
 import { useConsole } from "@/composables/useConsole";
-import { WINDOW_LABELS } from '@/core/windowLabels';
+import { WINDOW_LABELS, isFloatOverlayLabel } from '@/core/windowLabels';
 import { reportStartupStage } from '@/api/startup';
 import { showInitialWindow, waitForView, isPrewarmedWindow } from '@/core/windowStartup';
 import { reloadOrDefer } from '@/core/clearAllInFlight'
@@ -37,7 +37,7 @@ async function initTheme() {
 // (settings window lazily loads the SDK via ModelSettings.vue on upload)
 async function bootstrap() {
   let win: Window | null = null
-  // float-overlay 纯展示窗（show_float 工具）：capability 只授事件/显示与隐藏/拉取载荷（window:show 仅用于「新卡片提交后再显示」），
+  // float-overlay* 纯展示窗（show_float 实例池）：capability 只授事件/显示与隐藏/拉取载荷（window:show 仅用于「新卡片提交后再显示」），
   // 无 rpc/sql 权限——主题/FTS5/自显示全部跳过，避免 ACL 拒绝中断 mount
   // （2026-08-24 修复：此前 initTheme 的 rpc_handler 被拒 → 抛错 → mount 永不执行 → 浮窗永远不显示）
   let isFloatOverlay = false
@@ -47,7 +47,7 @@ async function bootstrap() {
 
     const { getCurrentWindow } = await import('@tauri-apps/api/window')
     win = getCurrentWindow()
-    isFloatOverlay = win.label === WINDOW_LABELS.floatOverlay
+    isFloatOverlay = isFloatOverlayLabel(win.label)
 
     const { hijackNativeConsole, initConsoleListener } = useConsole();
     hijackNativeConsole();

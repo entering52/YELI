@@ -140,6 +140,8 @@ export function parseQuotedNames(src) {
  * 不说明「**调用它的那个**窗口放行了」（2026-10-22 日志：deskpet 的 turn_poll、chat-room 的 anima_recall、
  * hub 的 set_position 全部在运行时报 not allowed，而 ⑤ 只看并集 ⇒ 全绿）。
  */
+/** 模板里以 windowLabel 为参数的判定函数 → WINDOW_LABELS 的 key（动态窗口池共用视图） */
+const VIEW_LABEL_PREDICATES = { isFloatOverlayLabel: 'floatOverlay' }
 export function parseWindowViewMap(appSrc, labelsSrc) {
   const labels = new Map()
   for (const m of labelsSrc.matchAll(/^\s*([A-Za-z]\w*):\s*'([^']+)'/gm)) labels.set(m[1], m[2])
@@ -148,13 +150,19 @@ export function parseWindowViewMap(appSrc, labelsSrc) {
     loaders.set(m[1], m[2])
   }
   const out = new Map()
-  for (const m of appSrc.matchAll(/<(\w+)[^>]*windowLabel\s*===\s*WINDOW_LABELS\.(\w+)/g)) {
-    const [, comp, key] = m
+  const bind = (comp, key) => {
     const label = labels.get(key)
     assert.ok(label, `App.vue 绑定了 WINDOW_LABELS.${key}，但 windowLabels.ts 里没有这个 key`)
     const rel = loaders.get(comp)
     assert.ok(rel, `App.vue 模板用了 <${comp}>，但没找到它的 loadView(() => import(...))`)
     out.set(label, rel.replace(/^\.\//, 'src/').replace(/^@\//, 'src/'))
+  }
+  for (const m of appSrc.matchAll(/<(\w+)[^>]*windowLabel\s*===\s*WINDOW_LABELS\.(\w+)/g)) {
+    bind(m[1], m[2])
+  }
+  for (const m of appSrc.matchAll(/<(\w+)[^>]*\b([A-Za-z]\w*)\(\s*windowLabel\s*\)/g)) {
+    const key = VIEW_LABEL_PREDICATES[m[2]]
+    if (key) bind(m[1], key)
   }
   return out
 }
@@ -319,17 +327,20 @@ const fixtures = () => {
   const app = [
     "const HubView = loadView(() => import('./views/HubView.vue'));",
     "const ChatView = loadView(() => import('./views/ChatView.vue'));",
+    "const FloatOverlayView = loadView(() => import('./views/FloatOverlayView.vue'));",
     '<HubView v-if="windowLabel === WINDOW_LABELS.hub" />',
     '<ChatView v-else-if="windowLabel === WINDOW_LABELS.chatRoom" />',
+    '<FloatOverlayView v-else-if="isFloatOverlayLabel(windowLabel)" />',
   ].join('\n')
-  const labels = ["export const WINDOW_LABELS = {", "  hub: 'hub',", "  chatRoom: 'chat-room',", '} as const'].join('\n')
+  const labels = ["export const WINDOW_LABELS = {", "  hub: 'hub',", "  chatRoom: 'chat-room',", "  floatOverlay: 'float-overlay',", '} as const'].join('\n')
   assert.deepEqual(
     parseWindowViewMap(app, labels),
     new Map([
       ['hub', 'src/views/HubView.vue'],
       ['chat-room', 'src/views/ChatView.vue'],
+      ['float-overlay', 'src/views/FloatOverlayView.vue'],
     ]),
-    '窗口→视图解析：loadView 目标与模板 label 两个事实都要对上'
+    '窗口→视图解析：loadView 目标与模板 label 两个事实都要对上（含动态池判定函数）'
   )
   assert.throws(
     () => parseWindowViewMap('<NewView v-if="windowLabel === WINDOW_LABELS.newRoom" />', labels),
@@ -674,7 +685,11 @@ test('capability 的 windows 标签拼写受控：每份 capability 至少覆盖
       assert.ok(j.windows === undefined, `${label} 的 windows 是空数组 ⇒ 该 capability 永不匹配任何窗口`)
     }
     for (const w of j.windows ?? []) {
-      assert.match(w, /^[\w-]+$/, `${label} 里的窗口标签 ${JSON.stringify(w)} 含可疑字符`)
+      if (typeof w === 'string' && w.endsWith('-*')) {
+        assert.match(w.slice(0, -2), /^[\w-]+$/, `${label} 里的动态窗口池通配 ${JSON.stringify(w)} 含可疑字符`)
+      } else {
+        assert.match(w, /^[\w-]+$/, `${label} 里的窗口标签 ${JSON.stringify(w)} 含可疑字符`)
+      }
     }
   }
   assert.ok(capWindows.size >= 7, `只收集到 ${capWindows.size} 个窗口标签`)

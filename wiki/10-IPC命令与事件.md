@@ -177,6 +177,7 @@ npm run codegen   # = cd src-tauri && cargo run --bin export_bindings
 
 | 日期 | 变更 |
 |------|------|
+| 2026-12-15 | **show_float 多窗事件定向与握手入参**：`float://show` 由广播 `emit` 改为 `emit_to(slot_label, …)`（0 号 `float-overlay`，i>=1 `float-overlay-i`，互不串窗）；独立命令 `get_pending_float` 签名注入 `window: WebviewWindow<R>` 以槽位 label 独立握手（前端 invoke 无参线格式不变）；`capabilities/float-overlay.json` 的 `windows` 扩为 `["float-overlay", "float-overlay-*"]`（动态池授权）。 |
 | 2026-12-15 | **新增 `FrontendCmd::ImageAdmitBytes{dataBase64}`**（wire `imageAdmitBytes`，路由 `rpc/media.rs`，base64 解码 ≤20MB → `image_store::admit`，返回与 `ImageAdmit` 相同引用事实）；ACL：`ImageAdmitBytes` 与 `ImageAdmit`/`AttachmentsCopy`/`ImageRefPath` 同臂，放行 hub / chat-room / deskpet（适配 hub 快捷输入与聊天室粘贴）。 |
 | 2026-12-14 | **Step 4：新增事件 `yeli://window-control`**（`EVENT_YELI_WINDOW_CONTROL`，Rust → hub；载荷 `{target, action, position, x, y}`）：`yeli_window` 工具在目标窗口未创建时请求 hub 建窗/聚焦（action=open/focus），直接操作后发 action=refresh 刷新 `useWindowManager` 可见态；前端 `useAuxWindows` 监听，类型 `YeliWindowControlPayload`。 |
 | 2026-12-14 | **Step 3：`FrontendCmd::PushConsoleLog`**（`{level, source, message}`，路由 `rpc/system.rs` → `yeli_core::ai_chat::tools::read_console::push_log`，ACL 放行 7 个业务窗口），前端仅本地 error/warning 经 `src/api/console.ts` 上报；`ipc_error_log::log_dispatch_failure` 广播改为携带脱敏后的 `dispatch_summary`（真实原因），删除 `public_summary` 空壳。 |

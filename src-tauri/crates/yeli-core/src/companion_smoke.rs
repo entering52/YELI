@@ -103,7 +103,7 @@ pub(crate) fn smoke_app() -> tauri::App<MockRuntime> {
 pub(crate) fn collect(app: &AppHandle<MockRuntime>, ev: &str) -> Events {
     let got: Events = Arc::default();
     let g = got.clone();
-    app.listen(ev, move |e| {
+    app.listen_any(ev, move |e| {
         if let Ok(v) = serde_json::from_str(e.payload()) {
             g.lock().unwrap().push(v);
         }

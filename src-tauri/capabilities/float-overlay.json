@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "float-overlay",
   "description": "Capabilities for the show_float tool overlay window (display-only, no focus, click-through)",
-  "windows": ["float-overlay"],
+  "windows": ["float-overlay", "float-overlay-*"],
   "permissions": [
     "core:default",
     "core:event:default",

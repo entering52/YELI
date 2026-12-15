@@ -2,7 +2,7 @@
 // Rules: no cross-window ready events; hub/float retain their native display owners.
 import { nextTick } from 'vue'
 import type { Window } from '@tauri-apps/api/window'
-import { WINDOW_LABELS } from './windowLabels'
+import { WINDOW_LABELS, isFloatOverlayLabel } from './windowLabels'
 
 export type ViewOutcome = 'ready' | 'failed'
 let complete: (outcome: ViewOutcome) => void
@@ -48,7 +48,7 @@ export function waitForView(timeoutMs = 12_000): Promise<ViewOutcome> {
 }
 
 export function showInitialWindow(win: Pick<Window, 'label' | 'show'>): Promise<void> {
-  if (win.label === WINDOW_LABELS.hub || win.label === WINDOW_LABELS.floatOverlay) return Promise.resolve()
+  if (win.label === WINDOW_LABELS.hub || isFloatOverlayLabel(win.label)) return Promise.resolve()
   // 预创建窗口：首次显示由 hub 的激活路径负责，自显示会让预热变成「提前弹出」。
   if (isPrewarmedWindow()) return Promise.resolve()
   if (showing) return showing

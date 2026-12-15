@@ -373,7 +373,7 @@ mod tests {
     fn collect(app: &tauri::AppHandle<tauri::test::MockRuntime>, ev: &str) -> Events {
         let got: Events = Arc::default();
         let g = got.clone();
-        app.listen(ev, move |e| {
+        app.listen_any(ev, move |e| {
             if let Ok(v) = serde_json::from_str(e.payload()) {
                 g.lock().unwrap().push(v);
             }

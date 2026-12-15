@@ -102,9 +102,12 @@ function scheduleHide(durationSecs: number) {
 const listeners = createUnlistenRegistry()
 
 onMounted(async () => {
-  const registration = listen<FloatShowPayload>(EVENT.FLOAT_SHOW, (event) => {
-    void show(event.payload)
-  })
+  // 定向监听本窗口 label：Rust 用 emit_to(slot_label) 投递，避免实例池其他浮窗串收同一事件。
+  const registration = listen<FloatShowPayload>(
+    EVENT.FLOAT_SHOW,
+    (event) => { void show(event.payload) },
+    { target: currentWindow.label },
+  )
   listeners.track(registration)
   try {
     await registration

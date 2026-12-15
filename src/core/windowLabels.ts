@@ -14,6 +14,11 @@ export const WINDOW_LABELS = {
   deskpet: 'deskpet',
   agentSpace: 'agent-space',
   animaStarmap: 'anima-starmap',
-  /** Agent 浮窗（show_float 工具；Rust 动态定位，不参与位置保存/恢复） */
+  /** Agent 浮窗第 0 号槽位（show_float 实例池；Rust 动态建窗，不参与位置保存/恢复） */
   floatOverlay: 'float-overlay',
 } as const
+
+/** 是否为浮窗实例池窗口：`float-overlay`（槽位 0）或 `float-overlay-1..7` */
+export function isFloatOverlayLabel(label: string): boolean {
+  return label === WINDOW_LABELS.floatOverlay || label.startsWith(`${WINDOW_LABELS.floatOverlay}-`)
+}

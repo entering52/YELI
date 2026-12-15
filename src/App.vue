@@ -4,7 +4,7 @@ import { defineAsyncComponent, defineComponent, onMounted, onUnmounted, h } from
 import { markViewMounted } from '@/core/windowStartup';
 import { reportStartupStage } from '@/api/startup';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { WINDOW_LABELS } from '@/core/windowLabels';
+import { WINDOW_LABELS, isFloatOverlayLabel } from '@/core/windowLabels';
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue';
 
 // P7: 异步视图加载兜底——chunk 加载失败/超时不再白屏，给出可感知的加载与错误态。
@@ -89,7 +89,7 @@ onUnmounted(() => { unlistenResize?.() });
   <DeskPetView v-else-if="windowLabel === WINDOW_LABELS.deskpet" />
   <AgentSpaceView v-else-if="windowLabel === WINDOW_LABELS.agentSpace" />
   <AnimaStarMapView v-else-if="windowLabel === WINDOW_LABELS.animaStarmap" />
-  <FloatOverlayView v-else-if="windowLabel === WINDOW_LABELS.floatOverlay" />
+  <FloatOverlayView v-else-if="isFloatOverlayLabel(windowLabel)" />
 
   <!-- 批 262 刀二：确认/通知弹窗的**唯一挂载点**（窗口外壳级）。
        它此前只挂在 Chat / Settings / AgentSpace 三个视图里 ⇒ 其余窗口一旦调 confirm()

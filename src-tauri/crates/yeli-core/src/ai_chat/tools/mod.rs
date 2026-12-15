@@ -1,8 +1,7 @@
 // L3 Agent 核心 — 内置原子工具模块
 // 职责: 内置工具分发（fs/bash/web/todo）+ 工具分类单一来源 TOOL_CATALOG
 // 规则: R3.2.3 限制#34/#35, R8.6.4 限制#73
-use crate::ai_chat::types::DangerLevel;
-use tauri::Manager;
+use {crate::ai_chat::types::DangerLevel, tauri::Manager};
 
 pub mod approval;
 pub mod args_guard;
@@ -13,6 +12,7 @@ pub mod context_fold;
 pub mod desktop_task;
 pub mod exec_job;
 pub mod exec_tools;
+pub(crate) mod float_pool;
 pub mod float_window;
 pub mod fs_tools;
 pub mod goal_control;

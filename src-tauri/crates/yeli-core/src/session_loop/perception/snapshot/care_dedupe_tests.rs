@@ -141,7 +141,7 @@ async fn queued_hit_pops_nothing_while_unqueued_hit_pops_once_under_the_cooldown
     let h = app.handle().clone();
     let shows: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
     let sink = shows.clone();
-    h.listen(EVENT_FLOAT_SHOW, move |e| {
+    h.listen_any(EVENT_FLOAT_SHOW, move |e| {
         if let Ok(v) = serde_json::from_str(e.payload()) {
             sink.lock().unwrap().push(v);
         }

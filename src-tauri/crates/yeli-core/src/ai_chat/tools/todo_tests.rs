@@ -793,7 +793,7 @@ async fn test_reminder_float_emotion_follows_lateness() {
     let (owner, app) = sweep_app("com.yeli.reminder.emotion");
     let got: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
     let g = got.clone();
-    owner.listen(crate::events::EVENT_FLOAT_SHOW, move |e| {
+    owner.listen_any(crate::events::EVENT_FLOAT_SHOW, move |e| {
         if let Ok(v) = serde_json::from_str(e.payload()) {
             g.lock().unwrap().push(v);
         }

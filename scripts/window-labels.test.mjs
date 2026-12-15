@@ -58,6 +58,24 @@ export function parseCapabilityWindows(obj) {
   return Array.isArray(obj?.windows) ? obj.windows.filter((w) => typeof w === 'string') : []
 }
 
+/**
+ * 把 capability 的 windows 拆成静态 label 与动态窗口池通配（`<base>-*`）。
+ * 通配不是"没人建的死窗口"，而是按前缀覆盖的窗口池授权（如 float-overlay-1..7）；
+ * 它的合法性由 L2 对照基础 label 是否在窗口全集中判定。
+ */
+export function splitCapabilityWindows(windows) {
+  const labels = []
+  const wildcards = []
+  for (const w of windows) {
+    if (w.endsWith('-*') && w.length > 2) {
+      wildcards.push({ pattern: w, base: w.slice(0, -2) })
+    } else {
+      labels.push(w)
+    }
+  }
+  return { labels, wildcards }
+}
+
 /** acl.rs 的 ALL_WINDOWS：返回 {labels, declaredCount}，declaredCount 是 `[&str; N]` 里的 N */
 export function parseAclAllWindows(src) {
   const at = src.indexOf('const ALL_WINDOWS')
@@ -101,6 +119,15 @@ test('fixtures：五处来源的解析各有正例，且注释/形态不会造�
   assert.deepEqual(parseCapabilityWindows({ windows: ['hub', 'deskpet'] }), ['hub', 'deskpet'])
   assert.deepEqual(parseCapabilityWindows({}), [], '缺 windows ⇒ 空')
 
+  assert.deepEqual(
+    splitCapabilityWindows(['hub', 'float-overlay', 'float-overlay-*']),
+    {
+      labels: ['hub', 'float-overlay'],
+      wildcards: [{ pattern: 'float-overlay-*', base: 'float-overlay' }],
+    },
+    '动态窗口池通配（后缀 -*）与静态 label 要拆开'
+  )
+
   const acl = [
     '    /// 说明提到 "ghost-in-doc"',
     '    const ALL_WINDOWS: [&str; 3] = [',
@@ -119,13 +146,18 @@ test('fixtures：五处来源的解析各有正例，且注释/形态不会造�
 
 const capFiles = walk(join(ST, 'capabilities')).filter((f) => f.endsWith('.json'))
 const capLabels = new Set()
+const capWildcards = []
 const capOfLabel = new Map()
 for (const f of capFiles) {
   const j = JSON.parse(readFileSync(f, 'utf8'))
-  for (const w of parseCapabilityWindows(j)) {
+  const { labels, wildcards } = splitCapabilityWindows(parseCapabilityWindows(j))
+  for (const w of labels) {
     capLabels.add(w)
     if (!capOfLabel.has(w)) capOfLabel.set(w, [])
     capOfLabel.get(w).push(norm(f).slice(ROOTP.length + 1))
+  }
+  for (const w of wildcards) {
+    capWildcards.push({ ...w, file: norm(f).slice(ROOTP.length + 1) })
   }
 }
 const tsLabels = new Set(parseTsWindowLabels(readFileSync(join(ROOTP, 'src/core/windowLabels.ts'), 'utf8')))
@@ -157,10 +189,22 @@ test('L1 采集器是活的：五个来源都读到东西，且数量符合实�
 test('L2 窗口全集、capability 授权面、acl.rs 穷举清单三者必须一一对上', () => {
   const miss = (set) => [...universe].filter((l) => !set.has(l)).sort()
   const extra = (set) => [...set].filter((l) => !universe.has(l)).sort()
+  const coveredByWildcard = (label) => capWildcards.some((w) => label.startsWith(`${w.base}-`))
+  const missingCaps = [...universe].filter((l) => !capLabels.has(l) && !coveredByWildcard(l)).sort()
   // (a) 每个会被建出来的窗口都得有 capability，否则它 invoke 不动任何 app 命令 = 建出来是死窗口
-  assert.deepEqual(miss(capLabels), [], `这些窗口没有任何 capability 授权：${miss(capLabels).join(' ')}`)
+  assert.deepEqual(missingCaps, [], `这些窗口没有任何 capability 授权：${missingCaps.join(' ')}`)
   // (b) capability 里出现却没人建的窗口 = 失效配置（deny-by-default 下不会报错，只会一直躺着）
   assert.deepEqual(extra(capLabels), [], `这些 capability 放行的是没人建的窗口：${extra(capLabels).join(' ')}`)
+  // (b2) 动态窗口池通配：基础 label 已在窗口全集中即视为合法授权；否则同样是失效配置
+  const badWildcards = capWildcards
+    .filter((w) => !universe.has(w.base))
+    .map((w) => `${w.pattern}@${w.file}`)
+    .sort()
+  assert.deepEqual(
+    badWildcards,
+    [],
+    `这些动态窗口池通配的基础 label 不在窗口全集里（失效配置）：${badWildcards.join(' ')}`
+  )
   // (c) acl.rs 的穷举拒绝测试只遍历 ALL_WINDOWS ⇒ 漏一个真实窗口就等于没证明它被拒
   assert.deepEqual(miss(new Set(acl.labels)), [], `这些真实窗口不在 acl.rs 的 ALL_WINDOWS 里：${miss(new Set(acl.labels)).join(' ')} ⇒ 拒绝方向从未被穷举证明（§7.31）`)
   assert.deepEqual(extra(new Set(acl.labels)), [], `ALL_WINDOWS 里有窗口全集之外的 label：${extra(new Set(acl.labels)).join(' ')} ⇒ 拼写错误或窗口已删`)
