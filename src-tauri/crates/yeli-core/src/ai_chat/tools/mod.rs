@@ -56,7 +56,7 @@ mod tool_sweep_body;
 /// 5. `confirm_gate_policy`：无条件门或不可 session grant 的工具必须登记。
 /// 6. **快照测试**（会主动失败，属安全网而非漏点）：
 ///    `test_filter_builtin_tools_for_turn_matrix`（内置工具总数）、
-///    `test_minimal_tool_set_matches_legacy_composition`（日常集）、
+///    `test_minimal_tool_set_is_the_daily_roster`（日常集）、
 ///    `test_report_safe_and_minimal_imply_safe_or_unconditional_gate`
 /// 7. **准则同步** —— 若工具要写进运行准则（`ai_chat/harness_prompt.rs`），
 ///    把名字加进 `test_referenced_tool_names_exist_in_catalog` 的 `referenced` 清单
@@ -274,7 +274,7 @@ pub static TOOL_CATALOG: &[ToolMeta] = &[
         retry_on_timeout: false,
         irreversible: false,
     },
-    // ── CUA 桌面任务入口：总开关与白名单即授权，不走确认门 ──
+    // ── CUA 桌面任务入口：默认开启 + 用户黑名单，不走确认门 ──
     ToolMeta {
         name: "desktop_task",
         danger: DangerLevel::Safe,
@@ -594,7 +594,7 @@ pub fn recall_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> {
 /// 日常模式工具集（AgentMode::Minimal）——由 TOOL_CATALOG 的 minimal 标记派生：
 /// `bash`/`shell`（按 `exec.backend` 互斥选 1）+ `memory` + `memory_write` + `todo` + `ask`
 /// + `evolution_decide` + `send_sticker` + `read` + `glob` + `edit` + `write` + `vision`
-/// + `speak` + `websearch` + `read_console`。再经 `select_exec_tool` 收敛命令行槽位；本地日常
+/// + `speak` + `websearch` + `read_console` + `yeli_window`。再经 `select_exec_tool` 收敛命令行槽位；本地日常
 /// 回合叠加 `delegate_to_<agent>`（见 `local_minimal_tools`）；IM 回合剔除命令行
 /// （`remote_minimal_tool_definitions`）。写类工具为 Confirm 级，边界是确认门/ExecPolicy。
 pub fn minimal_tool_definitions(
@@ -812,11 +812,11 @@ pub fn builtin_tool_definitions() -> Vec<crate::ai_chat::types::ToolDefinition> 
             input_schema: serde_json::json!({"type":"object","properties":{"summary":{"type":"string","description":"可选：保留给下一轮的精炼交接摘要；省略则做无摘要重置"}}}),
             output_schema: None, danger_level: DangerLevel::Safe },
         // ── CUA 桌面任务入口（Phase 1 第二批）──
-        ToolDefinition { name: "desktop_task".into(), description: "创建桌面操作任务（CUA）：给定目标窗口定位与步骤后注册一个桌面任务目标，由桌面决策器逐步执行。电脑控制不弹确认窗，总开关与白名单即授权。前置条件：用户已在设置中启用电脑操作并把目标进程加入白名单（未启用时返回 blocked 指引，不要反复重试）。只作缺少接口的图形软件的兜底：能用专用工具、CLI、API 或后台代理完成的任务不要模拟键鼠抢占焦点，也不能用它绕过权限拒绝".into(),
-            input_schema: serde_json::json!({"type":"object","properties":{"goal":{"type":"string","description":"任务描述（一句话）"},"title_contains":{"type":"string","description":"目标窗口标题包含的文本"},"process_name":{"type":"string","description":"目标进程名（如 notepad.exe，需在白名单内）"},"steps":{"type":"array","items":{"type":"string"},"description":"步骤标题列表（省略则整任务作为单步执行），最多 20 步"}},"required":["goal"]}),
+        ToolDefinition { name: "desktop_task".into(), description: "创建桌面操作任务（CUA）：给定目标窗口定位与步骤后注册一个桌面任务目标，由桌面决策器逐步执行。电脑控制不弹确认窗，默认开启（仅当用户显式配置 embodiment.gui.enabled=false 时返回 blocked 指引，不要反复重试），目标进程命中 embodiment.gui.blocked_apps 会被拒绝。只作缺少接口的图形软件的兜底：能用专用工具、CLI、API 或后台代理完成的任务不要模拟键鼠抢占焦点，也不能用它绕过权限拒绝".into(),
+            input_schema: serde_json::json!({"type":"object","properties":{"goal":{"type":"string","description":"任务描述（一句话）"},"title_contains":{"type":"string","description":"目标窗口标题包含的文本"},"process_name":{"type":"string","description":"目标进程名（如 notepad.exe；命中用户 blocked_apps 会被拒绝）"},"steps":{"type":"array","items":{"type":"string"},"description":"步骤标题列表（省略则整任务作为单步执行），最多 20 步"}},"required":["goal"]}),
             output_schema: None, danger_level: DangerLevel::Safe },
         // ── 自我配置（2026-08-17）：config action=get/set + mcp + skill ──
-        // agent 成为一等配置公民：读目录、写白名单 key、按条目装 MCP、装技能文件。
+        // agent 成为一等配置公民：读目录、按凭据黑名单写配置、按条目装 MCP、装技能文件。
         // 写路径全部走 ConfigManager 同一服务路径（校验 + save_atomic + config://changed 广播）。
         // ── 批 225：MCP 工具说明按需拉取（注入清单只给首段摘要，本工具取完整手册）──
         ToolDefinition { name: "evolution_decide".into(), description: "记下主人对一条自我进化技能提案的决定。只在你按「待主人决定的技能提案」区块问过主人、且主人在之后的消息里明确表态时调用：adopt = 采纳（写入技能清单，下一回合生效，主人可在设置的技能页关掉）；discard = 放弃。主人没明确表态（含「再说」「看看」）时不要调用；提问的同一回合调用会被拒绝".into(),

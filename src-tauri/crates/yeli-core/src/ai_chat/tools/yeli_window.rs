@@ -159,6 +159,11 @@ fn parse_args(raw: &str) -> Result<Args, String> {
     }
     let x = parse_i32_arg(&v, "x")?;
     let y = parse_i32_arg(&v, "y")?;
+    if !matches!(action, Action::Open | Action::Move)
+        && (position.is_some() || x.is_some() || y.is_some())
+    {
+        return Err("仅 open/move 支持 position 或 x/y 参数".into());
+    }
     if action == Action::Move && position.is_none() && x.is_none() && y.is_none() {
         return Err("move 必须提供 position 或 x/y".into());
     }
@@ -273,7 +278,7 @@ pub(super) const META: ToolMeta = ToolMeta {
 pub fn tool_definition() -> ToolDefinition {
     ToolDefinition {
         name: "yeli_window".into(),
-        description: "控制夜璃自身应用窗口（不是外部 Windows 桌面应用——操作外部应用请用 desktop_task）。action=list 列出 7 个夜璃窗口（hub/settings/chat-room/console-room/agent-space/anima-starmap/deskpet）的存在/可见/最小化与位置尺寸；open 打开并聚焦（不存在时通知 hub 建窗）；close 隐藏面板窗口或关闭桌宠窗口；focus 显示并聚焦；move 移动窗口（不改变显隐）。target 除 list 外必填。可用 position 语义预设（center/left/right/top_left/top_right/bottom_left/bottom_right，带 16px 边距）或精确屏幕坐标 x/y（与 position 同时传时精确坐标优先，自动钳制到显示器工作区，保证至少 100×60px 可见）。".into(),
+        description: "控制夜璃自身应用窗口（不是外部 Windows 桌面应用——操作外部应用请用 desktop_task）。action=list 列出 7 个夜璃窗口（hub/settings/chat-room/console-room/agent-space/anima-starmap/deskpet）的存在/可见/最小化与位置尺寸；open 打开并聚焦（不存在时通知 hub 建窗）；close 隐藏面板窗口或关闭桌宠窗口；focus 显示并聚焦；move 移动窗口（不改变显隐）。target 除 list 外必填。仅 open/move 支持位置参数：position 语义预设（center/left/right/top_left/top_right/bottom_left/bottom_right，带 16px 边距）或精确屏幕坐标 x/y（与 position 同时传时精确坐标优先，自动钳制到显示器工作区，保证至少 100×60px 可见）；其他 action 传位置参数会被拒绝。".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "action":{"type":"string","enum":ACTIONS,"description":"list=列出窗口；open=打开并聚焦；close=隐藏/关闭；focus=显示并聚焦；move=移动"},
             "target":{"type":"string","enum":TARGETS,"description":"目标夜璃窗口 label（list 时可省略）"},
@@ -342,7 +347,9 @@ fn emit_control<R: tauri::Runtime>(
 }
 
 fn notify_refresh<R: tauri::Runtime>(app: &tauri::AppHandle<R>, target: &str) {
-    let _ = emit_control(app, target, "refresh", &None, None, None);
+    if let Err(e) = emit_control(app, target, "refresh", &None, None, None) {
+        tracing::warn!(target: "yeli_window", "刷新可见态事件发送失败（{target}）: {e}");
+    }
 }
 
 fn compute_and_set_position<R: tauri::Runtime>(
@@ -465,7 +472,9 @@ pub(crate) async fn execute<R: tauri::Runtime>(
         }
         Action::Open => {
             let positioned = compute_and_set_position(app, &win, &args)?;
-            let _ = win.unminimize();
+            if let Err(e) = win.unminimize() {
+                tracing::warn!(target: "yeli_window", "unminimize 失败（{target}），继续 show/focus: {e}");
+            }
             win.show()
                 .map_err(|e| format!("显示窗口 {target} 失败: {e}"))?;
             win.set_focus()
@@ -477,7 +486,9 @@ pub(crate) async fn execute<R: tauri::Runtime>(
             })
         }
         Action::Focus => {
-            let _ = win.unminimize();
+            if let Err(e) = win.unminimize() {
+                tracing::warn!(target: "yeli_window", "unminimize 失败（{target}），继续 show/focus: {e}");
+            }
             win.show()
                 .map_err(|e| format!("显示窗口 {target} 失败: {e}"))?;
             win.set_focus()
@@ -631,6 +642,16 @@ mod tests {
             parse_args(r#"{"action":"open","target":"settings","x":"10"}"#)
                 .unwrap_err()
                 .contains("x")
+        );
+        assert!(
+            parse_args(r#"{"action":"focus","target":"settings","position":"center"}"#)
+                .unwrap_err()
+                .contains("仅 open/move")
+        );
+        assert!(
+            parse_args(r#"{"action":"close","target":"settings","x":10}"#)
+                .unwrap_err()
+                .contains("仅 open/move")
         );
         let ok =
             parse_args(r#"{"action":"open","target":"chat-room","position":"center"}"#).unwrap();

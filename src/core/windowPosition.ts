@@ -22,6 +22,11 @@ export function hasPositionRequest(req: WindowPositionRequest): boolean {
   return req.position != null || req.x != null || req.y != null
 }
 
+/** 在给定工作区列表中查找包含点 (x,y) 的显示器（镜像 Rust `available_monitors` 选屏口径） */
+export function findWorkAreaContaining(areas: WorkArea[], x: number, y: number): WorkArea | null {
+  return areas.find(a => x >= a.x && y >= a.y && x < a.x + a.width && y < a.y + a.height) ?? null
+}
+
 export function presetPosition(
   preset: string,
   work: WorkArea,

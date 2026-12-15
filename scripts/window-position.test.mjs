@@ -132,7 +132,12 @@ test('6 位置恢复只能发生在 created 之后：视图层不得自建窗后
   // 收口内部也要钉顺序：restore 必须在 created 回调之后，不能回到"建完立刻恢复"
   const chokeBody = readFileSync(join(ROOT, CHOKE_FILE), 'utf8')
   const createdAt = chokeBody.indexOf("once('tauri://created'")
-  const restoreAt = chokeBody.indexOf('void restoreWindowPosition(label)')
+  // 2026-12-15：createWebviewWindow 改为 await restore 后再 resolve（yeli_window 首次建窗定位不被存档回位覆盖）；
+  // 两种调用形态都认，位置判定不变（restore 仍必须在 created 回调之后）。
+  const restoreAt = Math.max(
+    chokeBody.indexOf('void restoreWindowPosition(label)'),
+    chokeBody.indexOf('await restoreWindowPosition(label)'),
+  )
   assert.ok(createdAt > 0 && restoreAt > 0, '收口里的 created 回调或 restore 调用不见了 ⇒ 本判据在看空气')
   assert.ok(restoreAt > createdAt, 'restore 在 created 之前被调用 ⇒ 窗口尚未注册，位置存档必丢')
 })

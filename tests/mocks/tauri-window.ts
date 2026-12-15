@@ -13,3 +13,6 @@ export const mockPhysicalPosition = vi.fn()
 export const mockPrimaryMonitor = vi.fn(async () => ({
   workArea: { position: { x: 0, y: 0 }, size: { width: 1920, height: 1040 } },
 }))
+export const mockAvailableMonitors = vi.fn(async () => [
+  { workArea: { position: { x: 0, y: 0 }, size: { width: 1920, height: 1040 } } },
+])

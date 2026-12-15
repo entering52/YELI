@@ -11,7 +11,7 @@
 //!   - L0 空闲/电源: perception.enabled 即可（2026-10-14 起默认开，显式 false 仍生效）
 //!   - L1 前台应用: perception.foreground_window.enabled（2026-10-14 起默认开——只读应用名，标题仍默认不留）+
 //!     title_mode（app_only 默认 / app_and_title）+ blocklist 命中遮蔽标题
-//!   - L2 屏幕视觉: PR3 实现（此处仅预留 level 枚举），仅用户 UI 可开
+//!   - L2 屏幕视觉: PR3 实现（此处仅预留 level 枚举），默认关（用户 UI 或 agent config 可开）
 //!
 //! 规则: 全部只读快速查询；总开关关闭时 tick 直接跳过（零 Win32 调用，
 //! 「关了就绝不采样」的隐私承诺）；单源失败降级跳过（同 world_state）。
@@ -2002,7 +2002,7 @@ fn persist_perception_mood<R: tauri::Runtime>(
 //   引用）→ ChatRequest（user 消息内嵌 `[image:sha256:...]` 标记 + 摘要指令）→
 //   send_non_stream_completion（图片标记在 body 构建期展开 base64——与对话
 //   主链路同构）→ 一句话摘要回写 EnvSnapshotCache。
-// 隐私: 仅用户 UI 可开（config action=set 白名单拒绝 perception.*）；摘要只保留最近
+// 隐私: 默认关；凭据隔离黑名单下 agent config action=set 允许 perception.*；摘要只保留最近
 //   1 条；失败静默降级（不支持图片输入的引擎报 400 → warn 日志，快照维持旧摘要）。
 
 /// 摘要指令（一句话概括 + 禁读敏感内容）

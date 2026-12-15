@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  clampToWorkArea, presetPosition, resolveWindowPosition,
+  clampToWorkArea, findWorkAreaContaining, presetPosition, resolveWindowPosition,
   EDGE_MARGIN, MIN_VISIBLE_HEIGHT, MIN_VISIBLE_WIDTH,
 } from '@/core/windowPosition'
 
@@ -15,6 +15,13 @@ describe('windowPosition（镜像 Rust yeli_window 纯函数）', () => {
     expect(presetPosition('top_right', work, 800, 600)).toEqual({ x: 1104, y: 16 })
     expect(presetPosition('bottom_left', work, 800, 600)).toEqual({ x: 16, y: 424 })
     expect(presetPosition('bottom_right', work, 800, 600)).toEqual({ x: 1104, y: 424 })
+  })
+
+  it('多屏选屏：按点 / 窗口当前位置找到所在显示器工作区', () => {
+    const secondary = { x: 1920, y: 0, width: 1920, height: 1040 }
+    expect(findWorkAreaContaining([work, secondary], 2500, 100)).toEqual(secondary)
+    expect(findWorkAreaContaining([work, secondary], 100, 100)).toEqual(work)
+    expect(findWorkAreaContaining([work, secondary], 5000, 100)).toBeNull()
   })
 
   it('偏移显示器工作区与钳制边界', () => {

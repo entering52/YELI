@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const native = vi.hoisted(() => ({
   getByLabel: vi.fn(),
+  restore: vi.fn(() => Promise.resolve()),
   wins: [] as Array<{
     label: string
     visible: boolean
@@ -41,10 +42,10 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
     setFocus() { return Promise.resolve() }
   },
 }))
-vi.mock('@/api/window', () => ({ restoreWindowPosition: vi.fn(() => Promise.resolve()) }))
+vi.mock('@/api/window', () => ({ restoreWindowPosition: native.restore }))
 
 import {
-  prewarmWindow, useWindowManager, windowVisible, refreshWindowVisibility, _resetWindowCacheForTests,
+  createWebviewWindow, prewarmWindow, useWindowManager, windowVisible, refreshWindowVisibility, _resetWindowCacheForTests,
 } from '../../../src/composables/useWindowManager'
 
 const opts = { windowOptions: { visible: false } }
@@ -55,6 +56,7 @@ describe('useWindowManager · 真实可见状态', () => {
     vi.useFakeTimers()
     native.wins.length = 0
     native.getByLabel.mockReset().mockResolvedValue(null)
+    native.restore.mockReset().mockImplementation(() => Promise.resolve())
     _resetWindowCacheForTests()
   })
   afterEach(() => { vi.useRealTimers() })
@@ -122,6 +124,25 @@ describe('useWindowManager · 真实可见状态', () => {
     refreshWindowVisibility()
     await settle()
     expect(m.visible.value).toBe(false)
+  })
+
+  it('createWebviewWindow 等 restoreWindowPosition 完成后才 resolve（首次建窗定位不被旧存档覆盖）', async () => {
+    let release!: () => void
+    const restoreDone = new Promise<void>((r) => { release = r })
+    native.restore.mockImplementationOnce(() => restoreDone)
+    let resolved = false
+    const pending = createWebviewWindow('console-room', opts.windowOptions).then((w) => {
+      resolved = true
+      return w
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(native.restore).toHaveBeenCalledTimes(1)
+    expect(native.restore).toHaveBeenCalledWith('console-room')
+    expect(resolved, '存档回位尚未完成就 resolve ⇒ applyPosition 会被覆盖').toBe(false)
+    release()
+    const win = await pending
+    expect(win.label).toBe('console-room')
+    expect(resolved).toBe(true)
   })
 
   it('同 label 的多个管理器共享同一份状态（只读）', async () => {

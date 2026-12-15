@@ -154,7 +154,7 @@ describe('电脑操作看板：真实模板', () => {
     expect(safety().text()).not.toMatch(/已停止|已安全|急停热键可用/)
   })
 
-  it('查询未返回/失败均为未知，不把默认关闭当事实；手动重试恢复', async () => {
+  it('查询未返回/失败均为未知，不把默认开启状态当事实；手动重试恢复', async () => {
     const pending = deferred<DesktopSafetyStatus>()
     mocks.status.mockReturnValue(pending.promise)
     mountView()

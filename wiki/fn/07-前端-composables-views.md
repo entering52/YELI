@@ -69,7 +69,7 @@
 - **职责与契约**：`src/api/goal.ts` 的 `getDesktopSafetyStatus()` 调用无参数 command `cua_emergency_status`，契约为 `{ available: boolean, reason: string | null, enabled: boolean, targets: [{ goalId: string, app: string | null }] }`。API 校验完整性（含非空 goalId）；旧后端/非法字段/查询拒绝不能补成「关闭、无任务」。
 - **展示组件**：`src/components/DesktopSafetyPanel.vue` 仅接收八项 props（最近快照、当前可信快照、loading、查询错误、监听错误、监听 pending、急停请求标记、取消中 ID 集合），emit `refresh` / `cancel(goalId)`；没有 IPC、监听、授权写入或本地停止状态。保持原 `section.desktop-safety`、位置、文案与语义 tokens，CSS 随组件独立 scoped。列表仅展示 app；null/空白回退「按窗口匹配」，不渲染窗口标题。
 - **查询与订阅**：`useAgentSpace.refreshDesktopSafety` 按 generation + disposed 校验；加载中或失败时 `desktopSafetyCurrent = null`，明确「状态未知、急停可用性未知」，但保留 `desktopSafety.targets` 的上次记录及取消入口。四类事件 `goal://state` / `config://changed` / `cua://hotkey-status` / `cua://emergency` 均重新查询，**不从事件载荷猜测热键或停止状态**。注册未完成/失败均可见；全部注册落定后补拉一次，补足初始快照与监听就绪之间的空窗。迟到查询不覆盖新快照，卸载后安全回调/查询/取消不写状态，迟到监听由登记器立即释放。
-- **安全语义**：登记计划不等于正在操作；默认关闭是说明，不代替真实 enabled。热键可用只表示已注册；emergency 只显示「已收到急停请求，等待执行器在安全检查点停止」，不把普通目标标成 Cancelled。面板不恢复已删除的授权开关/白名单编辑，也不恢复逐动作授权弹窗。
+- **安全语义**：登记计划不等于正在操作；默认已开启电脑操作（仅显式关闭时为关），说明文案不代替真实 enabled。热键可用只表示已注册；emergency 只显示「已收到急停请求，等待执行器在安全检查点停止」，不把普通目标标成 Cancelled。面板不恢复已删除的授权开关/白名单编辑，也不恢复逐动作授权弹窗。
 - **取消**：安全区与原目标卡共用 `goalCancelAction` 和 `cancellingGoalIds`；同 ID 在飞时重复调用返回 false。只调用既有 `goal_cancel`，失败经现有通知上屏、不删登记/不伪造停止，成功也只刷新快照；目标状态仍依赖 `goal://state`。
 
 ```text

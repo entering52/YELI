@@ -47,7 +47,7 @@ export function createWebviewWindow(label: string, options: WindowOptions_): Pro
       const win = new WebviewWindow(label, options)
       // These are SDK instance-local constructor notifications, not a frontend ready handshake.
       // Register synchronously before yielding so even a fast create invoke cannot be missed.
-      retain(win.once('tauri://created', () => {
+      retain(win.once('tauri://created', async () => {
         if (settled) return
         settled = true
         cleanup()
@@ -55,8 +55,9 @@ export function createWebviewWindow(label: string, options: WindowOptions_): Pro
         // 建窗后回到上次关机记住的坐标。`WindowOptions_` 类型本身就剔掉了 x/y，
         // 所以这里是所有经本收口创建的窗口**唯一**的定位落点；Rust 侧没有存档时
         // 保持创建默认位置不动（window_manager.rs::restore_position 的 None 分支）。
-        // best-effort：restoreWindowPosition 内部吞错，绝不因回位失败而 reject 建窗。
-        void restoreWindowPosition(label)
+        // 必须 await 后再 resolve：yeli_window 首次建窗带位置参数时，调用方的 applyPosition
+        // 要在存档回位落地之后执行，否则可能被稍后完成的 restoreWindowPosition 覆盖。
+        await restoreWindowPosition(label).catch((e) => { console.warn(`[window:${label}] restoreWindowPosition 失败:`, e) })
         resolve(win)
       }))
       retain(win.once('tauri://error', event => fail(event.payload)))

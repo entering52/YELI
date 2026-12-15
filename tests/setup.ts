@@ -1,7 +1,7 @@
 import { vi, beforeEach } from 'vitest'
 import { mockInvoke, mockConvertFileSrc } from './mocks/tauri-core'
 import { mockEmit, mockEmitTo, mockListen } from './mocks/tauri-event'
-import { mockGetCurrentWindow, mockPhysicalPosition, mockPrimaryMonitor } from './mocks/tauri-window'
+import { mockGetCurrentWindow, mockPhysicalPosition, mockPrimaryMonitor, mockAvailableMonitors } from './mocks/tauri-window'
 import { mockWebviewWindow } from './mocks/tauri-webview'
 import { mockAppDataDir, mockHomeDir, mockJoin } from './mocks/tauri-path'
 import { mockStore, mockLoad } from './mocks/tauri-store'
@@ -23,6 +23,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: mockGetCurrentWindow,
   PhysicalPosition: mockPhysicalPosition,
   primaryMonitor: mockPrimaryMonitor,
+  availableMonitors: mockAvailableMonitors,
 }))
 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
@@ -96,6 +97,10 @@ beforeEach(() => {
   mockPrimaryMonitor.mockImplementation(async () => ({
     workArea: { position: { x: 0, y: 0 }, size: { width: 1920, height: 1040 } },
   }))
+  mockAvailableMonitors.mockReset()
+  mockAvailableMonitors.mockImplementation(async () => [
+    { workArea: { position: { x: 0, y: 0 }, size: { width: 1920, height: 1040 } } },
+  ])
   mockWebviewWindow.mockReset()
   mockAppDataDir.mockReset()
   mockHomeDir.mockReset()

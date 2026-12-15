@@ -82,7 +82,7 @@ pub fn drive_goal(
     state: &mut CuaDriveState,
 ) -> DriveOutcome {
     loop {
-        // ── 外部状态检查（暂停/取消在步骤间生效；步骤内由 step.rs 三重门负责）──
+        // ── 外部状态检查（暂停/取消在步骤间生效；步骤内由 step.rs 安全校验/急停/接管门负责）──
         let (status, goal_id) = match engine.active.as_ref() {
             Some(a) => (a.status.clone(), a.goal_id.clone()),
             None => {
